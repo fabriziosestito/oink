@@ -418,8 +418,10 @@ fn each_bar_draws_only_its_configured_buttons() {
 
 #[test]
 fn a_reader_bar_takes_its_buttons_from_the_config() {
-    let mut config = BarConfig::default();
-    config.buttons = vec!["sheet".to_string(), "log".to_string()];
+    let config = BarConfig {
+        buttons: vec!["sheet".to_string(), "log".to_string()],
+        ..Default::default()
+    };
     let bar = ReaderBar::from_config(&config, Header::default());
     assert_eq!(bar.buttons, vec![BarButton::Sheet, BarButton::Log]);
 }

@@ -95,7 +95,6 @@ A climbing rope is coiled at the top of the pack.
 
 === pass1 ===
 # map: ravine
-# image: art/ravine.png
 ~ enter_environment("dark")
 The ravine is dark. Loose stones tick above.
 { passive_check("logic", 5, "", 0):
