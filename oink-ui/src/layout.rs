@@ -3,7 +3,7 @@
 use embedded_graphics::geometry::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 
-use crate::config::PageLayout;
+use crate::config::UiConfig;
 use crate::metrics::Metrics;
 
 /// The top bar, the center page, and the bottom bar.
@@ -97,21 +97,30 @@ impl DirtyZones {
     }
 }
 
-impl PageLayout {
-    /// The bar heights for this page on `base`, in pixels.
-    ///
-    /// A configured height wins, an unconfigured bar keeps the device
-    /// default, and a bar the page removes gets height 0.
-    pub fn bar_heights(&self, base: Metrics) -> (u32, u32) {
-        let top = match &self.top_bar {
-            Some(bar) => bar.height.unwrap_or(base.top_bar_height),
-            None => 0,
-        };
-        let bottom = match &self.bottom_bar {
-            Some(bar) => bar.height.unwrap_or(base.bottom_bar_height),
-            None => 0,
-        };
-        (top, bottom)
+/// The bar heights for `ui` on `base`, in pixels.
+///
+/// A visible bar keeps the device default height. A hidden bar gets height 0
+/// and gives its space to the center. The bars are global, so every page uses
+/// the same heights.
+pub fn bar_heights(ui: &UiConfig, base: Metrics) -> (u32, u32) {
+    let top = if ui.top_bar.hidden {
+        0
+    } else {
+        base.top_bar_height
+    };
+    let bottom = if ui.bottom_bar.hidden {
+        0
+    } else {
+        base.bottom_bar_height
+    };
+    (top, bottom)
+}
+
+impl Metrics {
+    /// The same screen with the bars that `ui` hides removed.
+    pub fn with_ui(self, ui: &UiConfig) -> Self {
+        let (top, bottom) = bar_heights(ui, self);
+        self.with_bars(top, bottom)
     }
 }
 
@@ -174,27 +183,25 @@ mod tests {
     }
 
     #[test]
-    fn page_bar_heights_follow_the_resolved_layout() {
+    fn bar_heights_follow_the_hidden_flags() {
         let base = Metrics::new(960, 540, 64, 72);
 
-        // The base layout keeps the device defaults.
-        let base_page = PageLayout {
-            top_bar: Some(crate::config::TopBar::default()),
-            bottom_bar: Some(crate::config::BottomBar::default()),
-            warnings: Vec::new(),
-        };
-        assert_eq!(base_page.bar_heights(base), (64, 72));
+        // Visible bars keep the device defaults.
+        let ui = crate::config::UiConfig::default();
+        assert_eq!(bar_heights(&ui, base), (64, 72));
+        assert_eq!(base.with_ui(&ui), base);
 
-        // A configured height wins over the device default.
-        let configured = PageLayout {
-            top_bar: Some(crate::config::TopBar {
-                height: Some(96),
-                ..crate::config::TopBar::default()
-            }),
-            bottom_bar: None,
-            warnings: Vec::new(),
-        };
-        assert_eq!(configured.bar_heights(base), (96, 0));
+        // A hidden bar gets height 0 and gives its space to the center.
+        let mut hidden_bottom = crate::config::UiConfig::default();
+        hidden_bottom.bottom_bar.hidden = true;
+        assert_eq!(bar_heights(&hidden_bottom, base), (64, 0));
+        assert_eq!(base.with_ui(&hidden_bottom).center_height(), 476);
+
+        let mut hidden_both = crate::config::UiConfig::default();
+        hidden_both.top_bar.hidden = true;
+        hidden_both.bottom_bar.hidden = true;
+        assert_eq!(bar_heights(&hidden_both, base), (0, 0));
+        assert_eq!(base.with_ui(&hidden_both).center_height(), 540);
     }
 
     #[test]

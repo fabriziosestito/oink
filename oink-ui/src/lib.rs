@@ -24,11 +24,13 @@ pub mod render;
 pub mod theme;
 
 pub use config::{
-    BottomBar, BottomBarFields, CharacterConfig, ColorChoice, EinkTheme, LayoutConfig, MapConfig,
-    PageConfig, PageLayout, ReaderConfig, SheetGroup, StatusConfig, TerminalTheme, ThemeConfig,
-    TopBar, TopBarFields, UiConfig, UiConfigError, ZoneOverride,
+    BarConfig, CharacterConfig, MapConfig, MoodConfig, Stat, StatKind, TextStyle, UiConfig,
+    UiConfigError,
 };
-pub use content::{BarValue, Header, Line, Log, Pager, Panel, Scene, Span, Tone, View};
+pub use content::{
+    BarValue, Header, Line, Log, Pager, Panel, Scene, SheetGroup, Span, Tone, View, ITEMS_PER_PAGE,
+    LOG_ENTRIES,
+};
 #[cfg(feature = "render")]
 pub use input::{Action, BarButton, Effect, Focus, Key, UiState};
 #[cfg(feature = "render")]
@@ -36,6 +38,8 @@ pub use layout::{DirtyZones, Zones};
 #[cfg(feature = "render")]
 pub use metrics::{FontSize, Metrics};
 #[cfg(feature = "render")]
-pub use render::{draw_empty, draw_page, draw_panel, draw_reader, page_size, HitAreas, PageSize};
+pub use render::{
+    draw_empty, draw_page, draw_panel, draw_reader, page_size, HitAreas, PageSize, ReaderBar,
+};
 #[cfg(feature = "render")]
 pub use theme::Theme;

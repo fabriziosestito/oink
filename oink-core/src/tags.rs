@@ -3,11 +3,12 @@
 //! Ink passes tags through as text. The engine reads the tags of the scene
 //! contract in `AGENTS.md`:
 //!
-//! - `# mode: <id>` selects the presentation page of a scene.
+//! - `# mode: <id>` selects the page layout of a scene.
 //! - `# speaker: <id>` names the character that speaks in a dialog scene.
 //! - `# mood: <id>` selects the portrait variant of the speaker.
 //! - `# portrait: <id>` overrides the portrait of the scene.
-//! - `# map: <id>` selects the map layout of a map scene.
+//! - `# side: <left|right>` places the dialog portrait column.
+//! - `# map: <id>` selects the active map of the fixed map page.
 //! - `# image: <file>` adds a picture to the scene, relative to the bundle.
 //! - `# dice: <id>` selects how a player shows the checks of the scene.
 //!
@@ -57,6 +58,13 @@ pub fn mood_from_tags(tags: &[String]) -> Option<String> {
 /// The `portrait` id of the last scene tag, or `None` without one.
 pub fn portrait_from_tags(tags: &[String]) -> Option<String> {
     value_from_tags("portrait", tags)
+}
+
+/// The `side` value of the last scene tag, or `None` without one.
+///
+/// The value is `left` or `right`; the player defaults to `left`.
+pub fn side_from_tags(tags: &[String]) -> Option<String> {
+    value_from_tags("side", tags)
 }
 
 /// The `map` id of the last scene tag, or `None` without one.
@@ -131,6 +139,7 @@ mod tests {
             "speaker: keeper",
             "mood: calm",
             "portrait: keeper",
+            "side: right",
             "map: ravine",
             "image: art/shrine.png",
             "dice: overlay",
@@ -139,6 +148,7 @@ mod tests {
         assert_eq!(speaker_from_tags(&tags), Some("keeper".to_string()));
         assert_eq!(mood_from_tags(&tags), Some("calm".to_string()));
         assert_eq!(portrait_from_tags(&tags), Some("keeper".to_string()));
+        assert_eq!(side_from_tags(&tags), Some("right".to_string()));
         assert_eq!(map_from_tags(&tags), Some("ravine".to_string()));
         assert_eq!(image_from_tags(&tags), Some("art/shrine.png".to_string()));
         assert_eq!(dice_from_tags(&tags), Some("overlay".to_string()));
@@ -148,6 +158,29 @@ mod tests {
     fn a_scene_without_the_dice_tag_shows_no_dice_id() {
         assert_eq!(dice_from_tags(&tags(&["mode: prose"])), None);
         assert_eq!(dice_from_tags(&tags(&["dice:"])), None);
+    }
+
+    #[test]
+    fn the_side_tag_gives_left_or_right() {
+        assert_eq!(
+            side_from_tags(&tags(&["side: left"])),
+            Some("left".to_string())
+        );
+        assert_eq!(
+            side_from_tags(&tags(&["side: right"])),
+            Some("right".to_string())
+        );
+        assert_eq!(
+            side_from_tags(&tags(&["SIDE: right"])),
+            Some("right".to_string())
+        );
+        assert_eq!(side_from_tags(&tags(&["side:"])), None);
+        assert_eq!(side_from_tags(&[]), None);
+        assert_eq!(
+            side_from_tags(&tags(&["side: left", "side: right"])),
+            Some("right".to_string()),
+            "the last side tag wins"
+        );
     }
 
     #[test]

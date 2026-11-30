@@ -4,7 +4,7 @@ use crate::data::GameData;
 use crate::external::bind_external_functions;
 use crate::tags::{
     dice_from_tags, image_from_tags, map_from_tags, mode_from_tags, mood_from_tags,
-    portrait_from_tags, speaker_from_tags, DEFAULT_MODE,
+    portrait_from_tags, side_from_tags, speaker_from_tags, DEFAULT_MODE,
 };
 use bladeink::story::Story;
 use bladeink::story_error::StoryError;
@@ -31,16 +31,17 @@ pub struct Choice {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
     /// Prose paragraphs followed by choices to pick from. `mode` is the
-    /// scene mode from the `# mode: <id>` tag, and defaults to `prose`.
-    /// `speaker`, `mood`, `portrait`, `map`, and `image` carry the values
-    /// of the other scene tags, or `None` without the tag. `dice` carries
-    /// the `# dice: <id>` tag and names how a player shows the checks of
-    /// the scene, or `None` without the tag.
+    /// page layout from the `# mode: <id>` tag, and defaults to `prose`.
+    /// `speaker`, `mood`, `portrait`, `side`, `map`, and `image` carry the
+    /// values of the other scene tags, or `None` without the tag. `dice`
+    /// carries the `# dice: <id>` tag and names how a player shows the
+    /// checks of the scene, or `None` without the tag.
     Scene {
         mode: String,
         speaker: Option<String>,
         mood: Option<String>,
         portrait: Option<String>,
+        side: Option<String>,
         map: Option<String>,
         image: Option<String>,
         /// How a player shows the checks of the scene, from the
@@ -395,6 +396,7 @@ impl Engine {
                 speaker: speaker_from_tags(&tags),
                 mood: mood_from_tags(&tags),
                 portrait: portrait_from_tags(&tags),
+                side: side_from_tags(&tags),
                 map: map_from_tags(&tags),
                 image: image_from_tags(&tags),
                 dice: dice_from_tags(&tags),
@@ -429,6 +431,7 @@ impl Engine {
             speaker: speaker_from_tags(&tags),
             mood: mood_from_tags(&tags),
             portrait: portrait_from_tags(&tags),
+            side: side_from_tags(&tags),
             map: map_from_tags(&tags),
             image: image_from_tags(&tags),
             dice: dice_from_tags(&tags),
@@ -908,6 +911,40 @@ Two ways down.
         assert_eq!(speaker, None);
         assert_eq!(portrait, None);
         assert_eq!(map.as_deref(), Some("valley"));
+    }
+
+    #[test]
+    fn the_side_tag_places_the_dialog_portrait() {
+        let mut engine = example_engine(
+            r#"
+-> keeper
+
+=== keeper ===
+# mode: dialog
+# speaker: keeper
+# side: right
+A quiet word.
++ [Ask]
+    -> plain
+=== plain ===
+# mode: dialog
+# speaker: keeper
+A quiet word.
++ [Leave]
+    -> END
+"#,
+        );
+        let event = engine.start().unwrap();
+        let Event::Scene { side, .. } = event else {
+            panic!("expected a scene")
+        };
+        assert_eq!(side.as_deref(), Some("right"));
+
+        let event = engine.choose(0).unwrap();
+        let Event::Scene { side, .. } = event else {
+            panic!("expected a scene")
+        };
+        assert_eq!(side, None, "a scene without the tag carries no side");
     }
 
     #[test]

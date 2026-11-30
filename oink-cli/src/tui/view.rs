@@ -2,8 +2,9 @@
 //! status bar. The view also records where the choices landed and how far
 //! the prose can scroll, so the state can answer clicks and keys.
 
-use oink_ui::View;
+use oink_ui::{TextStyle, View};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{
     Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
@@ -14,13 +15,11 @@ use crate::game::THE_END;
 use crate::picture::Picture;
 use crate::wrap;
 
-use super::app::{App, Screen};
+use super::app::{App, Screen, Side, Status};
 use super::dice::{self, DiceArt};
 use super::text;
 use super::theme::Theme;
 
-/// The widest prose column, in cells.
-pub const MEASURE: u16 = 80;
 /// Cells kept free on each side of the column.
 const MARGIN: u16 = 2;
 /// Rows kept for the prose when the choices are tall.
@@ -43,18 +42,22 @@ pub fn draw(
         app.choice_areas.clear();
         app.menu_areas.clear();
         app.item_areas.clear();
+        app.button_areas.clear();
         frame.render_widget(Paragraph::new("Window too small").style(theme.hint), area);
         return;
     }
+    app.button_areas.clear();
+    let footer_height = if app.bottom_bar.hidden { 0 } else { 2 };
     let [header, body, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(1),
-        Constraint::Length(2),
+        Constraint::Length(footer_height),
     ])
     .areas(area);
     let title = match app.screen {
         Screen::Cover => String::new(),
         Screen::Panel(View::Sheet) => "Sheet".to_string(),
+        Screen::Panel(View::Map) => app.map_title(),
         Screen::Panel(View::Inventory) => "Inventory".to_string(),
         Screen::Panel(View::Log) => "Log".to_string(),
         Screen::Panel(_) => String::new(),
@@ -66,7 +69,7 @@ pub fn draw(
             .unwrap_or_default(),
         Screen::Page | Screen::End => app.title.clone(),
     };
-    draw_header(frame, header, &title, theme);
+    draw_header(frame, header, &title, app, theme);
     let column = column(body);
     match app.screen {
         Screen::Cover => draw_cover(frame, column, app, theme, cover),
@@ -76,12 +79,14 @@ pub fn draw(
         Screen::Dice => draw_dice(frame, column, app, theme, dice),
         Screen::Page | Screen::End => draw_page(frame, column, body, app, theme, portrait, image),
     }
-    draw_footer(frame, footer, app, theme);
+    if footer_height > 0 {
+        draw_footer(frame, footer, app, theme);
+    }
 }
 
-/// The prose column: at most `MEASURE` wide, centered.
+/// The prose column: the body width minus the side margins.
 fn column(body: Rect) -> Rect {
-    let width = body.width.saturating_sub(2 * MARGIN).clamp(1, MEASURE);
+    let width = body.width.saturating_sub(2 * MARGIN).max(1);
     Rect {
         x: body.x + (body.width - width) / 2,
         y: body.y,
@@ -90,24 +95,39 @@ fn column(body: Rect) -> Rect {
     }
 }
 
-fn draw_header(frame: &mut Frame, area: Rect, title: &str, theme: &Theme) {
-    let [row, rule] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+fn draw_header(frame: &mut Frame, area: Rect, title: &str, app: &mut App, theme: &Theme) {
+    let [row, bar] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
     frame.render_widget(
         Paragraph::new(Line::styled(title.to_string(), theme.title)).alignment(Alignment::Center),
         row,
     );
-    frame.render_widget(
-        Block::new().borders(Borders::TOP).border_style(theme.rule),
-        rule,
-    );
+    let buttons = app.top_buttons();
+    let show_bar =
+        !app.top_bar.hidden && (!app.top_status.entries.is_empty() || !buttons.is_empty());
+    if show_bar {
+        let areas = draw_bar(frame, bar, &app.top_status, &buttons, &[], theme);
+        app.button_areas.extend(areas);
+    } else {
+        frame.render_widget(
+            Block::new().borders(Borders::TOP).border_style(theme.rule),
+            bar,
+        );
+    }
 }
 
-fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+fn draw_footer(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
     let [rule, bar] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
     frame.render_widget(
         Block::new().borders(Borders::TOP).border_style(theme.rule),
         rule,
     );
+    if let Some(notice) = &app.notice {
+        frame.render_widget(
+            Paragraph::new(Line::styled(notice.clone(), theme.note)).style(theme.status),
+            bar,
+        );
+        return;
+    }
     let hints: &[&str] = match app.screen {
         Screen::Cover => &["Enter or click to begin · q quit", "Enter · q"],
         Screen::Page => &[
@@ -139,11 +159,47 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
         Screen::End => &["Enter close", "Enter"],
         Screen::Dice => &["any key or click · q quit", "any key · q", "q"],
     };
-    let line = match &app.notice {
-        Some(notice) => Line::styled(notice.clone(), theme.note),
-        None => text::status_line(&app.status, hints, bar.width as usize, theme),
-    };
-    frame.render_widget(Paragraph::new(line).style(theme.status), bar);
+    let buttons = app.bottom_buttons();
+    let areas = draw_bar(frame, bar, &app.bottom_status, &buttons, hints, theme);
+    app.button_areas.extend(areas);
+}
+
+/// One bar: the values on the left, the first fitting hint, and the
+/// fixed-page buttons on the right. Returns the click target of each button.
+fn draw_bar(
+    frame: &mut Frame,
+    area: Rect,
+    status: &Status,
+    buttons: &[View],
+    hints: &[&str],
+    theme: &Theme,
+) -> Vec<(View, Rect)> {
+    let (buttons_line, offsets) = text::buttons_line(buttons, theme);
+    let buttons_width = buttons_line.width() as u16;
+    if buttons.is_empty() || buttons_width >= area.width {
+        let line = text::status_line(status, hints, area.width as usize, theme);
+        frame.render_widget(Paragraph::new(line).style(theme.status), area);
+        return Vec::new();
+    }
+    let [left, right] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(buttons_width)]).areas(area);
+    let line = text::status_line(status, hints, left.width as usize, theme);
+    frame.render_widget(Paragraph::new(line).style(theme.status), left);
+    frame.render_widget(Paragraph::new(buttons_line), right);
+    offsets
+        .into_iter()
+        .map(|(view, x, width)| {
+            (
+                view,
+                Rect {
+                    x: right.x + x as u16,
+                    y: right.y,
+                    width: width as u16,
+                    height: 1,
+                },
+            )
+        })
+        .collect()
 }
 
 fn draw_cover(
@@ -328,10 +384,10 @@ fn draw_menu(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
 /// stay pinned at the bottom. The ending has no choices and closes with the
 /// house line.
 ///
-/// A dialog scene names the speaker above the prose and draws the portrait
-/// of the speaker on the left, when the player loaded one. A map scene
-/// draws the map label above the choices and marks each choice as a
-/// location.
+/// The `prose` layout draws text only. The `dialog` layout names the speaker
+/// above the prose and draws the portrait column on the tagged side, with the
+/// mood text style on the prose. The `image` layout draws the scene picture
+/// above the prose, which reads as its description.
 fn draw_page(
     frame: &mut Frame,
     column: Rect,
@@ -342,24 +398,38 @@ fn draw_page(
     image: Option<&mut Picture>,
 ) {
     let width = column.width as usize;
-    let mut lines = text::page_lines(&app.page, width, theme);
     let dialog = app.page.mode == "dialog";
-    let map = app.page.mode == "map";
+    // A dialog portrait shares the row, so the prose wraps to the narrower
+    // text column. Otherwise it takes the whole width.
+    let prose_width = if dialog && portrait.is_some() {
+        let [_, text] =
+            Layout::horizontal([Constraint::Percentage(33), Constraint::Min(1)]).areas(Rect {
+                height: 1,
+                ..column
+            });
+        text.width as usize
+    } else {
+        width
+    };
+    // The mood variant styles the prose; the records and choices keep their
+    // own styles.
+    let mut page_theme = *theme;
+    page_theme.prose = match app.page.style {
+        TextStyle::Bold => theme.prose.add_modifier(Modifier::BOLD),
+        TextStyle::Italic => theme.prose.add_modifier(Modifier::ITALIC),
+        TextStyle::Dim => theme.prose.add_modifier(Modifier::DIM),
+        TextStyle::Normal => theme.prose,
+    };
+    let mut lines = text::page_lines(&app.page, prose_width, &page_theme);
     if dialog {
         if let Some(speaker) = &app.page.speaker {
             lines.insert(0, Line::styled(speaker.clone(), theme.title));
             lines.insert(1, Line::default());
         }
     }
-    if map {
-        if let Some(label) = &app.page.map {
-            lines.push(Line::default());
-            lines.push(Line::styled(label.clone(), theme.title));
-        }
-    }
     if app.screen == Screen::End {
         lines.push(Line::default());
-        for line in wrap::wrap_plain(THE_END, width) {
+        for line in wrap::wrap_plain(THE_END, prose_width) {
             lines.push(Line::styled(line, theme.the_end).centered());
         }
     }
@@ -369,7 +439,7 @@ fn draw_page(
         .iter()
         .enumerate()
         .map(|(index, runs)| {
-            text::choice_lines(index, runs, index == app.selected, map, width, theme)
+            text::choice_lines(index, runs, index == app.selected, false, width, theme)
         })
         .collect();
     let choice_rows: u16 = choices.iter().map(|lines| row_count(lines.len())).sum();
@@ -379,7 +449,14 @@ fn draw_page(
         (choice_rows + 1).min(column.height.saturating_sub(MIN_PROSE_ROWS))
     };
     let total = row_count(lines.len());
-    let prose_height = total.clamp(1, column.height.saturating_sub(choices_height).max(1));
+    let available = column.height.saturating_sub(choices_height).max(1);
+    // The image layout reserves room for the picture even when the
+    // description is short; the other layouts flow the choices under prose.
+    let prose_height = if app.page.mode == "image" {
+        available
+    } else {
+        total.clamp(1, available)
+    };
     let [prose_area, choices_area, _] = Layout::vertical([
         Constraint::Length(prose_height),
         Constraint::Length(choices_height),
@@ -387,18 +464,38 @@ fn draw_page(
     ])
     .areas(column);
 
-    // A dialog portrait shares the prose area: the picture on the left,
-    // the text on the rest. A scene picture takes the top of the prose
-    // area, above the text.
-    let prose_area = if let Some(picture) = portrait {
-        let [picture_area, text_area] =
-            Layout::horizontal([Constraint::Percentage(33), Constraint::Min(1)]).areas(prose_area);
-        picture.render(frame, picture_area);
-        text_area
+    // A dialog portrait shares the prose area on the tagged side: the
+    // picture in one column, the text in the rest. An image-layout picture
+    // takes the top of the prose area, above the description.
+    let prose_area = if dialog {
+        if let Some(picture) = portrait {
+            match app.page.side {
+                Side::Left => {
+                    let [picture_area, text_area] =
+                        Layout::horizontal([Constraint::Percentage(33), Constraint::Min(1)])
+                            .areas(prose_area);
+                    picture.render(frame, picture_area);
+                    text_area
+                }
+                Side::Right => {
+                    let [text_area, picture_area] =
+                        Layout::horizontal([Constraint::Min(1), Constraint::Percentage(33)])
+                            .areas(prose_area);
+                    picture.render(frame, picture_area);
+                    text_area
+                }
+            }
+        } else {
+            prose_area
+        }
     } else {
         prose_area
     };
-    let text_area = split_image(frame, prose_area, image);
+    let text_area = if app.page.mode == "image" {
+        split_image(frame, prose_area, image)
+    } else {
+        prose_area
+    };
 
     app.viewport = text_area.height;
     app.max_scroll = total.saturating_sub(text_area.height);
@@ -517,13 +614,37 @@ mod tests {
     use ratatui::Terminal;
 
     fn render(app: &mut App, width: u16, height: u16) -> Buffer {
+        render_with(app, width, height, None, None)
+    }
+
+    fn render_with(
+        app: &mut App,
+        width: u16,
+        height: u16,
+        portrait: Option<&mut Picture>,
+        image: Option<&mut Picture>,
+    ) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let theme = Theme::colored();
         let mut dice = DiceArt::new();
         terminal
-            .draw(|frame| draw(frame, app, &theme, None, None, None, &mut dice))
+            .draw(|frame| draw(frame, app, &theme, None, portrait, image, &mut dice))
             .unwrap();
         terminal.backend().buffer().clone()
+    }
+
+    fn picture() -> Picture {
+        use image::GenericImage;
+        // A vertical gradient so the half-block fallback paints visible
+        // upper/lower blocks rather than a flat fill.
+        let mut image = image::DynamicImage::new_rgb8(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let value = if y < 2 { 255 } else { 0 };
+                image.put_pixel(x, y, image::Rgba([value, value, value, 255]));
+            }
+        }
+        crate::picture::Painter::halfblocks().view(image)
     }
 
     fn row(buffer: &Buffer, y: u16) -> String {
@@ -558,7 +679,15 @@ mod tests {
         assert_eq!(app.choice_areas[1].y, first as u16 + 1);
         assert!(rows[14].starts_with("────"), "{rows:?}");
         assert!(rows[15].contains("Health 10/10"), "{rows:?}");
-        assert!(rows[15].ends_with("q quit"), "{rows:?}");
+        assert!(
+            rows[15].contains("Sheet"),
+            "the bottom bar shows buttons: {rows:?}"
+        );
+        assert!(rows[15].contains("Menu"), "{rows:?}");
+        assert!(
+            !app.button_areas.is_empty(),
+            "the buttons record click targets"
+        );
 
         let x = app.choice_areas[0].x;
         let selected = buffer.cell((x, first as u16)).unwrap();
@@ -568,13 +697,19 @@ mod tests {
     }
 
     #[test]
-    fn the_prose_column_is_capped_and_centered() {
-        let mut app = app();
-        let buffer = render(&mut app, 120, 16);
-        let rows = lines_of(&buffer);
-        let leading = rows[2].len() - rows[2].trim_start().len();
-        assert_eq!(leading, (120 - MEASURE as usize) / 2);
-        assert_eq!(app.choice_areas[0].width, MEASURE);
+    fn the_prose_column_uses_the_terminal_width() {
+        for width in [40u16, 80, 120, 160] {
+            let mut app = app();
+            let buffer = render(&mut app, width, 16);
+            let rows = lines_of(&buffer);
+            let leading = rows[2].len() - rows[2].trim_start().len();
+            assert_eq!(leading, MARGIN as usize, "the margin holds at {width}");
+            assert_eq!(
+                app.choice_areas[0].width,
+                width - 2 * MARGIN,
+                "the column fills the width at {width}"
+            );
+        }
     }
 
     #[test]
@@ -643,7 +778,10 @@ mod tests {
         assert!(rows[2].contains("entry 19"), "{rows:?}");
         assert!(rows[8].contains("entry 13"), "{rows:?}");
         assert!(rows[9].ends_with("< 1/3 >"), "{rows:?}");
-        assert!(rows[11].contains("Backspace back"), "{rows:?}");
+        assert!(
+            rows[11].contains("Sheet"),
+            "the bottom bar keeps its buttons: {rows:?}"
+        );
 
         app.update(Action::PageDown).unwrap();
         let buffer = render(&mut app, 40, 12);
@@ -671,25 +809,90 @@ mod tests {
     }
 
     #[test]
-    fn a_map_scene_labels_the_map_and_marks_the_locations() {
+    fn an_image_layout_draws_the_picture_above_the_description() {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
         app.update(Action::Confirm).unwrap();
         app.update(Action::Confirm).unwrap();
-        let buffer = render(&mut app, 40, 12);
+        assert_eq!(app.page.mode, "image");
+        let mut image = picture();
+        let buffer = render_with(&mut app, 40, 16, None, Some(&mut image));
         let rows = lines_of(&buffer);
         assert!(
-            rows.iter().any(|r| r.trim() == "Two ways down."),
-            "{rows:?}"
-        );
-        assert!(rows.iter().any(|r| r.trim() == "valley"), "{rows:?}");
-        assert!(
-            rows.iter().any(|r| r.contains("1. ◆ The bridge")),
+            rows.iter().any(|r| r.contains("Two ways down.")),
             "{rows:?}"
         );
         assert!(
-            rows.iter().any(|r| r.contains("2. ◆ The scree")),
-            "{rows:?}"
+            rows.iter().any(|r| r.contains("1. The bridge")),
+            "the choices draw without a map marker: {rows:?}"
+        );
+        let drawn: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(
+            drawn.contains('▀') || drawn.contains('▄'),
+            "the picture draws half blocks"
+        );
+    }
+
+    #[test]
+    fn a_dialog_portrait_draws_on_the_tagged_side() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.page.mode, "dialog");
+        assert_eq!(app.page.side, Side::Right);
+        let mut portrait = picture();
+        let buffer = render_with(&mut app, 40, 16, Some(&mut portrait), None);
+        let rows = lines_of(&buffer);
+        let prose = rows
+            .iter()
+            .find(|r| r.contains("Inside."))
+            .expect("the prose draws");
+        let leading = prose.len() - prose.trim_start().len();
+        assert!(
+            leading < 10,
+            "a right-side portrait leaves the prose on the left: {prose:?}"
+        );
+        let drawn: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(drawn.contains('▀') || drawn.contains('▄'));
+    }
+
+    #[test]
+    fn a_dialog_portrait_wraps_the_prose_to_its_column() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.page.mode, "dialog");
+        // Words that fit the narrow text column stay on the line, and the
+        // next word wraps instead of running under the portrait.
+        app.page.paragraphs = vec![markup::parse("AAAAAAAAAA BBBBBBBBBB CCCCCCCCCC DDDDDDDDDD")];
+        let mut portrait = picture();
+        let buffer = render_with(&mut app, 40, 16, Some(&mut portrait), None);
+        let rows = lines_of(&buffer);
+        let line = rows
+            .iter()
+            .find(|row| row.contains("AAAAAAAAAA"))
+            .expect("the prose draws");
+        assert!(
+            line.contains("BBBBBBBBBB"),
+            "the second word fits the text column: {line:?}"
+        );
+        assert!(
+            !line.contains("CCCC"),
+            "the next word wraps instead of reaching the portrait column: {line:?}"
+        );
+    }
+
+    #[test]
+    fn a_prose_layout_draws_no_scene_picture() {
+        let mut app = app();
+        assert_eq!(app.page.mode, "prose");
+        // Even with a picture offered, the prose layout draws text only.
+        let mut image = picture();
+        let buffer = render_with(&mut app, 40, 16, None, Some(&mut image));
+        let drawn: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(
+            !drawn.contains('▀') && !drawn.contains('▄'),
+            "the prose layout draws no picture"
         );
     }
 
@@ -742,7 +945,10 @@ mod tests {
             );
         }
         assert!(app.choice_areas.is_empty());
-        assert!(rows[11].ends_with("Enter close"), "{rows:?}");
+        assert!(
+            rows[11].contains("Menu"),
+            "the ending keeps the bar buttons: {rows:?}"
+        );
     }
 
     #[test]
@@ -764,6 +970,7 @@ mod tests {
         assert_eq!(app.choice_areas.len(), 2, "the big window records choices");
         app.menu_areas = vec![(0, Rect::new(0, 2, 40, 1))];
         app.item_areas = vec![("key".to_string(), Rect::new(0, 3, 40, 1))];
+        app.button_areas = vec![(View::Map, Rect::new(0, 4, 10, 1))];
         let buffer = render(&mut app, 60, 5);
         assert!(row(&buffer, 0).contains("Window too small"));
         assert!(
@@ -777,6 +984,10 @@ mod tests {
         assert!(
             app.item_areas.is_empty(),
             "stale item targets must not survive the resize"
+        );
+        assert!(
+            app.button_areas.is_empty(),
+            "stale button targets must not survive the resize"
         );
     }
 }

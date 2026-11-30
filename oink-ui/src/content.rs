@@ -11,17 +11,67 @@ use oink_core::oink_rulebook::{Character, Rulebook};
 use oink_core::{CheckRecord, Event};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::config::{ReaderConfig, SheetGroup, TopBar};
+use crate::config::{Stat, StatKind};
+
+/// The number of inventory items on one page. A fixed player default.
+pub const ITEMS_PER_PAGE: usize = 8;
+/// The number of entries the session log keeps. A fixed player default.
+pub const LOG_ENTRIES: usize = 50;
+
+/// One group of the character sheet, in display order.
+///
+/// The sheet shows every group in this fixed order; the order is a player
+/// choice, not a bundle setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetGroup {
+    Characteristics,
+    Abilities,
+    Perks,
+    Conditions,
+    Spells,
+}
+
+impl SheetGroup {
+    pub const ALL: [Self; 5] = [
+        Self::Characteristics,
+        Self::Abilities,
+        Self::Perks,
+        Self::Conditions,
+        Self::Spells,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Characteristics => "characteristics",
+            Self::Abilities => "abilities",
+            Self::Perks => "perks",
+            Self::Conditions => "conditions",
+            Self::Spells => "spells",
+        }
+    }
+
+    /// The heading drawn above the group on the sheet.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Characteristics => "Characteristics",
+            Self::Abilities => "Abilities",
+            Self::Perks => "Perks",
+            Self::Conditions => "Conditions",
+            Self::Spells => "Spells",
+        }
+    }
+}
 
 /// A screen the reader can show.
 ///
-/// The reader shows the story page. The other screens are the panels: the
-/// character sheet, the inventory, and the session log. `Menu` holds the save
-/// and load slots.
+/// The reader shows the story page. The other screens are the fixed pages:
+/// the character sheet, the map, the inventory, and the session log. `Menu`
+/// holds the save and load slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Reader,
     Sheet,
+    Map,
     Inventory,
     Log,
     Menu,
@@ -97,7 +147,9 @@ pub struct Scene {
     pub mood: Option<String>,
     /// The portrait override, from the `# portrait: <id>` tag.
     pub portrait: Option<String>,
-    /// The map layout, from the `# map: <id>` tag.
+    /// The dialog portrait side, from the `# side: <left|right>` tag.
+    pub side: Option<String>,
+    /// The active map of the fixed map page, from the `# map: <id>` tag.
     pub map: Option<String>,
     /// The scene picture, from the `# image: <file>` tag, relative to the
     /// bundle directory.
@@ -119,6 +171,7 @@ impl Default for Scene {
             speaker: None,
             mood: None,
             portrait: None,
+            side: None,
             map: None,
             image: None,
             paragraphs: Vec::new(),
@@ -138,6 +191,7 @@ impl Scene {
                 speaker,
                 mood,
                 portrait,
+                side,
                 map,
                 image,
                 // The device players show checks as text lines, so the dice
@@ -150,6 +204,7 @@ impl Scene {
                 speaker: speaker.clone(),
                 mood: mood.clone(),
                 portrait: portrait.clone(),
+                side: side.clone(),
                 map: map.clone(),
                 image: image.clone(),
                 paragraphs: text
@@ -231,67 +286,96 @@ impl BarValue {
     }
 }
 
-/// The top summary bar: resources on the left, characteristics on the right.
+/// The values of one bar, in configuration order.
 ///
-/// The values come from the live character sheet and the ids listed in
-/// `layout.top_bar`. The renderer places the two groups at the bar edges and
-/// drops what does not fit.
+/// The values come from the live character sheet and the `stats` list of a
+/// [`crate::config::BarConfig`]. The renderer draws them in order and drops
+/// what does not fit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {
-    pub resources: Vec<BarValue>,
-    pub characteristics: Vec<BarValue>,
+    pub values: Vec<BarValue>,
 }
 
 impl Header {
     /// Read the configured values from the rulebook and the character.
     ///
     /// Unknown ids are skipped: [`crate::config::UiConfig::validate`] reports
-    /// them before the player starts.
-    pub fn new(rulebook: &Rulebook, character: &Character, config: &TopBar) -> Self {
-        let resources = config
-            .resources
-            .iter()
-            .filter_map(|id| {
-                let definition = rulebook.resources.get(id)?;
-                let value = character.resource(id)?;
-                let max = character.resource_max(rulebook, id)?;
-                Some(BarValue {
-                    label: definition.name.clone(),
-                    value: format!("{value}/{max}"),
-                })
-            })
-            .collect();
-        let characteristics = config
-            .characteristics
-            .iter()
-            .filter_map(|id| {
-                let definition = rulebook.characteristics.get(id)?;
-                let value = character.characteristic(id)?;
-                Some(BarValue {
-                    label: definition.name.clone(),
-                    value: value.to_string(),
-                })
-            })
-            .collect();
-        Self {
-            resources,
-            characteristics,
+    /// them before the player starts. A `level` stat shows nothing without a
+    /// levelling section, and a `conditions` stat shows nothing when no
+    /// condition is active.
+    pub fn new(rulebook: &Rulebook, character: &Character, stats: &[Stat]) -> Self {
+        let mut values = Vec::new();
+        for stat in stats {
+            match stat.kind {
+                StatKind::Resource => {
+                    let Some(id) = &stat.name else { continue };
+                    let Some(definition) = rulebook.resources.get(id) else {
+                        continue;
+                    };
+                    let Some(value) = character.resource(id) else {
+                        continue;
+                    };
+                    let value = match character.resource_max(rulebook, id) {
+                        Some(max) => format!("{value}/{max}"),
+                        None => value.to_string(),
+                    };
+                    values.push(BarValue {
+                        label: definition.name.clone(),
+                        value,
+                    });
+                }
+                StatKind::Characteristic => {
+                    let Some(id) = &stat.name else { continue };
+                    let Some(definition) = rulebook.characteristics.get(id) else {
+                        continue;
+                    };
+                    let Some(value) = character.characteristic(id) else {
+                        continue;
+                    };
+                    values.push(BarValue {
+                        label: definition.name.clone(),
+                        value: value.to_string(),
+                    });
+                }
+                StatKind::Level => {
+                    if rulebook.levelling.is_some() {
+                        values.push(BarValue {
+                            label: "Level".to_string(),
+                            value: character.level().to_string(),
+                        });
+                    }
+                }
+                StatKind::Conditions => {
+                    let names: Vec<String> = character
+                        .condition_ids()
+                        .map(|id| {
+                            rulebook
+                                .conditions
+                                .get(id)
+                                .map(|condition| condition.name.clone())
+                                .unwrap_or_else(|| id.to_string())
+                        })
+                        .collect();
+                    if !names.is_empty() {
+                        values.push(BarValue {
+                            label: "Conditions".to_string(),
+                            value: names.join(", "),
+                        });
+                    }
+                }
+            }
         }
+        Self { values }
     }
 
-    /// The resource values as one line, in configuration order.
-    pub fn resources_text(&self) -> String {
-        join(&self.resources)
-    }
-
-    /// The characteristic values as one line, in configuration order.
-    pub fn characteristics_text(&self) -> String {
-        join(&self.characteristics)
+    /// The values as one line, in configuration order.
+    pub fn text(&self) -> String {
+        join(&self.values)
     }
 
     /// True when the bar has no values to show.
     pub fn is_empty(&self) -> bool {
-        self.resources.is_empty() && self.characteristics.is_empty()
+        self.values.is_empty()
     }
 }
 
@@ -314,20 +398,15 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// The character sheet: one heading per configured group and its entries.
+    /// The character sheet: one heading per group and its entries.
     ///
-    /// Characteristics and abilities show their value, perks and conditions
-    /// their name, and spells their ability and cost. Entries are sorted by
-    /// name. An empty group shows `None` so the configured order stays
-    /// visible.
-    pub fn sheet(
-        rulebook: &Rulebook,
-        character: &Character,
-        config: &ReaderConfig,
-        columns: usize,
-    ) -> Self {
+    /// The groups draw in the fixed [`SheetGroup::ALL`] order. Characteristics
+    /// and abilities show their value, perks and conditions their name, and
+    /// spells their ability and cost. Entries are sorted by name. An empty
+    /// group shows `None` so the order stays visible.
+    pub fn sheet(rulebook: &Rulebook, character: &Character, columns: usize) -> Self {
         let mut lines = Vec::new();
-        for (index, group) in config.sheet_order.iter().enumerate() {
+        for (index, group) in SheetGroup::ALL.iter().enumerate() {
             let mut heading = wrap_text(group.label(), columns, Tone::Accent);
             if index > 0 {
                 if let Some(first) = heading.first_mut() {
@@ -368,18 +447,13 @@ impl Panel {
         }
     }
 
-    /// The carried items, sorted by name and split into `items_per_page`
-    /// groups.
+    /// The carried items, sorted by name and split into pages of
+    /// [`ITEMS_PER_PAGE`] items.
     ///
     /// An item shows its name, its count when the stack holds more than one
     /// unit, and its unit weight when the rulebook gives one. An empty
     /// inventory shows a notice.
-    pub fn inventory(
-        rulebook: &Rulebook,
-        character: &Character,
-        config: &ReaderConfig,
-        columns: usize,
-    ) -> Self {
+    pub fn inventory(rulebook: &Rulebook, character: &Character, columns: usize) -> Self {
         let mut items: Vec<(String, String, u32, u32)> = character
             .item_stacks()
             .filter_map(|(id, count)| {
@@ -394,7 +468,7 @@ impl Panel {
             .collect();
         items.sort_by(|left, right| (&left.1, &left.0).cmp(&(&right.1, &right.0)));
 
-        let per_page = config.items_per_page.max(1);
+        let per_page = ITEMS_PER_PAGE.max(1);
         let mut lines = Vec::new();
         for (index, (id, name, count, weight)) in items.into_iter().enumerate() {
             let mut entry = name;
@@ -509,11 +583,6 @@ impl Log {
         }
     }
 
-    /// A log sized by `reader.log_entries`.
-    pub fn from_config(config: &ReaderConfig) -> Self {
-        Self::new(config.log_entries)
-    }
-
     /// Record one entry, dropping the oldest when the buffer is full.
     pub fn push(&mut self, entry: impl Into<String>) {
         if self.capacity == 0 {
@@ -545,6 +614,13 @@ impl Log {
     /// The log as a panel, newest entry first.
     pub fn panel(&self, columns: usize) -> Panel {
         Panel::log(self.entries().rev(), columns)
+    }
+}
+
+impl Default for Log {
+    /// A log sized by the fixed [`LOG_ENTRIES`] default.
+    fn default() -> Self {
+        Self::new(LOG_ENTRIES)
     }
 }
 
@@ -890,6 +966,7 @@ mod tests {
                 speaker: None,
                 mood: None,
                 portrait: None,
+                side: None,
                 map: None,
                 image: None,
                 dice: None,
@@ -914,6 +991,7 @@ mod tests {
             speaker: Some("keeper".to_string()),
             mood: None,
             portrait: None,
+            side: Some("right".to_string()),
             map: Some("valley".to_string()),
             image: Some("art/valley.png".to_string()),
             dice: None,
@@ -923,12 +1001,14 @@ mod tests {
         let scene = Scene::from_event(&event, Vec::new());
         assert_eq!(scene.mode, "dialog");
         assert_eq!(scene.speaker.as_deref(), Some("keeper"));
+        assert_eq!(scene.side.as_deref(), Some("right"));
         assert_eq!(scene.map.as_deref(), Some("valley"));
         assert_eq!(scene.image.as_deref(), Some("art/valley.png"));
         assert_eq!(scene.mood, None);
         assert_eq!(scene.portrait, None);
         assert_eq!(Scene::default().mode, "prose");
         assert_eq!(Scene::default().speaker, None);
+        assert_eq!(Scene::default().side, None);
     }
 
     fn check(outcome: &str) -> CheckRecord {
@@ -1148,45 +1228,71 @@ starting_character:
   resources: { health: 8, focus: 3 }
 "#;
 
-    fn header(config: TopBar) -> Header {
+    fn stat(kind: StatKind, name: Option<&str>) -> Stat {
+        Stat {
+            kind,
+            name: name.map(str::to_string),
+        }
+    }
+
+    fn header(stats: Vec<Stat>) -> Header {
         let rulebook = Rulebook::load(HEADER_RULEBOOK)
             .expect("rulebook loads")
             .rulebook;
         let character = Character::from_starting(&rulebook);
-        Header::new(&rulebook, &character, &config)
+        Header::new(&rulebook, &character, &stats)
     }
 
     #[test]
     fn the_header_reads_resources_and_characteristics() {
-        let config = TopBar {
-            resources: vec!["health".to_string(), "focus".to_string()],
-            characteristics: vec!["intellect".to_string(), "physique".to_string()],
-            height: None,
-        };
-        let header = header(config);
-        assert_eq!(header.resources_text(), "Health 8/10  Focus 3/5");
-        assert_eq!(header.characteristics_text(), "Intellect 9  Physique 7");
+        let header = header(vec![
+            stat(StatKind::Resource, Some("health")),
+            stat(StatKind::Resource, Some("focus")),
+            stat(StatKind::Characteristic, Some("intellect")),
+            stat(StatKind::Characteristic, Some("physique")),
+        ]);
+        assert_eq!(
+            header.text(),
+            "Health 8/10  Focus 3/5  Intellect 9  Physique 7"
+        );
         assert!(!header.is_empty());
     }
 
     #[test]
     fn the_header_keeps_the_configured_order_and_skips_unknown_ids() {
-        let config = TopBar {
-            resources: vec!["missing".to_string(), "focus".to_string()],
-            characteristics: vec!["physique".to_string()],
-            height: None,
-        };
-        let header = header(config);
-        assert_eq!(header.resources_text(), "Focus 3/5");
-        assert_eq!(header.characteristics_text(), "Physique 7");
+        let header = header(vec![
+            stat(StatKind::Resource, Some("missing")),
+            stat(StatKind::Resource, Some("focus")),
+            stat(StatKind::Characteristic, Some("physique")),
+        ]);
+        assert_eq!(header.text(), "Focus 3/5  Physique 7");
+    }
+
+    #[test]
+    fn the_header_shows_conditions_and_skips_level_without_levelling() {
+        let rulebook = Rulebook::load(HEADER_RULEBOOK)
+            .expect("rulebook loads")
+            .rulebook;
+        let mut character = Character::from_starting(&rulebook);
+        character.add_condition(&rulebook, "bruised");
+        let header = Header::new(
+            &rulebook,
+            &character,
+            &[
+                stat(StatKind::Level, None),
+                stat(StatKind::Conditions, None),
+            ],
+        );
+        // The header rulebook has no levelling section and no conditions
+        // definitions, so the level drops and the condition shows its id.
+        assert_eq!(header.text(), "Conditions bruised");
     }
 
     #[test]
     fn an_empty_header_has_no_text() {
-        let header = header(TopBar::default());
+        let header = header(Vec::new());
         assert!(header.is_empty());
-        assert!(header.resources_text().is_empty());
-        assert!(header.characteristics_text().is_empty());
+        assert!(header.text().is_empty());
     }
 
     const SHEET_RULEBOOK: &str = r#"
@@ -1218,22 +1324,22 @@ starting_character:
   resources: { focus: 3 }
 "#;
 
-    fn sheet(config: ReaderConfig) -> Panel {
+    fn sheet() -> Panel {
         let rulebook = Rulebook::load(SHEET_RULEBOOK)
             .expect("rulebook loads")
             .rulebook;
         let mut character = Character::from_starting(&rulebook);
         character.add_condition(&rulebook, "bruised");
-        Panel::sheet(&rulebook, &character, &config, 80)
+        Panel::sheet(&rulebook, &character, 80)
     }
 
-    fn inventory(config: ReaderConfig) -> Panel {
+    fn inventory() -> Panel {
         let rulebook = Rulebook::load(SHEET_RULEBOOK)
             .expect("rulebook loads")
             .rulebook;
         let mut character = Character::from_starting(&rulebook);
         character.add_item(&rulebook, "rope");
-        Panel::inventory(&rulebook, &character, &config, 80)
+        Panel::inventory(&rulebook, &character, 80)
     }
 
     fn texts(panel: &Panel) -> Vec<String> {
@@ -1242,7 +1348,7 @@ starting_character:
 
     #[test]
     fn the_sheet_lists_every_group_with_its_entries() {
-        let panel = sheet(ReaderConfig::default());
+        let panel = sheet();
         assert_eq!(panel.title, "Sheet");
         let lines = texts(&panel);
         for expected in [
@@ -1271,34 +1377,55 @@ starting_character:
     }
 
     #[test]
-    fn the_sheet_follows_the_configured_group_order() {
-        let config = ReaderConfig {
-            sheet_order: vec![SheetGroup::Spells, SheetGroup::Characteristics],
-            ..ReaderConfig::default()
-        };
-        let lines = texts(&sheet(config));
-        assert_eq!(lines[0], "Spells");
-        assert_eq!(lines[1], "Fireball (Might, 2 Focus)");
-        assert!(lines.contains(&"Characteristics".to_string()));
-        assert!(!lines.contains(&"Perks".to_string()));
+    fn the_sheet_uses_the_fixed_group_order() {
+        let lines = texts(&sheet());
+        let headings: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| {
+                SheetGroup::ALL
+                    .iter()
+                    .find(|group| line.as_str() == group.label())
+                    .map(|group| group.as_str())
+            })
+            .collect();
+        assert_eq!(
+            headings,
+            vec![
+                "characteristics",
+                "abilities",
+                "perks",
+                "conditions",
+                "spells"
+            ]
+        );
     }
 
     #[test]
     fn an_empty_group_shows_none() {
         let rulebook = Rulebook::load("").expect("rulebook loads").rulebook;
         let character = Character::from_starting(&rulebook);
-        let config = ReaderConfig {
-            sheet_order: vec![SheetGroup::Spells],
-            ..ReaderConfig::default()
-        };
-        let panel = Panel::sheet(&rulebook, &character, &config, 80);
-        assert_eq!(texts(&panel), vec!["Spells", "None"]);
+        let panel = Panel::sheet(&rulebook, &character, 80);
+        assert_eq!(
+            texts(&panel),
+            vec![
+                "Characteristics",
+                "None",
+                "Abilities",
+                "None",
+                "Perks",
+                "None",
+                "Conditions",
+                "None",
+                "Spells",
+                "None",
+            ]
+        );
         assert_eq!(panel.lines[1].spans[0].tone, Tone::Dim);
     }
 
     #[test]
     fn every_sheet_group_starts_a_page() {
-        let panel = sheet(ReaderConfig::default());
+        let panel = sheet();
         let mut pager = Pager::new(panel.lines, 10);
         assert_eq!(pager.current()[0].text(), "Characteristics");
         assert!(pager.next_page());
@@ -1309,7 +1436,7 @@ starting_character:
 
     #[test]
     fn the_sheet_pages_without_losing_a_group() {
-        let panel = sheet(ReaderConfig::default());
+        let panel = sheet();
         let mut pager = Pager::new(panel.lines, 3);
         assert!(pager.pages() > 1);
         let mut seen = Vec::new();
@@ -1368,14 +1495,14 @@ starting_character:
 
     #[test]
     fn the_inventory_lists_names_weights_and_stack_counts() {
-        let panel = inventory(ReaderConfig::default());
+        let panel = inventory();
         assert_eq!(panel.title, "Inventory");
         assert_eq!(texts(&panel), vec!["Key", "Rope x2 (2)", "Torch (1)"]);
     }
 
     #[test]
     fn inventory_lines_name_their_item() {
-        let panel = inventory(ReaderConfig::default());
+        let panel = inventory();
         let items: Vec<&str> = panel
             .lines
             .iter()
@@ -1385,40 +1512,38 @@ starting_character:
     }
 
     #[test]
-    fn the_inventory_pages_by_item_count() {
-        let config = ReaderConfig {
-            items_per_page: 1,
-            ..ReaderConfig::default()
-        };
-        let panel = inventory(config);
+    fn the_inventory_pages_by_the_fixed_item_count() {
+        let mut yaml = String::from("items:\n");
+        for number in 0..9 {
+            yaml.push_str(&format!("  item{number}: {{ name: Item {number} }}\n"));
+        }
+        yaml.push_str(
+            "starting_character:\n  inventory: [item0, item1, item2, item3, item4, item5, item6, item7, item8]\n",
+        );
+        let rulebook = Rulebook::load(&yaml).expect("rulebook loads").rulebook;
+        let character = Character::from_starting(&rulebook);
+        let panel = Panel::inventory(&rulebook, &character, 80);
         let mut pager = Pager::new(panel.lines, 10);
-        assert_eq!(pager.pages(), 3);
-        assert_eq!(pager.current()[0].text(), "Key");
+        assert_eq!(pager.pages(), 2, "nine items split into pages of eight");
+        assert_eq!(pager.current().len(), ITEMS_PER_PAGE);
         assert!(pager.next_page());
-        assert_eq!(pager.current()[0].text(), "Rope x2 (2)");
-        assert!(pager.next_page());
-        assert_eq!(pager.current()[0].text(), "Torch (1)");
+        assert_eq!(pager.current().len(), 1);
     }
 
     #[test]
     fn item_count_and_weight_share_one_line() {
-        let config = ReaderConfig {
-            items_per_page: 2,
-            ..ReaderConfig::default()
-        };
-        let panel = inventory(config);
+        let panel = inventory();
         let mut pager = Pager::new(panel.lines, 10);
-        assert_eq!(pager.current().len(), 2);
-        assert!(pager.next_page());
-        assert_eq!(pager.current().len(), 1);
-        assert_eq!(pager.current()[0].text(), "Torch (1)");
+        assert_eq!(pager.pages(), 1, "three items fit one page of eight");
+        assert_eq!(pager.current().len(), 3);
+        assert_eq!(pager.current()[1].text(), "Rope x2 (2)");
     }
 
     #[test]
     fn an_empty_inventory_shows_a_notice() {
         let rulebook = Rulebook::load("").expect("rulebook loads").rulebook;
         let character = Character::from_starting(&rulebook);
-        let panel = Panel::inventory(&rulebook, &character, &ReaderConfig::default(), 40);
+        let panel = Panel::inventory(&rulebook, &character, 40);
         assert_eq!(texts(&panel), vec!["Empty inventory."]);
         assert_eq!(panel.lines[0].spans[0].tone, Tone::Dim);
     }

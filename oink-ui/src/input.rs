@@ -16,6 +16,7 @@ pub enum Focus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarButton {
     Sheet,
+    Map,
     Inventory,
     Log,
     Menu,
@@ -23,12 +24,19 @@ pub enum BarButton {
 
 impl BarButton {
     /// The buttons the bar shows, in drawing order.
-    pub const ALL: [Self; 4] = [Self::Sheet, Self::Inventory, Self::Log, Self::Menu];
+    pub const ALL: [Self; 5] = [
+        Self::Sheet,
+        Self::Map,
+        Self::Inventory,
+        Self::Log,
+        Self::Menu,
+    ];
     pub const COUNT: usize = Self::ALL.len();
 
     pub const fn view(self) -> View {
         match self {
             Self::Sheet => View::Sheet,
+            Self::Map => View::Map,
             Self::Inventory => View::Inventory,
             Self::Log => View::Log,
             Self::Menu => View::Menu,
@@ -39,9 +47,24 @@ impl BarButton {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Sheet => "Sheet",
+            Self::Map => "Map",
             Self::Inventory => "Inventory",
             Self::Log => "Log",
             Self::Menu => "Menu",
+        }
+    }
+
+    /// The button for a name from the `ui` block, or `None` for an unknown
+    /// name. [`crate::config::UiConfig`] rejects unknown names before a
+    /// player starts, so a host can skip the `None` case.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "sheet" => Some(Self::Sheet),
+            "map" => Some(Self::Map),
+            "inventory" => Some(Self::Inventory),
+            "log" => Some(Self::Log),
+            "menu" => Some(Self::Menu),
+            _ => None,
         }
     }
 }
@@ -82,6 +105,7 @@ pub enum Key {
     /// A choice number from 1 to 9. Zero and values above 9 do nothing.
     Digit(u8),
     Sheet,
+    Map,
     Inventory,
     Log,
     Menu,
@@ -108,6 +132,7 @@ impl Key {
             }
             Self::Digit(_) => None,
             Self::Sheet => Some(Action::Open(View::Sheet)),
+            Self::Map => Some(Action::Open(View::Map)),
             Self::Inventory => Some(Action::Open(View::Inventory)),
             Self::Log => Some(Action::Open(View::Log)),
             Self::Menu => Some(Action::Open(View::Menu)),
@@ -134,6 +159,8 @@ pub struct UiState {
     focus: Focus,
     choice: usize,
     choice_count: usize,
+    buttons: [BarButton; BarButton::COUNT],
+    button_count: usize,
     bar: usize,
 }
 
@@ -150,6 +177,8 @@ impl UiState {
             focus: Focus::Choices,
             choice: 0,
             choice_count: 0,
+            buttons: BarButton::ALL,
+            button_count: BarButton::COUNT,
             bar: 0,
         }
     }
@@ -171,7 +200,31 @@ impl UiState {
     }
 
     pub const fn highlighted_button(self) -> BarButton {
-        BarButton::ALL[self.bar]
+        if self.button_count == 0 {
+            BarButton::ALL[0]
+        } else {
+            self.buttons[if self.bar < self.button_count {
+                self.bar
+            } else {
+                0
+            }]
+        }
+    }
+
+    /// The buttons the bars show, in reading order (the top bar, then the
+    /// bottom bar). The host sets them from the `ui` block. The default is
+    /// every button.
+    pub fn set_buttons(&mut self, buttons: &[BarButton]) {
+        let count = buttons.len().min(BarButton::COUNT);
+        self.buttons = BarButton::ALL;
+        self.buttons[..count].copy_from_slice(&buttons[..count]);
+        self.button_count = count;
+        if count == 0 {
+            self.focus = Focus::Choices;
+            self.bar = 0;
+        } else if self.bar >= count {
+            self.bar = count - 1;
+        }
     }
 
     /// Set the number of choices in the current scene and clamp the highlight.
@@ -199,14 +252,14 @@ impl UiState {
                 Effect::None
             }
             Action::Left if self.view == View::Reader => {
-                if self.focus == Focus::Bar {
-                    self.bar = (self.bar + BarButton::COUNT - 1) % BarButton::COUNT;
+                if self.focus == Focus::Bar && self.button_count > 0 {
+                    self.bar = (self.bar + self.button_count - 1) % self.button_count;
                 }
                 Effect::None
             }
             Action::Right if self.view == View::Reader => {
-                if self.focus == Focus::Bar {
-                    self.bar = (self.bar + 1) % BarButton::COUNT;
+                if self.focus == Focus::Bar && self.button_count > 0 {
+                    self.bar = (self.bar + 1) % self.button_count;
                 }
                 Effect::None
             }
@@ -274,10 +327,11 @@ impl UiState {
     fn move_up(&mut self) {
         match self.focus {
             Focus::Choices if self.choice > 0 => self.choice -= 1,
-            Focus::Choices => {
+            Focus::Choices if self.button_count > 0 => {
                 self.focus = Focus::Bar;
-                self.bar = BarButton::COUNT - 1;
+                self.bar = self.button_count - 1;
             }
+            Focus::Choices => {}
             Focus::Bar if self.bar > 0 => self.bar -= 1,
             Focus::Bar => {
                 self.focus = Focus::Choices;
@@ -289,11 +343,12 @@ impl UiState {
     fn move_down(&mut self) {
         match self.focus {
             Focus::Choices if self.choice + 1 < self.choice_count => self.choice += 1,
-            Focus::Choices => {
+            Focus::Choices if self.button_count > 0 => {
                 self.focus = Focus::Bar;
                 self.bar = 0;
             }
-            Focus::Bar if self.bar + 1 < BarButton::COUNT => self.bar += 1,
+            Focus::Choices => {}
+            Focus::Bar if self.bar + 1 < self.button_count => self.bar += 1,
             Focus::Bar => {
                 self.focus = Focus::Choices;
                 self.choice = 0;
@@ -345,9 +400,36 @@ mod tests {
         let mut state = with_choices(1);
         state.handle(Action::Down);
         state.handle(Action::Right);
-        assert_eq!(state.highlighted_button(), BarButton::Inventory);
-        assert_eq!(state.handle(Action::Confirm), Effect::Open(View::Inventory));
-        assert_eq!(state.view(), View::Inventory);
+        assert_eq!(state.highlighted_button(), BarButton::Map);
+        assert_eq!(state.handle(Action::Confirm), Effect::Open(View::Map));
+        assert_eq!(state.view(), View::Map);
+    }
+
+    #[test]
+    fn the_highlighted_button_follows_the_configured_buttons() {
+        let mut state = with_choices(1);
+        state.set_buttons(&[BarButton::Log, BarButton::Menu]);
+        assert_eq!(state.handle(Action::Down), Effect::None);
+        assert_eq!(state.focus(), Focus::Bar);
+        assert_eq!(state.highlighted_button(), BarButton::Log);
+        assert_eq!(state.handle(Action::Right), Effect::None);
+        assert_eq!(state.highlighted_button(), BarButton::Menu);
+        assert_eq!(state.handle(Action::Right), Effect::None);
+        assert_eq!(
+            state.highlighted_button(),
+            BarButton::Log,
+            "the bar wraps over the configured buttons"
+        );
+    }
+
+    #[test]
+    fn a_bar_without_buttons_keeps_the_focus_on_the_choices() {
+        let mut state = with_choices(2);
+        state.set_buttons(&[]);
+        state.handle(Action::Down);
+        state.handle(Action::Down);
+        assert_eq!(state.focus(), Focus::Choices);
+        assert_eq!(state.handle(Action::Down), Effect::None);
     }
 
     #[test]
@@ -396,15 +478,30 @@ mod tests {
     #[test]
     fn the_menu_is_on_the_bar() {
         assert!(BarButton::ALL.contains(&BarButton::Menu));
-        assert_eq!(BarButton::COUNT, 4);
+        assert!(BarButton::ALL.contains(&BarButton::Map));
+        assert_eq!(BarButton::COUNT, 5);
     }
 
     #[test]
     fn every_button_has_a_label() {
         assert_eq!(BarButton::Sheet.label(), "Sheet");
+        assert_eq!(BarButton::Map.label(), "Map");
         assert_eq!(BarButton::Inventory.label(), "Inventory");
         assert_eq!(BarButton::Log.label(), "Log");
         assert_eq!(BarButton::Menu.label(), "Menu");
+    }
+
+    #[test]
+    fn a_config_name_maps_to_its_button() {
+        assert_eq!(BarButton::from_name("sheet"), Some(BarButton::Sheet));
+        assert_eq!(BarButton::from_name("map"), Some(BarButton::Map));
+        assert_eq!(
+            BarButton::from_name("inventory"),
+            Some(BarButton::Inventory)
+        );
+        assert_eq!(BarButton::from_name("log"), Some(BarButton::Log));
+        assert_eq!(BarButton::from_name("menu"), Some(BarButton::Menu));
+        assert_eq!(BarButton::from_name("nope"), None);
     }
 
     #[test]
@@ -438,6 +535,7 @@ mod tests {
     fn letter_keys_open_the_views() {
         for (key, view) in [
             (Key::Sheet, View::Sheet),
+            (Key::Map, View::Map),
             (Key::Inventory, View::Inventory),
             (Key::Log, View::Log),
         ] {
@@ -480,6 +578,7 @@ mod tests {
             Key::PageDown,
             Key::Digit(1),
             Key::Sheet,
+            Key::Map,
             Key::Inventory,
             Key::Log,
             Key::Menu,
@@ -497,6 +596,7 @@ mod tests {
             Action::PageDown,
             Action::Pick(0),
             Action::Open(View::Sheet),
+            Action::Open(View::Map),
             Action::Open(View::Inventory),
             Action::Open(View::Log),
             Action::Open(View::Menu),
