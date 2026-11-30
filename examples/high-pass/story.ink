@@ -80,6 +80,7 @@ One talent to claim.
 }
 
 === sheet ===
+# mode: image
 # image: art/pass.pgm
 ~ add_item("climbing_rope")
 { not has_item("rusty_cleaver"):
@@ -93,7 +94,6 @@ A climbing rope is coiled at the top of the pack.
     -> pass1
 
 === pass1 ===
-# mode: map
 # map: ravine
 # image: art/ravine.png
 ~ enter_environment("dark")
@@ -134,6 +134,8 @@ Roll {check_roll()}: {outcome}.
 === keeper ===
 # mode: dialog
 # speaker: keeper
+# mood: calm
+# side: right
 # image: art/shrine.png
 ~ clear_environment("dark")
 The shrine-keeper offers night-sight training, for sharp minds only.

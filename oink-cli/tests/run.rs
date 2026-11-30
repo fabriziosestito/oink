@@ -78,6 +78,8 @@ fn the_demo_images_load() {
     let example = example();
     for path in [
         "art/cleaver.pgm",
+        "art/keeper.pgm",
+        "art/keeper-calm.pgm",
         "art/pass.pgm",
         "art/ravine.png",
         "art/rope.pgm",
@@ -88,6 +90,19 @@ fn the_demo_images_load() {
         assert!(image.width() > 0, "{path} has no width");
         assert!(image.height() > 0, "{path} has no height");
     }
+}
+
+#[test]
+fn the_demo_config_matches_the_ui_schema() {
+    let example = example();
+    let config = std::fs::read_to_string(example.join("config.yaml")).unwrap();
+    let rulebook = std::fs::read_to_string(example.join("rulebook.yaml")).unwrap();
+    let ui = oink_ui::UiConfig::from_config(&config).expect("the ui block parses");
+    let data = oink_core::data::GameData::from_yaml(&config, &rulebook).expect("the data parses");
+    ui.validate(&data.rulebook)
+        .expect("the ui block names known rulebook ids");
+    assert!(ui.characters.contains_key("keeper"));
+    assert_eq!(ui.maps["ravine"].label, "The Ravine");
 }
 
 #[test]
