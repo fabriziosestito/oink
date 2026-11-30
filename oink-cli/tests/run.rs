@@ -103,6 +103,15 @@ fn the_demo_config_matches_the_ui_schema() {
         .expect("the ui block names known rulebook ids");
     assert!(ui.characters.contains_key("keeper"));
     assert_eq!(ui.maps["ravine"].label, "The Ravine");
+    assert!(
+        ui.bottom_bar.buttons.is_empty(),
+        "the demo keeps its fixed-page buttons on the top bar"
+    );
+    let all_buttons: Vec<String> = oink_ui::BarConfig::BUTTONS
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    assert_eq!(ui.top_bar.buttons, all_buttons);
 }
 
 #[test]

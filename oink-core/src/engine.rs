@@ -19,7 +19,7 @@ use std::fmt;
 use std::rc::Rc;
 
 /// The save file format version. A file with another version is rejected.
-pub const SAVE_VERSION: u32 = 1;
+pub const SAVE_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Choice {
@@ -1182,7 +1182,7 @@ A roll waits.
         let mut engine = example_engine("A scene.\n+ [Go]\n    -> END\n");
         assert!(engine.start().is_ok());
         let snapshot = engine.snapshot().unwrap();
-        let future = snapshot.replace("\"version\":1", "\"version\":99");
+        let future = snapshot.replace(&format!("\"version\":{SAVE_VERSION}"), "\"version\":99");
         let error = engine.restore(&future).unwrap_err();
         assert!(error.to_string().contains("99"), "{error}");
         assert!(error.to_string().contains("version"), "{error}");

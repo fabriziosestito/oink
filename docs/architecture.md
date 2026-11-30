@@ -181,7 +181,7 @@ state, the `Character` (including environments and resources), the dice state,
 and the last `Event`. `Engine::restore()` loads the envelope into the same
 engine and returns the saved event, so the player can redraw the scene.
 
-The envelope carries `SAVE_VERSION`, which is 1 today. A file with another
+The envelope carries `SAVE_VERSION`, which is 2 today. A file with another
 version is rejected. Restoring needs the same bundle and story source: the
 engine keeps its compiled story, rulebook, and Ink bindings, and only replaces
 state. The dice state keeps a seeded run repeatable across a save.
