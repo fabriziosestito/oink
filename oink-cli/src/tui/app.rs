@@ -7,7 +7,8 @@ use oink_core::markup::{self, Run};
 use oink_core::oink_rulebook::{Character, Item, Rulebook, StateChange};
 use oink_core::{CheckRecord, Engine, EngineError, Event, DEFAULT_MODE};
 use oink_ui::{
-    CharacterConfig, Log, MapConfig, Pager, Panel, ReaderConfig, StatusConfig, Tone, View,
+    BarConfig, CharacterConfig, Log, MapConfig, Pager, Panel, Stat, StatKind, TextStyle, Tone,
+    View, LOG_ENTRIES,
 };
 use ratatui::layout::{Position, Rect};
 use std::collections::{BTreeMap, VecDeque};
@@ -20,14 +21,28 @@ use crate::saves::Saves;
 const DICE_OVERLAY: &str = "overlay";
 
 /// The presentation settings the player reads from the `ui` block.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Presentation {
-    pub reader: ReaderConfig,
-    pub status: StatusConfig,
+    pub top_bar: BarConfig,
+    pub bottom_bar: BarConfig,
     /// The characters a scene can speak with, keyed by id.
     pub characters: BTreeMap<String, CharacterConfig>,
-    /// The map layouts of the map pages, keyed by id.
+    /// The maps of the fixed map page, keyed by id.
     pub maps: BTreeMap<String, MapConfig>,
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            top_bar: BarConfig {
+                buttons: Vec::new(),
+                ..BarConfig::default()
+            },
+            bottom_bar: BarConfig::default(),
+            characters: BTreeMap::new(),
+            maps: BTreeMap::new(),
+        }
+    }
 }
 
 /// Which screen is showing.
@@ -43,7 +58,7 @@ pub enum Screen {
     Menu,
     /// The detail page of one inventory item.
     Item,
-    /// A panel over the page: the sheet, the inventory, or the log.
+    /// A fixed page over the scene: the sheet, map, inventory, or log.
     Panel(View),
     /// The dice of a check, over the page or the ending.
     Dice,
@@ -67,9 +82,9 @@ pub enum Action {
     ScrollBottom,
     Click(Position),
     Hover(Position),
-    /// Open a panel: the sheet, the inventory, or the log.
+    /// Open a fixed page: the sheet, map, inventory, log, or menu.
     Open(View),
-    /// Leave the open panel.
+    /// Leave the open page.
     Close,
     Quit,
 }
@@ -104,10 +119,18 @@ pub struct MenuRow {
     pub kind: MenuKind,
 }
 
+/// The side of the dialog portrait column.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
 /// One scene, ready to draw.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Page {
-    /// The scene mode from the `# mode: <id>` tag, `prose` by default.
+    /// The page layout from the `# mode: <id>` tag, `prose` by default.
     pub mode: String,
     pub paragraphs: Vec<Vec<Run>>,
     pub checks: Vec<CheckRecord>,
@@ -116,14 +139,17 @@ pub struct Page {
     /// The name of the character speaking, resolved from the
     /// `# speaker: <id>` tag.
     pub speaker: Option<String>,
-    /// The label of the map, resolved from the `# map: <id>` tag.
-    pub map: Option<String>,
     /// The character id whose portrait to draw, from the
-    /// `# portrait: <id>` tag or the speaker. Only a character with a
-    /// configured portrait file appears here.
+    /// `# portrait: <id>` tag or the speaker.
     pub portrait: Option<String>,
+    /// The mood variant, from the `# mood: <id>` tag.
+    pub mood: Option<String>,
+    /// The dialog portrait side, from the `# side: <left|right>` tag.
+    pub side: Side,
+    /// The prose text style of the mood variant.
+    pub style: TextStyle,
     /// The scene picture, from the `# image: <file>` tag, relative to the
-    /// bundle directory.
+    /// bundle directory. Only the `image` layout draws it.
     pub image: Option<String>,
 }
 
@@ -134,19 +160,29 @@ pub struct ResourceStatus {
     pub max: Option<i32>,
 }
 
-/// The character sheet summary for the status bar.
+/// One value of a bar, in configuration order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatEntry {
+    Resource(ResourceStatus),
+    Characteristic { name: String, value: i32 },
+    Conditions(Vec<String>),
+    Level(u32),
+}
+
+/// The values of one bar, built from its `stats` list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
-    pub resources: Vec<ResourceStatus>,
-    pub conditions: Vec<String>,
-    pub level: Option<u32>,
+    pub entries: Vec<StatEntry>,
 }
 
 pub struct App {
     pub title: String,
     pub screen: Screen,
     pub page: Page,
-    pub status: Status,
+    /// The values of the top bar.
+    pub top_status: Status,
+    /// The values of the bottom bar.
+    pub bottom_status: Status,
     /// The highlighted choice.
     pub selected: usize,
     /// Rows scrolled off the top of the prose.
@@ -157,6 +193,8 @@ pub struct App {
     pub viewport: u16,
     /// Where each choice was drawn, set by the view on every draw.
     pub choice_areas: Vec<Rect>,
+    /// Where each bar button was drawn, set by the view on every draw.
+    pub button_areas: Vec<(View, Rect)>,
     /// The open panel, paged by the view.
     pub panel_pager: Pager,
     /// The session log behind the log panel.
@@ -187,13 +225,16 @@ pub struct App {
     item_rows: usize,
     /// The numbered save slots of the bundle.
     saves: Saves,
-    /// The reader settings: page sizes and sheet order.
-    reader: ReaderConfig,
+    /// The top bar settings.
+    pub top_bar: BarConfig,
+    /// The bottom bar settings.
+    pub bottom_bar: BarConfig,
     /// The characters a scene can speak with, keyed by id.
     characters: BTreeMap<String, CharacterConfig>,
-    /// The map layouts of the map pages, keyed by id.
+    /// The maps of the fixed map page, keyed by id.
     maps: BTreeMap<String, MapConfig>,
-    status_config: StatusConfig,
+    /// The active map of the map page, from the last `# map: <id>` tag.
+    active_map: Option<String>,
     engine: Engine,
     /// The column width the panel lines were built for.
     panel_columns: usize,
@@ -218,8 +259,8 @@ impl App {
         saves: Saves,
     ) -> Result<Self, EngineError> {
         let Presentation {
-            reader,
-            status,
+            top_bar,
+            bottom_bar,
             characters,
             maps,
         } = presentation;
@@ -228,14 +269,16 @@ impl App {
             title: engine.data.config.title.clone(),
             screen: Screen::Page,
             page: Page::default(),
-            status: Status::default(),
+            top_status: Status::default(),
+            bottom_status: Status::default(),
             selected: 0,
             scroll: 0,
             max_scroll: 0,
             viewport: 0,
             choice_areas: Vec::new(),
+            button_areas: Vec::new(),
             panel_pager: Pager::new(Vec::new(), 0),
-            log: Log::from_config(&reader),
+            log: Log::new(LOG_ENTRIES),
             quit: false,
             menu_selection: 0,
             menu_message: None,
@@ -249,10 +292,11 @@ impl App {
             item_columns: 0,
             item_rows: 0,
             saves,
-            reader,
+            top_bar,
+            bottom_bar,
             characters,
             maps,
-            status_config: status,
+            active_map: None,
             engine,
             panel_columns: 0,
             panel_view: None,
@@ -390,6 +434,8 @@ impl App {
                 Action::Click(position) => {
                     if let Some(index) = self.choice_at(position) {
                         self.choose(index)?;
+                    } else if let Some(view) = self.button_at(position) {
+                        self.open_panel(view);
                     }
                 }
                 Action::Hover(position) => {
@@ -405,7 +451,7 @@ impl App {
 
     fn open_panel(&mut self, view: View) {
         match view {
-            View::Sheet | View::Inventory | View::Log => {
+            View::Sheet | View::Map | View::Inventory | View::Log => {
                 if !matches!(self.screen, Screen::Panel(_) | Screen::Menu | Screen::Item) {
                     self.panel_return = self.screen;
                 }
@@ -476,6 +522,14 @@ impl App {
         Some((index, id.clone()))
     }
 
+    /// The fixed page under a clicked bar button.
+    fn button_at(&self, position: Position) -> Option<View> {
+        self.button_areas
+            .iter()
+            .find(|(_, area)| area.contains(position))
+            .map(|(view, _)| *view)
+    }
+
     /// Open the detail page of one item.
     fn open_item(&mut self, id: &str) {
         self.item_detail = Some(id.to_string());
@@ -509,10 +563,12 @@ impl App {
     }
 
     /// The picture to draw on the current screen, relative to the bundle.
+    /// Only the `image` layout draws the scene picture; the item detail
+    /// always draws its own.
     pub fn image_path(&self) -> Option<&str> {
         match self.screen {
             Screen::Item => self.detail_image(),
-            Screen::Page | Screen::End => self.scene_image(),
+            Screen::Page | Screen::End if self.page.mode == "image" => self.scene_image(),
             _ => None,
         }
     }
@@ -632,10 +688,44 @@ impl App {
         let rulebook = &self.engine.data.rulebook;
         let character = self.engine.character();
         match view {
-            View::Sheet => Panel::sheet(rulebook, &character, &self.reader, columns),
-            View::Inventory => Panel::inventory(rulebook, &character, &self.reader, columns),
+            View::Sheet => Panel::sheet(rulebook, &character, columns),
+            View::Inventory => Panel::inventory(rulebook, &character, columns),
+            View::Map => self.map_panel(columns),
             _ => self.log.panel(columns),
         }
+    }
+
+    /// The fixed map page: the active map label and the locations of the
+    /// current scene. Map geometry is future work; the page lists the
+    /// choices as locations for now.
+    fn map_panel(&self, columns: usize) -> Panel {
+        let mut lines = Vec::new();
+        if self.active_map.is_none() {
+            lines.extend(text_lines("No map referenced yet.", columns, Tone::Dim));
+        } else if self.page.choices.is_empty() {
+            lines.extend(text_lines(
+                "No locations in this scene.",
+                columns,
+                Tone::Dim,
+            ));
+        } else {
+            for runs in &self.page.choices {
+                let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+                lines.extend(text_lines(&format!("◆ {text}"), columns, Tone::Ink));
+            }
+        }
+        Panel {
+            title: self.map_title(),
+            lines,
+        }
+    }
+
+    /// The label of the active map, or `Map` without one.
+    pub fn map_title(&self) -> String {
+        self.active_map
+            .as_deref()
+            .map(|id| self.map_label(id))
+            .unwrap_or_else(|| "Map".to_string())
     }
 
     /// Rebuild the open panel when the content, the view, or the column
@@ -740,14 +830,49 @@ impl App {
         }
     }
 
-    /// The character id whose portrait the view should draw, if any.
+    /// The character id whose portrait the view should draw, if any. Only a
+    /// dialog scene draws a portrait.
     pub fn portrait(&self) -> Option<&str> {
-        self.page.portrait.as_deref()
+        if self.page.mode == "dialog" {
+            self.page.portrait.as_deref()
+        } else {
+            None
+        }
     }
 
     /// The portrait file of a character, relative to the bundle directory.
+    /// A configured mood portrait wins over the base portrait.
     pub fn portrait_path(&self, id: &str) -> Option<&str> {
-        self.characters.get(id)?.portrait.as_deref()
+        let character = self.characters.get(id)?;
+        if let Some(mood) = self
+            .page
+            .mood
+            .as_deref()
+            .and_then(|mood| character.moods.get(mood))
+        {
+            if let Some(portrait) = &mood.portrait {
+                return Some(portrait);
+            }
+        }
+        character.portrait.as_deref()
+    }
+
+    /// The fixed-page buttons of the bottom bar, in display order.
+    pub fn bottom_buttons(&self) -> Vec<View> {
+        self.bottom_bar
+            .buttons
+            .iter()
+            .filter_map(|name| button_view(name))
+            .collect()
+    }
+
+    /// The fixed-page buttons of the top bar, in display order.
+    pub fn top_buttons(&self) -> Vec<View> {
+        self.top_bar
+            .buttons
+            .iter()
+            .filter_map(|name| button_view(name))
+            .collect()
     }
 
     fn display_name(&self, id: &str) -> String {
@@ -764,6 +889,17 @@ impl App {
             .unwrap_or_else(|| id.to_string())
     }
 
+    /// The text style of a mood variant, or `normal` without one.
+    fn mood_style(&self, character_id: Option<&str>, mood: Option<&str>) -> TextStyle {
+        let Some(character) = character_id.and_then(|id| self.characters.get(id)) else {
+            return TextStyle::Normal;
+        };
+        let Some(mood) = mood.and_then(|mood| character.moods.get(mood)) else {
+            return TextStyle::Normal;
+        };
+        mood.style.unwrap_or_default()
+    }
+
     fn show(&mut self, event: Event) {
         let checks = self.engine.take_checks();
         let changes = self.engine.take_changes();
@@ -776,40 +912,46 @@ impl App {
             self.log.push(change_notice.text.clone());
         }
         self.panel_stale = true;
-        let (mode, speaker, portrait_tag, map, image, dice, text, choices, screen) = match event {
-            Event::Scene {
-                mode,
-                speaker,
-                portrait,
-                map,
-                image,
-                dice,
-                text,
-                choices,
-                ..
-            } => (
-                mode,
-                speaker,
-                portrait,
-                map,
-                image,
-                dice,
-                text,
-                choices,
-                Screen::Page,
-            ),
-            Event::TheEnd { text, dice, .. } => (
-                DEFAULT_MODE.to_string(),
-                None,
-                None,
-                None,
-                None,
-                dice,
-                text,
-                Vec::new(),
-                Screen::End,
-            ),
-        };
+        let (mode, speaker, mood, portrait_tag, side, map, image, dice, text, choices, screen) =
+            match event {
+                Event::Scene {
+                    mode,
+                    speaker,
+                    mood,
+                    portrait,
+                    side,
+                    map,
+                    image,
+                    dice,
+                    text,
+                    choices,
+                } => (
+                    mode,
+                    speaker,
+                    mood,
+                    portrait,
+                    side,
+                    map,
+                    image,
+                    dice,
+                    text,
+                    choices,
+                    Screen::Page,
+                ),
+                Event::TheEnd { text, dice, .. } => (
+                    DEFAULT_MODE.to_string(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    dice,
+                    text,
+                    Vec::new(),
+                    Screen::End,
+                ),
+            };
         // The `# dice: overlay` tag makes the overlay the only
         // presentation of the scene's active checks: the page draws no
         // text line for them. Passive checks have no dice, so they always
@@ -824,17 +966,18 @@ impl App {
                 text_checks.push(check);
             }
         }
+        // The active map persists until a later scene names another one.
+        if let Some(map) = &map {
+            self.active_map = Some(map.clone());
+        }
         let speaker_name = speaker.as_deref().map(|id| self.display_name(id));
-        let map_label = map.as_deref().map(|id| self.map_label(id));
-        // The portrait to draw: the explicit tag wins, then the speaker's
-        // own portrait. A character without a configured portrait file
-        // draws name only.
-        let portrait = portrait_tag.or(speaker).filter(|id| {
-            self.characters
-                .get(id)
-                .and_then(|character| character.portrait.as_ref())
-                .is_some()
-        });
+        // The portrait to draw: the explicit tag wins, then the speaker.
+        let portrait_id = portrait_tag.or(speaker);
+        let side = match side.as_deref() {
+            Some("right") => Side::Right,
+            _ => Side::Left,
+        };
+        let style = self.mood_style(portrait_id.as_deref(), mood.as_deref());
         self.page = Page {
             mode,
             paragraphs: text.iter().map(|p| markup::parse(p)).collect(),
@@ -842,23 +985,39 @@ impl App {
             notices,
             choices: choices.iter().map(|c| markup::parse(&c.text)).collect(),
             speaker: speaker_name,
-            map: map_label,
-            portrait,
+            portrait: portrait_id,
+            mood,
+            side,
+            style,
             image,
         };
-        self.status = status(&self.engine, &self.status_config);
+        self.top_status = status(&self.engine, &self.top_bar.stats);
+        self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
         self.dice_return = screen;
         self.screen = screen;
         self.open_dice();
         self.selected = 0;
         self.scroll = 0;
         self.choice_areas.clear();
+        self.button_areas.clear();
         self.menu_message = None;
         self.menu_areas.clear();
         self.item_detail = None;
         self.item_selection = 0;
         self.panel_items.clear();
         self.item_areas.clear();
+    }
+}
+
+/// The fixed page a button name opens.
+pub fn button_view(name: &str) -> Option<View> {
+    match name {
+        "sheet" => Some(View::Sheet),
+        "map" => Some(View::Map),
+        "inventory" => Some(View::Inventory),
+        "log" => Some(View::Log),
+        "menu" => Some(View::Menu),
+        _ => None,
     }
 }
 
@@ -914,38 +1073,49 @@ fn item_modifiers(item: &Item, rulebook: &Rulebook) -> Vec<String> {
     lines
 }
 
-fn status(engine: &Engine, config: &StatusConfig) -> Status {
+/// Build the values of one bar from its `stats` list, in order.
+fn status(engine: &Engine, stats: &[Stat]) -> Status {
     let rulebook = &engine.data.rulebook;
     let character = engine.character();
-    let resources = match &config.resources {
-        Some(ids) => ids
-            .iter()
-            .filter_map(|id| resource_status(rulebook, &character, id))
-            .collect(),
-        None => rulebook
-            .resources
-            .keys()
-            .filter_map(|id| resource_status(rulebook, &character, id))
-            .collect(),
-    };
-    let conditions = if config.show_conditions.unwrap_or(true) {
-        character
-            .condition_ids()
-            .map(|id| name(rulebook.conditions.get(id).map(|c| c.name.as_str()), id))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let level = if config.show_level.unwrap_or(true) {
-        rulebook.levelling.as_ref().map(|_| character.level())
-    } else {
-        None
-    };
-    Status {
-        resources,
-        conditions,
-        level,
+    let mut entries = Vec::new();
+    for stat in stats {
+        match stat.kind {
+            StatKind::Resource => {
+                if let Some(id) = &stat.name {
+                    if let Some(resource) = resource_status(rulebook, &character, id) {
+                        entries.push(StatEntry::Resource(resource));
+                    }
+                }
+            }
+            StatKind::Characteristic => {
+                if let Some(id) = &stat.name {
+                    if let Some(definition) = rulebook.characteristics.get(id) {
+                        if let Some(value) = character.characteristic(id) {
+                            entries.push(StatEntry::Characteristic {
+                                name: definition.name.clone(),
+                                value,
+                            });
+                        }
+                    }
+                }
+            }
+            StatKind::Level => {
+                if rulebook.levelling.is_some() {
+                    entries.push(StatEntry::Level(character.level()));
+                }
+            }
+            StatKind::Conditions => {
+                let conditions: Vec<String> = character
+                    .condition_ids()
+                    .map(|id| name(rulebook.conditions.get(id).map(|c| c.name.as_str()), id))
+                    .collect();
+                if !conditions.is_empty() {
+                    entries.push(StatEntry::Conditions(conditions));
+                }
+            }
+        }
     }
+    Status { entries }
 }
 
 fn resource_status(rulebook: &Rulebook, character: &Character, id: &str) -> Option<ResourceStatus> {
@@ -1074,6 +1244,8 @@ A door, and a *long* corridor behind it.
 === inside ===
 # mode: dialog
 # speaker: keeper
+# mood: calm
+# side: right
 # dice: overlay
 # image: art/inside.png
 Inside.
@@ -1083,7 +1255,8 @@ Inside.
 + [Sit]
     -> crossroads
 === crossroads ===
-# mode: map
+# mode: image
+# image: art/valley.png
 # map: valley
 # portrait: keeper
 Two ways down.
@@ -1103,8 +1276,33 @@ Two ways down.
         engine
     }
 
+    /// A presentation that shows the health resource, the conditions, and
+    /// the level on the bottom bar, with every fixed-page button.
+    pub(crate) fn presentation() -> Presentation {
+        Presentation {
+            bottom_bar: BarConfig {
+                stats: vec![
+                    Stat {
+                        kind: StatKind::Resource,
+                        name: Some("health".to_string()),
+                    },
+                    Stat {
+                        kind: StatKind::Conditions,
+                        name: None,
+                    },
+                    Stat {
+                        kind: StatKind::Level,
+                        name: None,
+                    },
+                ],
+                ..BarConfig::default()
+            },
+            ..Presentation::default()
+        }
+    }
+
     pub(crate) fn app() -> App {
-        App::new(engine(), false, Presentation::default(), saves()).unwrap()
+        App::new(engine(), false, presentation(), saves()).unwrap()
     }
 
     fn saves() -> Saves {
@@ -1141,6 +1339,17 @@ Two ways down.
         }
     }
 
+    fn resources(status: &Status) -> Vec<&ResourceStatus> {
+        status
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                StatEntry::Resource(resource) => Some(resource),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn the_first_page_parses_markup_and_reads_the_sheet() {
         let app = app();
@@ -1151,82 +1360,76 @@ Two ways down.
         assert_eq!(app.page.choices.len(), 2);
         assert!(app.page.choices[0][1].emphasis.bold);
         assert_eq!(
-            app.status.resources,
-            vec![ResourceStatus {
+            resources(&app.bottom_status),
+            vec![&ResourceStatus {
                 name: "Health".to_string(),
                 value: 10,
                 max: Some(10),
             }]
         );
-        assert!(app.status.conditions.is_empty());
-        assert_eq!(app.status.level, None);
+        assert_eq!(app.page.mode, "prose");
+        assert_eq!(app.page.side, Side::Left);
+        assert_eq!(app.page.style, TextStyle::Normal);
     }
 
     #[test]
-    fn status_resources_follow_the_ui_config() {
-        let config = StatusConfig {
-            resources: Some(Vec::new()),
-            ..StatusConfig::default()
-        };
-        let app = App::new(
-            engine(),
-            false,
-            Presentation {
-                status: config,
-                ..Presentation::default()
+    fn the_bar_stats_follow_the_ui_config() {
+        let presentation = Presentation {
+            bottom_bar: BarConfig {
+                stats: vec![Stat {
+                    kind: StatKind::Resource,
+                    name: Some("health".to_string()),
+                }],
+                ..BarConfig::default()
             },
-            saves(),
-        )
-        .unwrap();
-        assert!(app.status.resources.is_empty());
+            ..Presentation::default()
+        };
+        let app = App::new(engine(), false, presentation, saves()).unwrap();
+        assert_eq!(resources(&app.bottom_status).len(), 1);
+        assert_eq!(resources(&app.bottom_status)[0].name, "Health");
 
-        let config = StatusConfig {
-            resources: Some(vec!["health".to_string()]),
-            ..StatusConfig::default()
-        };
-        let app = App::new(
-            engine(),
-            false,
-            Presentation {
-                status: config,
-                ..Presentation::default()
+        let empty = Presentation {
+            bottom_bar: BarConfig {
+                stats: Vec::new(),
+                ..BarConfig::default()
             },
-            saves(),
-        )
-        .unwrap();
-        assert_eq!(app.status.resources[0].name, "Health");
+            ..Presentation::default()
+        };
+        let app = App::new(engine(), false, empty, saves()).unwrap();
+        assert!(app.bottom_status.entries.is_empty());
     }
 
     #[test]
-    fn status_conditions_follow_the_ui_config() {
-        let config = StatusConfig {
-            show_conditions: Some(false),
-            ..StatusConfig::default()
-        };
-        let mut app = App::new(
-            engine(),
-            false,
-            Presentation {
-                status: config,
-                ..Presentation::default()
-            },
-            saves(),
-        )
-        .unwrap();
+    fn the_conditions_stat_follows_the_active_conditions() {
+        let mut app = app();
+        assert!(app
+            .bottom_status
+            .entries
+            .iter()
+            .all(|entry| !matches!(entry, StatEntry::Conditions(_))));
         app.update(Action::Pick(0)).unwrap();
-        assert!(app.status.conditions.is_empty());
+        let conditions = app
+            .bottom_status
+            .entries
+            .iter()
+            .find_map(|entry| match entry {
+                StatEntry::Conditions(conditions) => Some(conditions.clone()),
+                _ => None,
+            })
+            .expect("the bruised condition shows");
+        assert_eq!(conditions, vec!["Bruised".to_string()]);
     }
 
     #[test]
     fn a_cover_shows_first_and_confirm_or_a_click_leaves_it() {
-        let mut app = App::new(engine(), true, Presentation::default(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
         assert_eq!(app.screen, Screen::Cover);
         app.update(Action::Down).unwrap();
         assert_eq!(app.screen, Screen::Cover);
         app.update(Action::Confirm).unwrap();
         assert_eq!(app.screen, Screen::Page);
 
-        let mut app = App::new(engine(), true, Presentation::default(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
         app.update(Action::Click(Position::new(3, 3))).unwrap();
         assert_eq!(app.screen, Screen::Page);
         assert_eq!(app.page.choices.len(), 2, "the click picks nothing yet");
@@ -1236,7 +1439,7 @@ Two ways down.
     fn an_ending_during_start_survives_the_cover() {
         let data = GameData::from_yaml("title: Têst", RULEBOOK).unwrap();
         let engine = Engine::new("The pass is closed.\n-> END\n", data).unwrap();
-        let mut app = App::new(engine, true, Presentation::default(), saves()).unwrap();
+        let mut app = App::new(engine, true, presentation(), saves()).unwrap();
         assert_eq!(app.screen, Screen::Cover);
         assert!(app.page.choices.is_empty());
         app.update(Action::Confirm).unwrap();
@@ -1290,20 +1493,17 @@ Two ways down.
                 },
             ]
         );
-        assert_eq!(app.status.resources[0].value, 3);
-        assert_eq!(app.status.conditions, vec!["Bruised".to_string()]);
+        assert_eq!(resources(&app.bottom_status)[0].value, 3);
         app.update(Action::Confirm).unwrap();
         assert_eq!(
             app.screen,
             Screen::Page,
             "the dice overlay closes over the dialog scene"
         );
+        assert_eq!(app.page.mode, "dialog");
         app.update(Action::Confirm).unwrap();
-        assert_eq!(
-            app.screen,
-            Screen::Page,
-            "the dialog scene leads to the map scene"
-        );
+        assert_eq!(app.screen, Screen::Page);
+        assert_eq!(app.page.mode, "image");
         app.update(Action::Confirm).unwrap();
         assert_eq!(app.screen, Screen::End);
         assert!(!app.quit);
@@ -1356,7 +1556,7 @@ Two ways down.
         app.update(Action::Pick(0)).unwrap();
         app.update(Action::Confirm).unwrap();
         app.update(Action::Confirm).unwrap();
-        assert_eq!(app.page.mode, "map", "the app stands on the crossroads");
+        assert_eq!(app.page.mode, "image", "the app stands on the crossroads");
         app.update(Action::Down).unwrap();
         app.update(Action::Confirm).unwrap();
         assert_eq!(
@@ -1465,58 +1665,109 @@ Two ways down.
     }
 
     #[test]
-    fn a_dialog_scene_names_the_speaker_and_a_map_scene_labels_the_map() {
+    fn a_dialog_scene_names_the_speaker_and_carries_mood_and_side() {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.page.mode, "dialog");
-        assert_eq!(
-            app.page.image.as_deref(),
-            Some("art/inside.png"),
-            "the scene carries its picture path"
-        );
         assert_eq!(
             app.page.speaker.as_deref(),
             Some("keeper"),
             "an unknown character falls back to its id"
         );
+        assert_eq!(app.page.mood.as_deref(), Some("calm"));
+        assert_eq!(app.page.side, Side::Right);
         assert_eq!(
-            app.page.portrait, None,
-            "a speaker without a portrait file draws name only"
+            app.page.style,
+            TextStyle::Normal,
+            "a mood without a configured variant reads as normal"
+        );
+        assert_eq!(
+            app.page.portrait.as_deref(),
+            Some("keeper"),
+            "the speaker id is the portrait id"
+        );
+        assert_eq!(
+            app.portrait_path("keeper"),
+            None,
+            "no portrait file configured"
         );
         app.update(Action::Confirm).unwrap();
         app.update(Action::Confirm).unwrap();
-        assert_eq!(app.page.mode, "map");
-        assert_eq!(app.page.map.as_deref(), Some("valley"));
+        assert_eq!(app.page.mode, "image");
+        assert_eq!(app.active_map.as_deref(), Some("valley"));
+        assert_eq!(app.map_title(), "valley");
         assert_eq!(app.page.speaker, None);
-        assert_eq!(
-            app.page.portrait, None,
-            "the portrait tag needs a configured character"
-        );
         assert_eq!(app.page.choices.len(), 2);
+    }
 
+    #[test]
+    fn a_configured_character_resolves_name_portrait_and_mood() {
         let presentation = Presentation {
             characters: [(
                 "keeper".to_string(),
                 CharacterConfig {
                     name: "The Keeper".to_string(),
                     portrait: Some("keeper.png".to_string()),
+                    moods: [(
+                        "calm".to_string(),
+                        oink_ui::MoodConfig {
+                            portrait: Some("keeper-calm.png".to_string()),
+                            style: Some(TextStyle::Italic),
+                        },
+                    )]
+                    .into(),
                 },
             )]
             .into(),
-            ..Presentation::default()
+            maps: [(
+                "valley".to_string(),
+                MapConfig {
+                    label: "The Valley".to_string(),
+                },
+            )]
+            .into(),
+            ..presentation()
         };
         let mut app = App::new(engine(), false, presentation, saves()).unwrap();
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.page.speaker.as_deref(), Some("The Keeper"));
         assert_eq!(app.page.portrait.as_deref(), Some("keeper"));
-        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.page.style, TextStyle::Italic);
         app.update(Action::Confirm).unwrap();
         assert_eq!(
-            app.page.portrait.as_deref(),
-            Some("keeper"),
-            "the portrait tag overrides the speaker"
+            app.portrait_path("keeper"),
+            Some("keeper-calm.png"),
+            "the mood portrait wins over the base portrait"
         );
-        assert_eq!(app.page.speaker, None);
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.map_title(), "The Valley");
+        assert_eq!(app.page.mood, None, "the next scene carries no mood tag");
+        assert_eq!(
+            app.portrait_path("keeper"),
+            Some("keeper.png"),
+            "without a mood tag the base portrait draws"
+        );
+    }
+
+    #[test]
+    fn a_mood_without_a_variant_falls_back_to_the_base_portrait() {
+        let presentation = Presentation {
+            characters: [(
+                "keeper".to_string(),
+                CharacterConfig {
+                    name: "The Keeper".to_string(),
+                    portrait: Some("keeper.png".to_string()),
+                    moods: BTreeMap::new(),
+                },
+            )]
+            .into(),
+            ..presentation()
+        };
+        let mut app = App::new(engine(), false, presentation, saves()).unwrap();
+        app.update(Action::Pick(0)).unwrap();
+        assert_eq!(app.page.mood.as_deref(), Some("calm"));
+        assert_eq!(app.page.style, TextStyle::Normal);
+        assert_eq!(app.portrait_path("keeper"), Some("keeper.png"));
     }
 
     #[test]
@@ -1535,6 +1786,14 @@ Two ways down.
         );
         app.update(Action::Click(Position::new(39, 11))).unwrap();
         assert_eq!(app.screen, Screen::End);
+    }
+
+    #[test]
+    fn a_bar_button_click_opens_its_page() {
+        let mut app = app();
+        app.button_areas = vec![(View::Map, Rect::new(0, 15, 10, 1))];
+        app.update(Action::Click(Position::new(5, 15))).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Map));
     }
 
     #[test]
@@ -1560,7 +1819,7 @@ Two ways down.
 
     #[test]
     fn quit_works_on_every_screen() {
-        let mut app = App::new(engine(), true, Presentation::default(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
         app.update(Action::Quit).unwrap();
         assert!(app.quit);
     }
@@ -1581,13 +1840,47 @@ Two ways down.
         app.update(Action::Close).unwrap();
         assert_eq!(app.screen, Screen::Page, "the panel returns to the page");
 
-        let mut app = App::new(engine(), true, Presentation::default(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
         app.update(Action::Open(View::Sheet)).unwrap();
         assert_eq!(
             app.screen,
             Screen::Cover,
             "the cover ignores the panel keys"
         );
+    }
+
+    #[test]
+    fn the_map_page_opens_and_lists_the_locations() {
+        let mut app = app();
+        app.update(Action::Open(View::Map)).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Map));
+        assert_eq!(app.map_title(), "Map");
+        app.sync_panel(View::Map, 40, 10);
+        let lines: Vec<String> = app
+            .panel_pager
+            .lines()
+            .iter()
+            .map(|line| line.text())
+            .collect();
+        assert!(lines.contains(&"No map referenced yet.".to_string()));
+
+        // After the image scene names a map, the page lists its locations.
+        app.update(Action::Close).unwrap();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Open(View::Map)).unwrap();
+        app.sync_panel(View::Map, 40, 10);
+        let lines: Vec<String> = app
+            .panel_pager
+            .lines()
+            .iter()
+            .map(|line| line.text())
+            .collect();
+        assert!(lines.contains(&"◆ The bridge".to_string()));
+        assert!(lines.contains(&"◆ The scree".to_string()));
+        app.update(Action::Close).unwrap();
+        assert_eq!(app.screen, Screen::Page);
     }
 
     #[test]
@@ -1632,27 +1925,15 @@ Two ways down.
     }
 
     #[test]
-    fn the_log_respects_the_configured_cap() {
-        let reader = ReaderConfig {
-            log_entries: 3,
-            ..ReaderConfig::default()
-        };
-        let mut app = App::new(
-            engine(),
-            false,
-            Presentation {
-                reader,
-                ..Presentation::default()
-            },
-            saves(),
-        )
-        .unwrap();
-        for number in 0..5 {
+    fn the_log_keeps_the_fixed_cap() {
+        let mut app = app();
+        assert_eq!(app.log.capacity(), LOG_ENTRIES);
+        for number in 0..(LOG_ENTRIES + 5) {
             app.log.push(format!("entry {number}"));
         }
-        assert_eq!(app.log.len(), 3);
-        let oldest: Vec<&str> = app.log.entries().collect();
-        assert_eq!(oldest[0], "entry 2", "the oldest entries drop first");
+        assert_eq!(app.log.len(), LOG_ENTRIES);
+        let oldest: Vec<&str> = app.log.entries().take(1).collect();
+        assert_eq!(oldest[0], "entry 5", "the oldest entries drop first");
     }
 
     #[test]
@@ -1769,15 +2050,21 @@ Two ways down.
     }
 
     #[test]
-    fn image_paths_come_from_the_scene_and_the_item() {
+    fn image_paths_come_from_the_image_layout_and_the_item() {
         let mut app = app();
-        assert_eq!(app.image_path(), None, "the first page has no picture");
+        assert_eq!(app.image_path(), None, "the prose page has no picture");
         app.update(Action::Pick(0)).unwrap();
         app.update(Action::Confirm).unwrap();
         assert_eq!(
             app.image_path(),
-            Some("art/inside.png"),
-            "a scene picture comes from the mode tag block"
+            None,
+            "a dialog scene draws a portrait, not the scene picture"
+        );
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(
+            app.image_path(),
+            Some("art/valley.png"),
+            "the image layout draws the scene picture"
         );
         app.update(Action::Open(View::Inventory)).unwrap();
         app.sync_panel(View::Inventory, 40, 10);

@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 /// The directory that holds the slot files.
 pub const DIR: &str = "saves";
 
+/// The number of numbered save slots. A fixed player default.
+pub const SAVE_SLOTS: usize = 3;
+
 /// The numbered save slots of a bundle.
 #[derive(Debug, Clone)]
 pub struct Saves {

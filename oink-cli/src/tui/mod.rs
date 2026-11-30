@@ -48,7 +48,7 @@ pub fn run(bundle: &Bundle, seed: Option<u64>) -> Result<(), Box<dyn Error>> {
             None
         }
     });
-    let theme = Theme::from_config(&ui.theme.terminal);
+    let theme = Theme::new();
 
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -79,29 +79,36 @@ fn play(
     let painter = Painter::probe();
     let mut cover = picture.map(|picture| painter.view(picture));
     let mut dice_art = DiceArt::new();
-    let saves = Saves::beside(&bundle.dir, ui.reader.save_slots);
+    let saves = Saves::beside(&bundle.dir, crate::saves::SAVE_SLOTS);
     let presentation = Presentation {
-        reader: ui.reader,
-        status: ui.status,
+        top_bar: ui.top_bar,
+        bottom_bar: ui.bottom_bar,
         characters: ui.characters,
         maps: ui.maps,
     };
     let mut app = App::new(engine, cover.is_some(), presentation, saves)?;
-    // The dialog portraits, loaded on first use and kept for the session.
+    // The dialog portraits, keyed by their resolved file path so a mood
+    // variant loads its own picture. Kept for the session.
     let mut portraits: HashMap<String, Option<Picture>> = HashMap::new();
     // The scene and item pictures, keyed by their path in the bundle.
     let mut images: HashMap<String, Option<Picture>> = HashMap::new();
     while !app.quit {
-        let portrait = match app.portrait().map(str::to_string) {
-            Some(id) => {
-                if !portraits.contains_key(&id) {
-                    let (picture, warning) = load_portrait(bundle, &app, &painter, &id);
+        let portrait = match app
+            .portrait()
+            .and_then(|id| app.portrait_path(id))
+            .map(str::to_string)
+        {
+            Some(path) => {
+                if !portraits.contains_key(&path) {
+                    let (picture, warning) = load_image(&bundle.dir, &painter, &path);
                     if let Some(warning) = warning {
                         app.notice = Some(warning);
                     }
-                    portraits.insert(id.clone(), picture);
+                    portraits.insert(path.clone(), picture);
                 }
-                portraits.get_mut(&id).and_then(|picture| picture.as_mut())
+                portraits
+                    .get_mut(&path)
+                    .and_then(|picture| picture.as_mut())
             }
             None => None,
         };
@@ -137,31 +144,8 @@ fn play(
     Ok(app.screen == Screen::End)
 }
 
-/// The portrait picture of a character, when its file reads, plus a warning
+/// A scene, item, or portrait picture, when its file reads, plus a warning
 /// for the status bar when it does not.
-fn load_portrait(
-    bundle: &Bundle,
-    app: &App,
-    painter: &Painter,
-    id: &str,
-) -> (Option<Picture>, Option<String>) {
-    let Some(path) = app.portrait_path(id).map(|path| bundle.dir.join(path)) else {
-        return (None, None);
-    };
-    match image::open(&path) {
-        Ok(picture) => (Some(painter.view(picture)), None),
-        Err(error) => (
-            None,
-            Some(format!(
-                "warning: cannot read portrait {}: {error}",
-                path.display()
-            )),
-        ),
-    }
-}
-
-/// A scene or item picture, when its file reads, plus a warning for the
-/// status bar when it does not.
 fn load_image(dir: &Path, painter: &Painter, path: &str) -> (Option<Picture>, Option<String>) {
     let path = dir.join(path);
     match image::open(&path) {
@@ -197,6 +181,7 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::End => Some(Action::ScrollBottom),
         KeyCode::Backspace => Some(Action::Close),
         KeyCode::Char('s') => Some(Action::Open(View::Sheet)),
+        KeyCode::Char('a') => Some(Action::Open(View::Map)),
         KeyCode::Char('i') => Some(Action::Open(View::Inventory)),
         KeyCode::Char('l') => Some(Action::Open(View::Log)),
         KeyCode::Char('m') => Some(Action::Open(View::Menu)),
@@ -256,6 +241,10 @@ mod tests {
         assert_eq!(
             action(press(KeyCode::Char('s'))),
             Some(Action::Open(View::Sheet))
+        );
+        assert_eq!(
+            action(press(KeyCode::Char('a'))),
+            Some(Action::Open(View::Map))
         );
         assert_eq!(
             action(press(KeyCode::Char('i'))),

@@ -1,9 +1,9 @@
 //! Drawing for the reader.
 //!
 //! The empty page draws paper, one rule under the top bar, and one above the
-//! bottom bar. The reader fills the top bar with resource and characteristic
-//! values, the center with the current pager page and the page controls, and
-//! the bottom bar with the sheet, inventory, log, and menu buttons.
+//! bottom bar. Each bar draws the configured values on the left and the
+//! configured buttons on the right. The center holds the current pager page
+//! and the page controls. A hidden bar has no zone, so it draws nothing.
 
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::geometry::{Point, Size};
@@ -14,6 +14,7 @@ use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Baseline, Text};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::config::BarConfig;
 use crate::content::{Header, Line, Pager, Panel, Tone};
 use crate::input::{Action, BarButton, Focus, UiState};
 use crate::layout::Zones;
@@ -76,7 +77,7 @@ impl HitAreas {
         self.next_page.is_some_and(|area| area.contains(point))
     }
 
-    /// The bottom-bar button under `point`, if any.
+    /// The bar button under `point`, if any.
     pub fn button_at(&self, point: Point) -> Option<BarButton> {
         self.buttons
             .iter()
@@ -161,25 +162,63 @@ where
     draw_pager(target, metrics, theme, pager)
 }
 
-/// Draw the whole reader: the top values, the current page, and the buttons.
+/// One reader bar: the summary values on the left and the buttons on the
+/// right. A bundle sets both bars in the `ui` block of `config.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReaderBar {
+    /// The values drawn on the left, in configuration order.
+    pub values: Header,
+    /// The buttons drawn on the right, in configuration order.
+    pub buttons: Vec<BarButton>,
+}
+
+impl ReaderBar {
+    /// Build a bar from one `ui` bar and its live values.
+    ///
+    /// The caller builds the values with [`Header::new`] from the bar's
+    /// `stats`. A button name that is not known is skipped; the config
+    /// validation reports it before a player starts.
+    pub fn from_config(config: &BarConfig, values: Header) -> Self {
+        Self {
+            values,
+            buttons: config
+                .buttons
+                .iter()
+                .filter_map(|name| BarButton::from_name(name))
+                .collect(),
+        }
+    }
+}
+
+/// Draw the whole reader: the two bars and the current page.
 ///
-/// The caller keeps the pager and the UI state across draws and advances them
-/// on page and focus actions. The returned [`HitAreas`] covers the choices,
-/// the page arrows, and the bottom buttons.
+/// The caller builds the bars from the `ui` block and the character, keeps
+/// the pager and the UI state across draws, and advances them on page and
+/// focus actions. The returned [`HitAreas`] covers the choices, the page
+/// arrows, and the buttons of both bars.
 pub fn draw_reader<D>(
     target: &mut D,
     metrics: Metrics,
     theme: Theme,
     pager: &Pager,
-    header: &Header,
+    top: &ReaderBar,
+    bottom: &ReaderBar,
     state: &UiState,
 ) -> Result<HitAreas, D::Error>
 where
     D: DrawTarget<Color = Gray4>,
 {
+    let zones = Zones::from_metrics(metrics);
     let mut areas = draw_page(target, metrics, theme, pager)?;
-    draw_header(target, metrics, theme, header)?;
-    areas.buttons = draw_buttons(target, metrics, theme, state)?;
+    areas.buttons = draw_bar(target, metrics, theme, zones.top, top, state)?;
+    areas.buttons.extend(draw_bar(
+        target,
+        metrics,
+        theme,
+        zones.bottom,
+        bottom,
+        state,
+    )?);
     Ok(areas)
 }
 
@@ -301,82 +340,65 @@ where
     )))
 }
 
-fn draw_header<D>(
+/// Draw one bar: the values on the left and the buttons on the right. When
+/// the buttons do not fit next to the values, the bar shows the values only.
+/// A bar whose zone has no room draws nothing.
+fn draw_bar<D>(
     target: &mut D,
     metrics: Metrics,
     theme: Theme,
-    header: &Header,
-) -> Result<(), D::Error>
-where
-    D: DrawTarget<Color = Gray4>,
-{
-    let zones = Zones::from_metrics(metrics);
-    let top = zones.top;
-    let line_height = metrics.font.line_height();
-    if top.size.height < line_height || header.is_empty() {
-        return Ok(());
-    }
-    let columns = top.size.width.saturating_sub(2 * MARGIN) as usize
-        / metrics.font.character_width().max(1) as usize;
-    let resources = header.resources_text();
-    let characteristics = header.characteristics_text();
-    let left = if characteristics.is_empty() {
-        fitted(&resources, columns)
-    } else {
-        fitted(&resources, columns.saturating_sub(2) / 2)
-    };
-    let right = fitted(
-        &characteristics,
-        columns.saturating_sub(left.width()).saturating_sub(2),
-    );
-
-    let y = top.top_left.y + top.size.height.saturating_sub(line_height) as i32 / 2;
-    let style = MonoTextStyle::new(metrics.font.font(), theme.dim);
-    let cell = metrics.font.character_width() as i32;
-    if !left.is_empty() {
-        let x = top.top_left.x + MARGIN as i32;
-        Text::with_baseline(&left, Point::new(x, y), style, Baseline::Top).draw(target)?;
-    }
-    if !right.is_empty() {
-        let x =
-            top.top_left.x + top.size.width as i32 - MARGIN as i32 - right.width() as i32 * cell;
-        Text::with_baseline(&right, Point::new(x, y), style, Baseline::Top).draw(target)?;
-    }
-    Ok(())
-}
-
-fn draw_buttons<D>(
-    target: &mut D,
-    metrics: Metrics,
-    theme: Theme,
+    zone: Rectangle,
+    bar: &ReaderBar,
     state: &UiState,
 ) -> Result<Vec<(BarButton, Rectangle)>, D::Error>
 where
     D: DrawTarget<Color = Gray4>,
 {
-    let bottom = Zones::from_metrics(metrics).bottom;
     let line_height = metrics.font.line_height();
-    if bottom.size.height < line_height {
+    if zone.size.height < line_height {
         return Ok(Vec::new());
     }
-    let cell = metrics.font.character_width() as i32;
-    let labels: Vec<(BarButton, String)> = BarButton::ALL
+    let char_width = metrics.font.character_width().max(1);
+    let cell = char_width as i32;
+    let inner_columns = (zone.size.width.saturating_sub(2 * MARGIN) / char_width) as usize;
+    let y = zone.top_left.y + zone.size.height.saturating_sub(line_height) as i32 / 2;
+
+    let labels: Vec<(BarButton, String)> = bar
+        .buttons
         .iter()
         .map(|button| (*button, format!(" {} ", button.label())))
         .collect();
-    let columns: usize = labels.iter().map(|(_, label)| label.width() + 1).sum();
-    let width = bottom.size.width.saturating_sub(2 * MARGIN);
-    let fits = (columns as u32) <= width / metrics.font.character_width().max(1);
-    let mut x = if fits {
-        bottom.top_left.x + bottom.size.width as i32 - MARGIN as i32 - columns as i32 * cell
+    let button_columns: usize = labels.iter().map(|(_, label)| label.width() + 1).sum();
+    let buttons_fit = !labels.is_empty() && button_columns <= inner_columns;
+
+    let value_columns = if buttons_fit {
+        inner_columns.saturating_sub(button_columns)
     } else {
-        bottom.top_left.x + MARGIN as i32
+        inner_columns
     };
-    let y = bottom.top_left.y + bottom.size.height.saturating_sub(line_height) as i32 / 2;
+    if !bar.values.is_empty() && value_columns > 0 {
+        let text = fitted(&bar.values.text(), value_columns);
+        if !text.is_empty() {
+            let style = MonoTextStyle::new(metrics.font.font(), theme.dim);
+            let x = zone.top_left.x + MARGIN as i32;
+            Text::with_baseline(&text, Point::new(x, y), style, Baseline::Top).draw(target)?;
+        }
+    }
+
+    // The buttons take the right edge when they fit. Without values that must
+    // keep their room, an overflowing button row still draws from the margin.
+    if labels.is_empty() || (!buttons_fit && !bar.values.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let mut x = if buttons_fit {
+        zone.top_left.x + zone.size.width as i32 - MARGIN as i32 - button_columns as i32 * cell
+    } else {
+        zone.top_left.x + MARGIN as i32
+    };
     let mut areas = Vec::with_capacity(labels.len());
     for (button, label) in labels {
         let selected = state.focus() == Focus::Bar && state.highlighted_button() == button;
-        let label_width = (label.width() * metrics.font.character_width() as usize) as u32;
+        let label_width = (label.width() * char_width as usize) as u32;
         if selected {
             let fill = Rectangle::new(Point::new(x, y), Size::new(label_width, line_height));
             target.fill_solid(&fill, theme.ink)?;

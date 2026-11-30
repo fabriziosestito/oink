@@ -4,13 +4,13 @@
 use oink_core::markup::Run;
 use oink_core::oink_rulebook::RollKind;
 use oink_core::CheckRecord;
-use oink_ui::Tone;
+use oink_ui::{Tone, View};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::wrap;
 
-use super::app::{Notice, NoticeKind, Page, Status};
+use super::app::{Notice, NoticeKind, Page, StatEntry, Status};
 use super::theme::Theme;
 
 /// A prose paragraph, wrapped.
@@ -209,8 +209,8 @@ pub fn panel_line(line: &oink_ui::Line, theme: &Theme) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The status bar: resources, conditions, and the level on the left, and
-/// on the right the first of `hints` that fits.
+/// One bar's values on the left, in configuration order, and on the right
+/// the first of `hints` that fits.
 pub fn status_line(status: &Status, hints: &[&str], width: usize, theme: &Theme) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = vec![Span::raw(" ")];
     let mut first = true;
@@ -220,25 +220,35 @@ pub fn status_line(status: &Status, hints: &[&str], width: usize, theme: &Theme)
         }
         first = false;
     };
-    for resource in &status.resources {
-        separate(&mut spans);
-        spans.push(Span::styled(format!("{} ", resource.name), theme.status));
-        let value = match resource.max {
-            Some(max) => format!("{}/{max}", resource.value),
-            None => resource.value.to_string(),
-        };
-        spans.push(Span::styled(
-            value,
-            theme.resource(resource.value, resource.max),
-        ));
-    }
-    for condition in &status.conditions {
-        separate(&mut spans);
-        spans.push(Span::styled(format!("~ {condition}"), theme.condition));
-    }
-    if let Some(level) = status.level {
-        separate(&mut spans);
-        spans.push(Span::styled(format!("Lv {level}"), theme.status));
+    for entry in &status.entries {
+        match entry {
+            StatEntry::Resource(resource) => {
+                separate(&mut spans);
+                spans.push(Span::styled(format!("{} ", resource.name), theme.status));
+                let value = match resource.max {
+                    Some(max) => format!("{}/{max}", resource.value),
+                    None => resource.value.to_string(),
+                };
+                spans.push(Span::styled(
+                    value,
+                    theme.resource(resource.value, resource.max),
+                ));
+            }
+            StatEntry::Characteristic { name, value } => {
+                separate(&mut spans);
+                spans.push(Span::styled(format!("{name} {value}"), theme.status));
+            }
+            StatEntry::Conditions(conditions) => {
+                for condition in conditions {
+                    separate(&mut spans);
+                    spans.push(Span::styled(format!("~ {condition}"), theme.condition));
+                }
+            }
+            StatEntry::Level(level) => {
+                separate(&mut spans);
+                spans.push(Span::styled(format!("Lv {level}"), theme.status));
+            }
+        }
     }
     let left = Line::from(spans);
     let used = left.width();
@@ -252,6 +262,34 @@ pub fn status_line(status: &Status, hints: &[&str], width: usize, theme: &Theme)
         line.push_span(Span::styled(hint.to_string(), theme.hint));
     }
     line
+}
+
+/// The label drawn on a bar button for a fixed page.
+pub fn view_button_label(view: View) -> &'static str {
+    match view {
+        View::Sheet => "Sheet",
+        View::Map => "Map",
+        View::Inventory => "Inventory",
+        View::Log => "Log",
+        View::Menu => "Menu",
+        View::Reader => "",
+    }
+}
+
+/// The bar buttons as one line of padded labels, with the cell offset and
+/// width of each button so the view can record its click target.
+pub fn buttons_line(buttons: &[View], theme: &Theme) -> (Line<'static>, Vec<(View, usize, usize)>) {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut areas = Vec::new();
+    let mut x = 0;
+    for view in buttons {
+        let label = format!(" {} ", view_button_label(*view));
+        let width = label.chars().count();
+        spans.push(Span::styled(label, theme.hint));
+        areas.push((*view, x, width));
+        x += width;
+    }
+    (Line::from(spans), areas)
 }
 
 /// Runs as styled fragments on top of `base`.
@@ -438,13 +476,15 @@ mod tests {
     fn the_status_bar_lists_the_sheet_and_right_aligns_the_hints() {
         let theme = Theme::colored();
         let status = Status {
-            resources: vec![ResourceStatus {
-                name: "Health".to_string(),
-                value: 3,
-                max: Some(10),
-            }],
-            conditions: vec!["Bruised".to_string()],
-            level: Some(2),
+            entries: vec![
+                StatEntry::Resource(ResourceStatus {
+                    name: "Health".to_string(),
+                    value: 3,
+                    max: Some(10),
+                }),
+                StatEntry::Conditions(vec!["Bruised".to_string()]),
+                StatEntry::Level(2),
+            ],
         };
         let line = status_line(&status, &["press q to quit", "q quit"], 40, &theme);
         assert_eq!(text(&line), " Health 3/10  ~ Bruised  Lv 2     q quit");
@@ -461,5 +501,16 @@ mod tests {
 
         let narrow = status_line(&status, &["press q to quit", "q quit"], 30, &theme);
         assert_eq!(text(&narrow), " Health 3/10  ~ Bruised  Lv 2");
+    }
+
+    #[test]
+    fn the_bar_buttons_pad_their_labels_and_report_offsets() {
+        let theme = Theme::colored();
+        let (line, areas) = buttons_line(&[View::Sheet, View::Map, View::Menu], &theme);
+        assert_eq!(text(&line), " Sheet  Map  Menu ");
+        assert_eq!(areas[0], (View::Sheet, 0, 7));
+        assert_eq!(areas[1], (View::Map, 7, 5));
+        assert_eq!(areas[2], (View::Menu, 12, 6));
+        assert_eq!(line.width(), 18);
     }
 }

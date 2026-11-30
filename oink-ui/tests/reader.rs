@@ -5,8 +5,8 @@ mod support;
 use oink_core::oink_rulebook::{Character, Rulebook};
 use oink_core::{Choice, Event};
 use oink_ui::{
-    draw_empty, draw_page, draw_panel, draw_reader, page_size, Action, BarButton, Focus, Header,
-    Metrics, Pager, Panel, ReaderConfig, Scene, Theme, TopBar, UiState, View, Zones,
+    draw_empty, draw_page, draw_panel, draw_reader, page_size, Action, BarButton, BarConfig, Focus,
+    Header, Metrics, Pager, Panel, ReaderBar, Scene, Stat, StatKind, Theme, UiState, View, Zones,
 };
 
 const RULEBOOK: &str = r#"
@@ -67,6 +67,7 @@ fn the_center_page_draws_and_turns() {
             speaker: None,
             mood: None,
             portrait: None,
+            side: None,
             map: None,
             image: None,
             dice: None,
@@ -108,14 +109,18 @@ fn the_bars_show_the_sheet_values_and_the_buttons() {
     let header = Header::new(
         &rulebook,
         &character,
-        &TopBar {
-            resources: vec!["health".to_string()],
-            characteristics: vec!["physique".to_string()],
-            height: None,
-        },
+        &[
+            Stat {
+                kind: StatKind::Resource,
+                name: Some("health".to_string()),
+            },
+            Stat {
+                kind: StatKind::Characteristic,
+                name: Some("physique".to_string()),
+            },
+        ],
     );
-    assert_eq!(header.resources_text(), "Health 8/10");
-    assert_eq!(header.characteristics_text(), "Physique 7");
+    assert_eq!(header.text(), "Health 8/10  Physique 7");
 
     let metrics = Metrics::new(320, 240, 28, 36);
     let theme = Theme::default();
@@ -126,8 +131,25 @@ fn the_bars_show_the_sheet_values_and_the_buttons() {
 
     let size = page_size(metrics);
     let pager = Pager::from_scene(&Scene::default(), size.columns, size.rows);
+    let top = ReaderBar {
+        values: header,
+        buttons: Vec::new(),
+    };
+    let bottom = ReaderBar {
+        values: Header::default(),
+        buttons: BarButton::ALL.to_vec(),
+    };
     let mut framebuffer = support::Framebuffer::<320, 240>::new();
-    draw_reader(&mut framebuffer, metrics, theme, &pager, &header, &state).unwrap();
+    draw_reader(
+        &mut framebuffer,
+        metrics,
+        theme,
+        &pager,
+        &top,
+        &bottom,
+        &state,
+    )
+    .unwrap();
 
     let top_text = (4..24).any(|y| (0..320).any(|x| framebuffer.pixel(x, y) == theme.dim));
     assert!(top_text, "the top bar shows the summary values");
@@ -146,12 +168,7 @@ fn the_sheet_panel_draws_its_title_and_pages() {
     let character = Character::from_starting(&rulebook);
     let metrics = Metrics::new(320, 240, 28, 36);
     let size = page_size(metrics);
-    let panel = Panel::sheet(
-        &rulebook,
-        &character,
-        &ReaderConfig::default(),
-        size.columns,
-    );
+    let panel = Panel::sheet(&rulebook, &character, size.columns);
     assert_eq!(panel.title, "Sheet");
     assert!(panel.lines.iter().any(|line| line.text() == "Physique 7"));
 
@@ -192,6 +209,7 @@ fn the_reader_reports_its_touch_targets() {
             speaker: None,
             mood: None,
             portrait: None,
+            side: None,
             map: None,
             image: None,
             dice: None,
@@ -209,10 +227,23 @@ fn the_reader_reports_its_touch_targets() {
         },
         Vec::new(),
     );
-    let header = Header::default();
+    let top = ReaderBar::default();
+    let bottom = ReaderBar {
+        values: Header::default(),
+        buttons: BarButton::ALL.to_vec(),
+    };
     let pager = Pager::from_scene(&scene, size.columns, size.rows);
     let mut framebuffer = support::Framebuffer::<320, 240>::new();
-    let areas = draw_reader(&mut framebuffer, metrics, theme, &pager, &header, &state).unwrap();
+    let areas = draw_reader(
+        &mut framebuffer,
+        metrics,
+        theme,
+        &pager,
+        &top,
+        &bottom,
+        &state,
+    )
+    .unwrap();
 
     assert_eq!(areas.choices().len(), 2);
     assert_eq!(areas.choice_at(areas.choices()[0].1.top_left), Some(0));
@@ -225,10 +256,14 @@ fn the_reader_reports_its_touch_targets() {
         areas.action_at(areas.choices()[1].1.top_left),
         Some(Action::Pick(1))
     );
-    assert_eq!(areas.buttons().len(), 4);
+    assert_eq!(areas.buttons().len(), 5);
     assert_eq!(
         areas.button_at(areas.buttons()[0].1.top_left),
         Some(BarButton::Sheet)
+    );
+    assert_eq!(
+        areas.button_at(areas.buttons()[1].1.top_left),
+        Some(BarButton::Map)
     );
     assert_eq!(
         areas.action_at(areas.buttons()[0].1.top_left),
@@ -243,12 +278,7 @@ fn the_reader_reports_its_touch_targets() {
 
     let rulebook = Rulebook::load(RULEBOOK).expect("rulebook loads").rulebook;
     let character = Character::from_starting(&rulebook);
-    let panel = Panel::sheet(
-        &rulebook,
-        &character,
-        &ReaderConfig::default(),
-        size.columns,
-    );
+    let panel = Panel::sheet(&rulebook, &character, size.columns);
     let mut pager = Pager::new(panel.lines.clone(), size.rows);
     let areas = draw_panel(&mut framebuffer, metrics, theme, &panel, &pager).unwrap();
     assert!(areas.previous_page().is_none());
@@ -277,12 +307,7 @@ fn the_page_arrows_have_fingertip_targets() {
     let theme = Theme::default();
     let rulebook = Rulebook::load(RULEBOOK).expect("rulebook loads").rulebook;
     let character = Character::from_starting(&rulebook);
-    let panel = Panel::sheet(
-        &rulebook,
-        &character,
-        &ReaderConfig::default(),
-        size.columns,
-    );
+    let panel = Panel::sheet(&rulebook, &character, size.columns);
     let mut pager = Pager::new(panel.lines.clone(), size.rows);
     pager.next_page();
     let mut framebuffer = support::Framebuffer::<320, 240>::new();
@@ -305,4 +330,96 @@ fn the_page_arrows_have_fingertip_targets() {
         "the two arrow hit boxes must not overlap: {previous:?} {next:?}"
     );
     assert!(!areas.previous_page_at(next.top_left));
+}
+
+#[test]
+fn the_bottom_bar_shows_its_values() {
+    let rulebook = Rulebook::load(RULEBOOK).expect("rulebook loads").rulebook;
+    let character = Character::from_starting(&rulebook);
+    let values = Header::new(
+        &rulebook,
+        &character,
+        &[Stat {
+            kind: StatKind::Resource,
+            name: Some("health".to_string()),
+        }],
+    );
+    assert_eq!(values.text(), "Health 8/10");
+
+    let metrics = Metrics::new(320, 240, 28, 36);
+    let theme = Theme::default();
+    let size = page_size(metrics);
+    let pager = Pager::from_scene(&Scene::default(), size.columns, size.rows);
+    let top = ReaderBar::default();
+    let bottom = ReaderBar {
+        values,
+        buttons: Vec::new(),
+    };
+    let mut framebuffer = support::Framebuffer::<320, 240>::new();
+    draw_reader(
+        &mut framebuffer,
+        metrics,
+        theme,
+        &pager,
+        &top,
+        &bottom,
+        &UiState::new(),
+    )
+    .unwrap();
+
+    let bottom_text = (204..240).any(|y| (0..320).any(|x| framebuffer.pixel(x, y) == theme.dim));
+    assert!(bottom_text, "the bottom bar shows its values");
+}
+
+#[test]
+fn each_bar_draws_only_its_configured_buttons() {
+    let metrics = Metrics::new(320, 240, 28, 36);
+    let theme = Theme::default();
+    let size = page_size(metrics);
+    let pager = Pager::from_scene(&Scene::default(), size.columns, size.rows);
+    let top = ReaderBar {
+        values: Header::default(),
+        buttons: vec![BarButton::Menu],
+    };
+    let bottom = ReaderBar {
+        values: Header::default(),
+        buttons: vec![BarButton::Sheet, BarButton::Log],
+    };
+    let mut framebuffer = support::Framebuffer::<320, 240>::new();
+    let areas = draw_reader(
+        &mut framebuffer,
+        metrics,
+        theme,
+        &pager,
+        &top,
+        &bottom,
+        &UiState::new(),
+    )
+    .unwrap();
+
+    let buttons: Vec<BarButton> = areas.buttons().iter().map(|(button, _)| *button).collect();
+    assert_eq!(
+        buttons,
+        vec![BarButton::Menu, BarButton::Sheet, BarButton::Log]
+    );
+    assert!(
+        areas.buttons()[0].1.top_left.y < 28,
+        "the menu button sits in the top bar"
+    );
+    assert!(
+        areas.buttons()[1].1.top_left.y >= 204,
+        "the sheet and log buttons sit in the bottom bar"
+    );
+    assert_eq!(
+        areas.button_at(areas.buttons()[0].1.top_left),
+        Some(BarButton::Menu)
+    );
+}
+
+#[test]
+fn a_reader_bar_takes_its_buttons_from_the_config() {
+    let mut config = BarConfig::default();
+    config.buttons = vec!["sheet".to_string(), "log".to_string()];
+    let bar = ReaderBar::from_config(&config, Header::default());
+    assert_eq!(bar.buttons, vec![BarButton::Sheet, BarButton::Log]);
 }
