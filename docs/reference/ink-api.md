@@ -135,9 +135,15 @@ tag at the top of a knot configures that scene:
 # mode: dialog
 # speaker: guard
 # side: right
-# image: art/watchtower.png
 The guard leans on the wall.
-+ [Talk to him]
++ [Climb the watchtower]
+    -> watchtower
+
+=== watchtower ===
+# mode: image
+# image: art/watchtower.png
+The watchtower leans over the pass.
++ [Look out]
     -> END
 ```
 

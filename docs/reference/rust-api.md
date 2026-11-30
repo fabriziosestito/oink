@@ -68,7 +68,7 @@ Drop a character borrow before advancing or mutating the engine.
 Queues accumulate until drained. `snapshot()` does not drain the queues;
 `restore()` clears them.
 
-The save envelope has the format version `SAVE_VERSION`, which is 1. The file
+The save envelope has the format version `SAVE_VERSION`, which is 2. The file
 holds the story state, the `Character`, the dice state, the last `Event`, and
 a checksum of that payload. A file with another version, a missing checksum,
 or a checksum that does not match the payload fails with `EngineError::Save`
@@ -312,8 +312,9 @@ ui.validate(&engine.data.rulebook)?;
 
 `UiConfig::from_config` parses the `ui` block of `config.yaml` and checks its
 structure.
-`validate` checks the resource and characteristic names and the mood styles
-against the rulebook.
+`validate` checks the resource and characteristic ids against the rulebook.
+`from_config` rejects an unknown mood style before that, when it parses the
+block.
 `UiConfig::default()` is the same as a missing or empty block.
 Every player reads the same block: the two bars, the characters, and the maps.
 The bars hold typed stat values and fixed-page buttons. Page sizes, the sheet

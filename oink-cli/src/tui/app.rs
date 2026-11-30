@@ -331,6 +331,11 @@ impl App {
             Screen::End => match action {
                 Action::Confirm => self.quit = true,
                 Action::Open(view) => self.open_panel(view),
+                Action::Click(position) => {
+                    if let Some(view) = self.button_at(position) {
+                        self.open_panel(view);
+                    }
+                }
                 other => self.scroll_by(other),
             },
             Screen::Menu => match action {
@@ -344,6 +349,8 @@ impl App {
                     if let Some(index) = self.menu_at(position) {
                         self.menu_selection = index;
                         self.activate_menu()?;
+                    } else if let Some(view) = self.button_at(position) {
+                        self.open_panel(view);
                     }
                 }
                 Action::Hover(position) => {
@@ -369,6 +376,11 @@ impl App {
                 }
                 Action::ScrollTop => while self.item_pager.previous_page() {},
                 Action::ScrollBottom => while self.item_pager.next_page() {},
+                Action::Click(position) => {
+                    if let Some(view) = self.button_at(position) {
+                        self.open_panel(view);
+                    }
+                }
                 _ => {}
             },
             Screen::Panel(view) => match action {
@@ -397,6 +409,13 @@ impl App {
                     if let Some((index, id)) = self.item_at(position) {
                         self.item_selection = index;
                         self.open_item(&id);
+                    } else if let Some(view) = self.button_at(position) {
+                        self.open_panel(view);
+                    }
+                }
+                Action::Click(position) => {
+                    if let Some(view) = self.button_at(position) {
+                        self.open_panel(view);
                     }
                 }
                 Action::Hover(position) if view == View::Inventory => {
@@ -1794,6 +1813,28 @@ Two ways down.
         app.button_areas = vec![(View::Map, Rect::new(0, 15, 10, 1))];
         app.update(Action::Click(Position::new(5, 15))).unwrap();
         assert_eq!(app.screen, Screen::Panel(View::Map));
+    }
+
+    #[test]
+    fn a_bar_button_click_opens_its_page_from_other_screens() {
+        let mut panel = app();
+        panel.update(Action::Open(View::Sheet)).unwrap();
+        panel.button_areas = vec![(View::Map, Rect::new(0, 15, 10, 1))];
+        panel.update(Action::Click(Position::new(5, 15))).unwrap();
+        assert_eq!(panel.screen, Screen::Panel(View::Map));
+
+        let mut menu = app();
+        menu.update(Action::Open(View::Menu)).unwrap();
+        menu.button_areas = vec![(View::Map, Rect::new(0, 15, 10, 1))];
+        menu.update(Action::Click(Position::new(5, 15))).unwrap();
+        assert_eq!(menu.screen, Screen::Panel(View::Map));
+
+        let mut ended = app();
+        ended.update(Action::Pick(1)).unwrap();
+        assert_eq!(ended.screen, Screen::End);
+        ended.button_areas = vec![(View::Map, Rect::new(0, 15, 10, 1))];
+        ended.update(Action::Click(Position::new(5, 15))).unwrap();
+        assert_eq!(ended.screen, Screen::Panel(View::Map));
     }
 
     #[test]

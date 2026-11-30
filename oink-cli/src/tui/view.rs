@@ -47,9 +47,10 @@ pub fn draw(
         return;
     }
     app.button_areas.clear();
+    let header_height = if app.top_bar.hidden { 1 } else { 2 };
     let footer_height = if app.bottom_bar.hidden { 0 } else { 2 };
     let [header, body, footer] = Layout::vertical([
-        Constraint::Length(2),
+        Constraint::Length(header_height),
         Constraint::Min(1),
         Constraint::Length(footer_height),
     ])
@@ -96,11 +97,14 @@ fn column(body: Rect) -> Rect {
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, title: &str, app: &mut App, theme: &Theme) {
-    let [row, bar] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+    let [row, bar] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
     frame.render_widget(
         Paragraph::new(Line::styled(title.to_string(), theme.title)).alignment(Alignment::Center),
         row,
     );
+    if bar.height == 0 {
+        return;
+    }
     let buttons = app.top_buttons();
     let show_bar =
         !app.top_bar.hidden && (!app.top_status.entries.is_empty() || !buttons.is_empty());
@@ -710,6 +714,23 @@ mod tests {
                 "the column fills the width at {width}"
             );
         }
+    }
+
+    #[test]
+    fn a_hidden_top_bar_gives_its_row_back() {
+        let mut visible = app();
+        let buffer = render(&mut visible, 40, 12);
+        let rows = lines_of(&buffer);
+        assert!(rows[2].contains("A door"), "{rows:?}");
+
+        let mut hidden = app();
+        hidden.top_bar.hidden = true;
+        let buffer = render(&mut hidden, 40, 12);
+        let rows = lines_of(&buffer);
+        assert!(
+            rows[1].contains("A door"),
+            "the hidden bar frees its row: {rows:?}"
+        );
     }
 
     #[test]

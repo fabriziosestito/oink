@@ -121,6 +121,8 @@ The bread is hard, and the meat will keep. -> shrine
 === shrine ===
 // No dice tag: the logic roll of this scene, and the climb roll that
 // leads into it, show as text lines only.
+# mode: image
+# image: art/shrine.png
 A wayside shrine, older than the guild.
 ~ outcome = roll_check("logic", 8, "", 0, "standard")
 Roll {check_roll()}: {outcome}.
@@ -135,7 +137,6 @@ Roll {check_roll()}: {outcome}.
 # speaker: keeper
 # mood: calm
 # side: right
-# image: art/shrine.png
 ~ clear_environment("dark")
 The shrine-keeper offers night-sight training, for sharp minds only.
 + { characteristic("intellect") >= 5 } [Accept eagle-eyes training]

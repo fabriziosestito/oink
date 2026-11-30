@@ -29,6 +29,7 @@ ui:
     buttons: [sheet, map, inventory, log, menu]
 
   bottom_bar:
+    buttons: []
     stats:
       - { type: resource, name: focus }
       - { type: conditions }
