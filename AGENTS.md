@@ -125,6 +125,7 @@ oink/
 │   │       ├── mod.rs   # event loop, key and mouse mapping, terminal setup
 │   │       ├── app.rs   # state: page, highlight, scroll, status, panels, actions
 │   │       ├── view.rs  # layout: header, prose column, choices, status bar
+│   │       ├── dice.rs  # dice overlay art: generated pixel pictures, half blocks
 │   │       ├── text.rs  # styled lines for prose, checks, notices, choices
 │   │       └── theme.rs # semantic styles from the 16-color palette, NO_COLOR
 │   └── tests/
@@ -185,11 +186,12 @@ section updated as the single source of truth):
 | `# portrait: <id>` | knot | explicit portrait override |
 | `# map: <id>` | knot | which map layout (id defined in `ui.maps`) |
 | `# image: <path>` | knot | scene picture, relative to the bundle directory |
+| `# dice: <id>` | knot | how the player shows the scene's checks: `overlay` opens the dice overlay, anything else or no tag keeps the text line |
 
 The tags configure the whole scene: read them at the top of a knot, and the
 value of the last knot wins when a scene crosses several knots. `oink-core/src/tags.rs`
-parses all six keys and `Event::Scene` returns `mode`, `speaker`, `mood`,
-`portrait`, `map`, and `image`; `mode` defaults to `prose`. The terminal player
+parses all seven keys and `Event::Scene` returns `mode`, `speaker`, `mood`,
+`portrait`, `map`, `image`, and `dice`; `mode` defaults to `prose`. The terminal player
 draws the scene picture above the prose, the dialog name, the portrait column,
 and the map label with location markers.
 Per-line tags stay open: `bladeink` exposes tags per line
@@ -291,6 +293,18 @@ theme, and deployment.
       picture, and Backspace returns to the list.
 - [x] Scene and item pictures: `# image: <path>` on a knot and `image:` on an
       item in `rulebook.yaml`, both relative to the bundle directory.
+- [x] Dice overlay: after each active check in a scene tagged
+      `# dice: overlay` the terminal player draws one generated picture per
+      rolled die (d2 coin to d20 hexagon, d% as a tens and units pair) with
+      the rolled number stamped in, the total, and the outcome word; any key
+      or click closes it. The overlay replaces the check text line for
+      those rolls: the page draws no line for them, while passive checks
+      keep theirs. A scene without the tag keeps the text line only,
+      the behavior before the overlay. Each picture is terminal
+      pixel art: the art is exactly the size of its cells, one pixel per
+      half cell, so every terminal, Alacritty included, draws the same crisp
+      half blocks with no graphics protocol. `DiceRoll.die` names the die so
+      players pick the right shape; transcript runs stay text-only.
 - [ ] Terminal player extras: a help overlay and a journal of past scenes.
 - [x] Terminal player panels: the sheet, the inventory, and the session log
       open with the `s`, `i`, and `l` keys, page with PgUp/PgDn and the wheel,

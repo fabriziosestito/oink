@@ -156,6 +156,15 @@ pub struct CheckRecord {
 ```
 
 Passive outcomes are `pass` and `fail`; their dice field is `None`.
+The dice log names its die (`DiceRoll.die`), so a player can draw the right
+die shape for the profile that ran.
 `CheckRecord::describe()` returns a text summary with dropped dice marked and
 the score against the target with degrees. A graphical UI can instead draw
 each die and format each breakdown entry separately.
+
+The terminal player draws the check line for every check of a scene without
+the `# dice: overlay` tag. A scene with the tag shows its active checks only
+as the dice overlay: one generated picture per rolled die and the outcome
+word, closed by any key or click. The page draws no check line for those
+rolls. Passive checks have no dice, so they keep their text line in a tagged
+scene too. See the [scene tags](ink-api.md#scene-tags).

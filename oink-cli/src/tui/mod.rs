@@ -3,6 +3,7 @@
 //! it, the choices stay pinned below, and a status bar shows the character.
 
 mod app;
+mod dice;
 mod text;
 mod theme;
 mod view;
@@ -28,6 +29,7 @@ use crate::game::{self, THE_END};
 use crate::picture::{Painter, Picture};
 use crate::saves::Saves;
 use app::{Action, App, Presentation, Screen};
+use dice::DiceArt;
 use theme::Theme;
 
 /// Rows one notch of the mouse wheel scrolls.
@@ -76,6 +78,7 @@ fn play(
     let _mouse = MouseCapture::enable()?;
     let painter = Painter::probe();
     let mut cover = picture.map(|picture| painter.view(picture));
+    let mut dice_art = DiceArt::new();
     let saves = Saves::beside(&bundle.dir, ui.reader.save_slots);
     let presentation = Presentation {
         reader: ui.reader,
@@ -115,8 +118,17 @@ fn play(
             }
             None => None,
         };
-        terminal
-            .draw(|frame| view::draw(frame, &mut app, theme, cover.as_mut(), portrait, image))?;
+        terminal.draw(|frame| {
+            view::draw(
+                frame,
+                &mut app,
+                theme,
+                cover.as_mut(),
+                portrait,
+                image,
+                &mut dice_art,
+            )
+        })?;
         app.notice = None;
         if let Some(action) = action(event::read()?) {
             app.update(action)?;

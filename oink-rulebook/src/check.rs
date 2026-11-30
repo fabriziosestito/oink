@@ -45,6 +45,8 @@ pub enum RollKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiceRoll {
     pub kind: RollKind,
+    /// The die the faces came from, so a UI can draw the right shape.
+    pub die: Die,
     pub dice: Vec<u16>,
     pub kept: Vec<bool>,
     pub total: i32,
@@ -410,6 +412,7 @@ fn roll_pool<D: Dice + ?Sized>(dice: &mut D, pool: &crate::model::DicePool) -> D
         let total = if value == 0 { 100 } else { value };
         return DiceRoll {
             kind: RollKind::Percentile,
+            die: pool.die,
             dice: vec![tens_digit, units_digit],
             kept: vec![true, true],
             total,
@@ -430,6 +433,7 @@ fn roll_pool<D: Dice + ?Sized>(dice: &mut D, pool: &crate::model::DicePool) -> D
     }
     DiceRoll {
         kind: RollKind::Sum,
+        die: pool.die,
         dice: faces,
         kept,
         total,
@@ -630,6 +634,27 @@ starting_character:
         assert_eq!(result.margin, -1);
         assert_eq!(result.degrees, -1);
         assert_eq!(result.outcome, Outcome::Failure);
+    }
+
+    #[test]
+    fn the_roll_names_its_die_kind() {
+        let rulebook = load(OVER_FIXTURE);
+        let character = Character::from_starting(&rulebook);
+        let checks = Checks::new(&rulebook, &character);
+        let mut dice = ScriptedDice::new(&[3, 4]);
+        let result = checks
+            .active(&mut dice, &CheckRequest::new("logic", 10))
+            .unwrap();
+        assert_eq!(result.roll.die, Die::D6);
+
+        let wfrp = load(WFRP_FIXTURE);
+        let wfrp_character = Character::from_starting(&wfrp);
+        let wfrp_checks = Checks::new(&wfrp, &wfrp_character);
+        let mut dice = ScriptedDice::new(&[5, 10]);
+        let result = wfrp_checks
+            .active(&mut dice, &CheckRequest::new("melee_basic", 20))
+            .unwrap();
+        assert_eq!(result.roll.die, Die::Percentile);
     }
 
     #[test]

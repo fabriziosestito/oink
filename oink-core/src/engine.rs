@@ -3,8 +3,8 @@
 use crate::data::GameData;
 use crate::external::bind_external_functions;
 use crate::tags::{
-    image_from_tags, map_from_tags, mode_from_tags, mood_from_tags, portrait_from_tags,
-    speaker_from_tags, DEFAULT_MODE,
+    dice_from_tags, image_from_tags, map_from_tags, mode_from_tags, mood_from_tags,
+    portrait_from_tags, speaker_from_tags, DEFAULT_MODE,
 };
 use bladeink::story::Story;
 use bladeink::story_error::StoryError;
@@ -32,8 +32,10 @@ pub struct Choice {
 pub enum Event {
     /// Prose paragraphs followed by choices to pick from. `mode` is the
     /// scene mode from the `# mode: <id>` tag, and defaults to `prose`.
-    /// `speaker`, `mood`, `portrait`, `map`, and `image` carry the values of
-    /// the other scene tags, or `None` without the tag.
+    /// `speaker`, `mood`, `portrait`, `map`, and `image` carry the values
+    /// of the other scene tags, or `None` without the tag. `dice` carries
+    /// the `# dice: <id>` tag and names how a player shows the checks of
+    /// the scene, or `None` without the tag.
     Scene {
         mode: String,
         speaker: Option<String>,
@@ -41,11 +43,22 @@ pub enum Event {
         portrait: Option<String>,
         map: Option<String>,
         image: Option<String>,
+        /// How a player shows the checks of the scene, from the
+        /// `# dice: <id>` tag. The engine passes the id through; a player
+        /// that does not know it shows the checks as text lines.
+        #[serde(default)]
+        dice: Option<String>,
         text: Vec<String>,
         choices: Vec<Choice>,
     },
     /// The story reached an end. "La tua vita e la tua missione terminano qui."
-    TheEnd { text: Vec<String> },
+    /// `dice` carries the `# dice: <id>` tag read in the final scene, so a
+    /// player can show the dice of a check that ended the story.
+    TheEnd {
+        #[serde(default)]
+        dice: Option<String>,
+        text: Vec<String>,
+    },
 }
 
 /// Errors from compiling the ink source or running the story.
@@ -372,7 +385,10 @@ impl Engine {
             })
             .collect();
         let event = if choices.is_empty() {
-            Event::TheEnd { text }
+            Event::TheEnd {
+                dice: dice_from_tags(&tags),
+                text,
+            }
         } else {
             Event::Scene {
                 mode: mode_from_tags(&tags).unwrap_or_else(|| DEFAULT_MODE.to_string()),
@@ -381,6 +397,7 @@ impl Engine {
                 portrait: portrait_from_tags(&tags),
                 map: map_from_tags(&tags),
                 image: image_from_tags(&tags),
+                dice: dice_from_tags(&tags),
                 text,
                 choices,
             }
@@ -401,7 +418,10 @@ impl Engine {
             })
             .collect();
         if choices.is_empty() {
-            return Ok(Event::TheEnd { text: Vec::new() });
+            return Ok(Event::TheEnd {
+                dice: None,
+                text: Vec::new(),
+            });
         }
         let tags = self.story.get_current_tags()?;
         Ok(Event::Scene {
@@ -411,6 +431,7 @@ impl Engine {
             portrait: portrait_from_tags(&tags),
             map: map_from_tags(&tags),
             image: image_from_tags(&tags),
+            dice: dice_from_tags(&tags),
             text: Vec::new(),
             choices,
         })
@@ -553,7 +574,7 @@ Stamina is {resource("stamina")}.
         );
 
         let event = engine.start().unwrap();
-        let Event::TheEnd { text } = event else {
+        let Event::TheEnd { text, .. } = event else {
             panic!("expected the end")
         };
         let joined = text.join(" ");
@@ -645,7 +666,7 @@ EXTERNAL use_item(item)
         );
 
         let event = engine.start().unwrap();
-        let Event::TheEnd { text } = event else {
+        let Event::TheEnd { text, .. } = event else {
             panic!("expected the end")
         };
         let joined = text.join(" ");
@@ -682,7 +703,7 @@ Breakdown: {check_breakdown("wits", "tested", -3)}.
 -> END
 "#,
         );
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         let text = text.join(" ");
@@ -710,7 +731,7 @@ Outcome {outcome} roll {check_roll()} score {check_score()} target {check_target
 "#,
         );
         engine.set_seed(7);
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         let joined = text.join(" ");
@@ -738,7 +759,7 @@ First.
         engine.start().unwrap();
         // Drain the UI queue between scenes.
         assert_eq!(engine.take_checks().len(), 1);
-        let Event::TheEnd { text } = engine.choose(0).unwrap() else {
+        let Event::TheEnd { text, .. } = engine.choose(0).unwrap() else {
             panic!("expected end")
         };
         assert!(text.join(" ").contains("Score "), "{text:?}");
@@ -758,7 +779,7 @@ First.
                 let mut steps = 0;
                 let end = loop {
                     match event {
-                        Event::TheEnd { text } => break text.join(" "),
+                        Event::TheEnd { text, .. } => break text.join(" "),
                         Event::Scene { text, choices, .. } => {
                             transcript.push_str(&text.join(" "));
                             transcript.push(' ');
@@ -930,6 +951,72 @@ And a third one, still in the same scene.
     }
 
     #[test]
+    fn the_dice_tag_names_the_check_presentation() {
+        let mut engine = example_engine(
+            r#"
+EXTERNAL roll_check(ability, difficulty, tags, modifier)
+EXTERNAL check_roll()
+VAR outcome = ""
+-> eyrie
+
+=== eyrie ===
+# dice: overlay
+The storm breaks.
+~ outcome = roll_check("might", 7, "", 0)
+Roll {check_roll()}: {outcome}.
++ [Go on]
+    -> END
+"#,
+        );
+        let event = engine.start().unwrap();
+        let Event::Scene { dice, .. } = event else {
+            panic!("expected a scene")
+        };
+        assert_eq!(dice.as_deref(), Some("overlay"));
+        assert!(
+            !engine.take_checks().is_empty(),
+            "the roll is part of the scene"
+        );
+    }
+
+    #[test]
+    fn a_roll_that_ends_the_story_keeps_the_dice_tag() {
+        let mut engine = example_engine(
+            r#"
+EXTERNAL roll_check(ability, difficulty, tags, modifier)
+VAR outcome = ""
+-> verdict
+
+=== verdict ===
+The seal waits.
+* [Ask]
+    # dice: overlay
+    ~ outcome = roll_check("might", 16, "", 0)
+    { outcome == "success":
+        Open. -> END
+    - else:
+        Closed. -> END
+    }
+"#,
+        );
+        engine.start().unwrap();
+        let event = engine.choose(0).unwrap();
+        let Event::TheEnd { dice, text, .. } = event else {
+            panic!("expected an ending")
+        };
+        assert_eq!(
+            dice.as_deref(),
+            Some("overlay"),
+            "the tag of the final scene reaches the ending"
+        );
+        assert!(
+            text.iter()
+                .any(|line| line.contains("Open.") || line.contains("Closed.")),
+            "the ending keeps its text"
+        );
+    }
+
+    #[test]
     fn a_snapshot_restores_the_story_and_the_sheet() {
         let mut engine = example_engine(
             r#"
@@ -981,7 +1068,7 @@ The vault.
         assert_eq!(engine.character().resource("stamina"), Some(0));
 
         let restored = engine.choose(0).unwrap();
-        let (Event::TheEnd { text: original }, Event::TheEnd { text: restored }) =
+        let (Event::TheEnd { text: original, .. }, Event::TheEnd { text: restored, .. }) =
             (original, restored)
         else {
             panic!("expected both paths to end")
@@ -1170,7 +1257,7 @@ Stamina: {resource("stamina")}.
 -> END
 "#,
         );
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         assert!(text.join(" ").contains("Not paid."));
@@ -1190,7 +1277,7 @@ Stamina: {resource("stamina")}.
             data,
         )
         .unwrap();
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         assert!(text.join(" ").contains("Max 5."), "{text:?}");
@@ -1221,7 +1308,7 @@ Stamina: {resource("stamina")}.
             data,
         )
         .unwrap();
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         let joined = text.join(" ");
@@ -1255,7 +1342,7 @@ Stamina: {resource("stamina")}.
             data,
         )
         .unwrap();
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         let joined = text.join(" ");
@@ -1286,7 +1373,7 @@ Stamina: {resource("stamina")}.
             data,
         )
         .unwrap();
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         let joined = text.join(" ");
@@ -1352,7 +1439,7 @@ Body {characteristic("body")}, bonus {characteristic_bonus("body")}.
 -> END
 "#,
         );
-        let Event::TheEnd { text } = engine.start().unwrap() else {
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
             panic!("expected end")
         };
         let joined = text.join(" ");
@@ -1415,7 +1502,7 @@ Stamina is {resource("stamina")}.
         engine.set_seed(3);
 
         let event = engine.start().unwrap();
-        let Event::TheEnd { text } = event else {
+        let Event::TheEnd { text, .. } = event else {
             panic!("expected the end")
         };
         assert!(text.join(" ").contains("Stamina is 1."), "{text:?}");

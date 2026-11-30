@@ -1,5 +1,7 @@
 // Mountain pass: body-or-mind creation, a sheet summary, then trials,
 // a heroic climb, a spell, a level-up milestone and a verdict.
+// The early checks run in text mode; the later scenes tag
+// `# dice: overlay` to open the dice overlay after a check.
 // Note: multi-branch "- condition:" blocks do not work with bladeink,
 // so outcomes use nested conditionals.
 
@@ -118,6 +120,8 @@ A flat cairn hides a climber's cache: three rations, wrapped in oilcloth.
 The bread is hard, and the meat will keep. -> shrine
 
 === shrine ===
+// No dice tag: the logic roll of this scene, and the climb roll that
+// leads into it, show as text lines only.
 A wayside shrine, older than the guild.
 ~ outcome = roll_check("logic", 8, "", 0, "standard")
 Roll {check_roll()}: {outcome}.
@@ -140,6 +144,9 @@ The shrine-keeper offers night-sight training, for sharp minds only.
     -> eyrie
 
 === eyrie ===
+// The dice tag opens the overlay for the checks of this scene: the
+// heroic 1d20 climb.
+# dice: overlay
 The storm breaks over the ridge. One rope, one chance.
 ~ outcome = roll_check("endurance", 12, "", 0, "heroic")
 Roll {check_roll()}: {outcome}.
@@ -170,6 +177,9 @@ Focus {resource("focus")}/{resource_max("focus")}, the working costs 2.
     -> milestone
 
 === milestone ===
+// The tag covers the checks that roll on the way here, so the spell
+// cast in the night camp opens the overlay too.
+# dice: overlay
 ~ add_xp(150)
 ~ ready = level_up_ready()
 { ready:
@@ -190,6 +200,9 @@ Focus {resource("focus")}/{resource_max("focus")}, the working costs 2.
 ~ end_scene()
 The guild seal waits at the pass head.
 * [Ask for judgment]
+    // The tag sits in the choice body, so the roll keeps the overlay
+    // even though it ends the story.
+    # dice: overlay
     ~ outcome = roll_check("empathy", 10, "artist", 0, "standard")
     { outcome == "success" or outcome == "critical_success":
         "The pass is open," Oka says. -> END

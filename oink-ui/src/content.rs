@@ -140,6 +140,9 @@ impl Scene {
                 portrait,
                 map,
                 image,
+                // The device players show checks as text lines, so the dice
+                // mode of the scene is not read here yet.
+                dice: _,
                 text,
                 choices,
             } => Self {
@@ -160,7 +163,7 @@ impl Scene {
                     .collect(),
                 ending: false,
             },
-            Event::TheEnd { text } => Self {
+            Event::TheEnd { text, .. } => Self {
                 paragraphs: text
                     .iter()
                     .map(|paragraph| markup::parse(paragraph))
@@ -889,6 +892,7 @@ mod tests {
                 portrait: None,
                 map: None,
                 image: None,
+                dice: None,
                 text: paragraphs.iter().map(|text| text.to_string()).collect(),
                 choices: choices
                     .iter()
@@ -912,6 +916,7 @@ mod tests {
             portrait: None,
             map: Some("valley".to_string()),
             image: Some("art/valley.png".to_string()),
+            dice: None,
             text: vec!["Hello.".to_string()],
             choices: Vec::new(),
         };

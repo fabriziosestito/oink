@@ -115,7 +115,8 @@ pub fn check_lines(check: &CheckRecord, width: usize, theme: &Theme) -> Vec<Line
     wrap_lines(&borrowed, width)
 }
 
-fn outcome_style(outcome: &str, theme: &Theme) -> Style {
+/// The style of an outcome word, shared with the dice overlay.
+pub(super) fn outcome_style(outcome: &str, theme: &Theme) -> Style {
     match outcome {
         "critical_success" => theme.critical_success,
         "success" | "pass" => theme.success,
@@ -287,7 +288,7 @@ mod tests {
     use super::*;
     use crate::tui::app::ResourceStatus;
     use oink_core::markup;
-    use oink_core::oink_rulebook::{Breakdown, DiceRoll};
+    use oink_core::oink_rulebook::{Breakdown, DiceRoll, Die};
 
     fn text(line: &Line<'_>) -> String {
         line.spans
@@ -335,6 +336,7 @@ mod tests {
         let theme = Theme::colored();
         let roll = DiceRoll {
             kind: RollKind::Sum,
+            die: Die::D6,
             dice: vec![3, 5, 2],
             kept: vec![true, true, false],
             total: 8,
