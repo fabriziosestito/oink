@@ -114,7 +114,7 @@ pub fn run(
         let checks = engine.take_checks();
         let changes = engine.take_changes();
         match event {
-            Event::TheEnd { text } => {
+            Event::TheEnd { text, .. } => {
                 print_scene(out, &text, &checks, &changes, width)?;
                 writeln!(out, "{THE_END}")?;
                 return Ok(());

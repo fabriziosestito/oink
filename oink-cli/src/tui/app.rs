@@ -10,9 +10,14 @@ use oink_ui::{
     CharacterConfig, Log, MapConfig, Pager, Panel, ReaderConfig, StatusConfig, Tone, View,
 };
 use ratatui::layout::{Position, Rect};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::saves::Saves;
+
+/// The `# dice: <id>` id that shows the checks of a scene as the dice
+/// overlay. A scene without the tag, or with an id the player does not
+/// know, shows its checks as text lines only.
+const DICE_OVERLAY: &str = "overlay";
 
 /// The presentation settings the player reads from the `ui` block.
 #[derive(Debug, Clone, Default)]
@@ -40,6 +45,8 @@ pub enum Screen {
     Item,
     /// A panel over the page: the sheet, the inventory, or the log.
     Panel(View),
+    /// The dice of a check, over the page or the ending.
+    Dice,
 }
 
 /// What the player did.
@@ -196,6 +203,10 @@ pub struct App {
     panel_stale: bool,
     /// The screen the panel was opened from.
     panel_return: Screen,
+    /// Active checks waiting for their dice overlay, in roll order.
+    pub dice_queue: VecDeque<CheckRecord>,
+    /// The screen under the dice overlay.
+    pub dice_return: Screen,
 }
 
 impl App {
@@ -247,6 +258,8 @@ impl App {
             panel_view: None,
             panel_stale: false,
             panel_return: Screen::Page,
+            dice_queue: VecDeque::new(),
+            dice_return: Screen::Page,
         };
         app.show(event);
         if has_cover {
@@ -268,6 +281,7 @@ impl App {
                     } else {
                         Screen::Page
                     };
+                    self.open_dice();
                 }
             }
             Screen::End => match action {
@@ -348,6 +362,17 @@ impl App {
                 }
                 _ => {}
             },
+            Screen::Dice => {
+                // A mouse move only highlights, so it never closes the
+                // overlay. Every other key or click shows the next check,
+                // or the screen under the overlay.
+                if !matches!(action, Action::Hover(_)) {
+                    self.dice_queue.pop_front();
+                    if self.dice_queue.is_empty() {
+                        self.screen = self.dice_return;
+                    }
+                }
+            }
             Screen::Page => match action {
                 Action::Up => self.selected = self.selected.saturating_sub(1),
                 Action::Down => {
@@ -399,6 +424,20 @@ impl App {
             }
             View::Reader => {}
         }
+    }
+
+    /// Show the dice overlay when checks are waiting. The cover keeps its
+    /// place until the player leaves it, so the overlay opens only after.
+    fn open_dice(&mut self) {
+        if !self.dice_queue.is_empty() {
+            self.dice_return = self.screen;
+            self.screen = Screen::Dice;
+        }
+    }
+
+    /// The check whose dice overlay is showing.
+    pub fn dice_check(&self) -> Option<&CheckRecord> {
+        self.dice_queue.front()
     }
 
     /// Move the inventory highlight and page it into view.
@@ -737,13 +776,14 @@ impl App {
             self.log.push(change_notice.text.clone());
         }
         self.panel_stale = true;
-        let (mode, speaker, portrait_tag, map, image, text, choices, screen) = match event {
+        let (mode, speaker, portrait_tag, map, image, dice, text, choices, screen) = match event {
             Event::Scene {
                 mode,
                 speaker,
                 portrait,
                 map,
                 image,
+                dice,
                 text,
                 choices,
                 ..
@@ -753,21 +793,37 @@ impl App {
                 portrait,
                 map,
                 image,
+                dice,
                 text,
                 choices,
                 Screen::Page,
             ),
-            Event::TheEnd { text } => (
+            Event::TheEnd { text, dice, .. } => (
                 DEFAULT_MODE.to_string(),
                 None,
                 None,
                 None,
                 None,
+                dice,
                 text,
                 Vec::new(),
                 Screen::End,
             ),
         };
+        // The `# dice: overlay` tag makes the overlay the only
+        // presentation of the scene's active checks: the page draws no
+        // text line for them. Passive checks have no dice, so they always
+        // stay text lines. Without the tag every check stays a text
+        // line: the behavior before the overlay existed.
+        let overlay = dice.as_deref() == Some(DICE_OVERLAY);
+        let mut text_checks = Vec::new();
+        for check in checks {
+            if overlay && check.dice.is_some() {
+                self.dice_queue.push_back(check);
+            } else {
+                text_checks.push(check);
+            }
+        }
         let speaker_name = speaker.as_deref().map(|id| self.display_name(id));
         let map_label = map.as_deref().map(|id| self.map_label(id));
         // The portrait to draw: the explicit tag wins, then the speaker's
@@ -782,7 +838,7 @@ impl App {
         self.page = Page {
             mode,
             paragraphs: text.iter().map(|p| markup::parse(p)).collect(),
-            checks,
+            checks: text_checks,
             notices,
             choices: choices.iter().map(|c| markup::parse(&c.text)).collect(),
             speaker: speaker_name,
@@ -791,7 +847,9 @@ impl App {
             image,
         };
         self.status = status(&self.engine, &self.status_config);
+        self.dice_return = screen;
         self.screen = screen;
+        self.open_dice();
         self.selected = 0;
         self.scroll = 0;
         self.choice_areas.clear();
@@ -959,6 +1017,7 @@ fn notice(change: &StateChange, rulebook: &Rulebook) -> Notice {
 pub(crate) mod tests {
     use super::*;
     use oink_core::data::GameData;
+    use oink_core::oink_rulebook::{Breakdown, DiceRoll, Die, RollKind};
 
     pub(crate) const RULEBOOK: &str = "
 characteristics:
@@ -995,9 +1054,12 @@ starting_character:
 
     pub(crate) const STORY: &str = r#"
 EXTERNAL roll_check(ability, difficulty, tags, modifier)
+EXTERNAL passive_check(ability, dc, tags, modifier)
+EXTERNAL check_roll()
 EXTERNAL add_item(id)
 EXTERNAL add_condition(id)
 EXTERNAL spend_resource(id, amount)
+VAR outcome = ""
 A door, and a *long* corridor behind it.
 + [Open the **door**]
     ~ add_item("key")
@@ -1006,13 +1068,18 @@ A door, and a *long* corridor behind it.
     ~ roll_check("might", 7, "", 0)
     -> inside
 + [Leave]
-    You leave.
+    ~ outcome = roll_check("might", 5, "", 0)
+    You leave. Roll {check_roll()}: {outcome}.
     -> END
 === inside ===
 # mode: dialog
 # speaker: keeper
+# dice: overlay
 # image: art/inside.png
 Inside.
+{ passive_check("might", 3, "", 0):
+    A quiet hum of sense.
+}
 + [Sit]
     -> crossroads
 === crossroads ===
@@ -1023,6 +1090,9 @@ Two ways down.
 + [The bridge]
     -> END
 + [The scree]
+    # dice: overlay
+    ~ outcome = roll_check("might", 9, "", 0)
+    Scree. Roll {check_roll()}: {outcome}.
     -> END
 "#;
 
@@ -1045,6 +1115,30 @@ Two ways down.
             NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
         Saves::new(dir, 3)
+    }
+
+    /// A synthetic active check, for tests that queue an overlay by hand.
+    fn dice_record() -> CheckRecord {
+        let mut breakdown = Breakdown::default();
+        breakdown.push("might", 1);
+        CheckRecord {
+            ability: "might".to_string(),
+            difficulty: 7,
+            outcome: "success".to_string(),
+            pool: "standard".to_string(),
+            score: 9,
+            target: 7,
+            margin: 2,
+            degrees: 1,
+            dice: Some(DiceRoll {
+                kind: RollKind::Sum,
+                die: Die::D6,
+                dice: vec![3, 6],
+                kept: vec![true, true],
+                total: 9,
+            }),
+            breakdown,
+        }
     }
 
     #[test]
@@ -1170,8 +1264,15 @@ Two ways down.
         assert_eq!(app.page.choices.len(), 2, "out of range picks are ignored");
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.page.paragraphs[0][0].text, "Inside.");
-        assert_eq!(app.page.checks.len(), 1);
-        assert_eq!(app.page.checks[0].ability, "might");
+        assert_eq!(
+            app.page.checks.len(),
+            1,
+            "only the passive keeps a text line"
+        );
+        assert!(
+            app.page.checks[0].dice.is_none(),
+            "the active roll of the tagged scene is overlay only"
+        );
         assert_eq!(
             app.page.notices,
             vec![
@@ -1195,6 +1296,12 @@ Two ways down.
         assert_eq!(
             app.screen,
             Screen::Page,
+            "the dice overlay closes over the dialog scene"
+        );
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(
+            app.screen,
+            Screen::Page,
             "the dialog scene leads to the map scene"
         );
         app.update(Action::Confirm).unwrap();
@@ -1205,9 +1312,94 @@ Two ways down.
     }
 
     #[test]
+    fn a_check_opens_the_dice_overlay_until_it_is_closed() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        assert_eq!(app.screen, Screen::Dice);
+        assert_eq!(app.dice_queue.len(), 1);
+        let check = app.dice_check().unwrap();
+        assert_eq!(check.ability, "might");
+        assert!(check.dice.is_some(), "only active checks queue an overlay");
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.screen, Screen::Page);
+        assert!(app.dice_queue.is_empty());
+        assert_eq!(
+            app.page.checks.len(),
+            1,
+            "the passive check of the tagged scene keeps its text line"
+        );
+        assert!(
+            app.page.checks[0].dice.is_none(),
+            "the active check of a tagged scene shows as the overlay only"
+        );
+    }
+
+    #[test]
+    fn a_check_without_the_dice_tag_stays_a_text_line() {
+        let mut app = app();
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.screen, Screen::End, "the leave choice ends the story");
+        assert!(
+            app.dice_queue.is_empty(),
+            "a scene without the dice tag opens no overlay"
+        );
+        assert_eq!(app.page.checks.len(), 1, "the check stays a text line");
+        assert!(
+            app.page.checks[0].dice.is_some(),
+            "the check is active all the same"
+        );
+    }
+
+    #[test]
+    fn a_tagged_check_opens_the_overlay_over_the_ending() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.page.mode, "map", "the app stands on the crossroads");
+        app.update(Action::Down).unwrap();
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(
+            app.screen,
+            Screen::Dice,
+            "the tagged scree check opens the overlay over the ending"
+        );
+        assert_eq!(app.dice_return, Screen::End);
+        assert_eq!(app.dice_queue.len(), 1);
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.screen, Screen::End);
+        assert!(
+            app.page.checks.is_empty(),
+            "the tagged check leaves no text line on the ending"
+        );
+    }
+
+    #[test]
+    fn any_action_closes_the_overlay_but_a_hover_does_not() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Hover(Position::new(1, 1))).unwrap();
+        assert_eq!(app.screen, Screen::Dice);
+        app.update(Action::Down).unwrap();
+        assert_eq!(app.screen, Screen::Page);
+    }
+
+    #[test]
+    fn the_cover_holds_the_dice_overlay_until_the_player_leaves_it() {
+        let mut app = App::new(engine(), true, Presentation::default(), saves()).unwrap();
+        app.dice_queue.push_back(dice_record());
+        assert_eq!(app.screen, Screen::Cover, "the cover keeps its place");
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.screen, Screen::Dice);
+        app.update(Action::Click(Position::new(3, 3))).unwrap();
+        assert_eq!(app.screen, Screen::Page, "a click closes the overlay");
+    }
+
+    #[test]
     fn every_slot_saves_and_loads_the_same_scene() {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
         assert_eq!(app.page.mode, "dialog");
         assert_eq!(app.menu_rows().len(), 6);
 
@@ -1292,6 +1484,7 @@ Two ways down.
             "a speaker without a portrait file draws name only"
         );
         app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
         assert_eq!(app.page.mode, "map");
         assert_eq!(app.page.map.as_deref(), Some("valley"));
         assert_eq!(app.page.speaker, None);
@@ -1316,6 +1509,7 @@ Two ways down.
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.page.speaker.as_deref(), Some("The Keeper"));
         assert_eq!(app.page.portrait.as_deref(), Some("keeper"));
+        app.update(Action::Confirm).unwrap();
         app.update(Action::Confirm).unwrap();
         assert_eq!(
             app.page.portrait.as_deref(),
@@ -1465,6 +1659,7 @@ Two ways down.
     fn a_panel_pages_and_a_rebuild_keeps_the_position() {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
         app.update(Action::Open(View::Log)).unwrap();
         app.sync_panel(View::Log, 20, 1);
         let pages = app.panel_pager.pages();
@@ -1508,6 +1703,7 @@ Two ways down.
     fn the_inventory_panel_lists_the_stacks() {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
         app.update(Action::Open(View::Inventory)).unwrap();
         app.sync_panel(View::Inventory, 40, 10);
         let lines: Vec<String> = app
@@ -1525,6 +1721,7 @@ Two ways down.
     fn inventory() -> App {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
         app.update(Action::Open(View::Inventory)).unwrap();
         app.sync_panel(View::Inventory, 40, 10);
         app
@@ -1576,6 +1773,7 @@ Two ways down.
         let mut app = app();
         assert_eq!(app.image_path(), None, "the first page has no picture");
         app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
         assert_eq!(
             app.image_path(),
             Some("art/inside.png"),

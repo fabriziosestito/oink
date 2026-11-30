@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data = GameData::from_yaml(config, rulebook)?;
     let mut engine = Engine::new(source, data)?;
 
-    if let Event::TheEnd { text } = engine.start()? {
+    if let Event::TheEnd { text, .. } = engine.start()? {
         assert_eq!(text, vec!["The road is quiet."]);
     }
     Ok(())
@@ -94,10 +94,11 @@ pub enum Event {
         portrait: Option<String>,
         map: Option<String>,
         image: Option<String>,
+        dice: Option<String>,
         text: Vec<String>,
         choices: Vec<Choice>,
     },
-    TheEnd { text: Vec<String> },
+    TheEnd { dice: Option<String>, text: Vec<String> },
 }
 
 pub enum EngineError {
@@ -111,7 +112,12 @@ Text contains trimmed, nonempty output chunks. `Scene.mode` is the scene mode
 from the `# mode: <id>` knot tag, and `prose` without one. `Scene.speaker`,
 `mood`, `portrait`, and `map` carry the ids of the other scene tags, or `None`
 without the tag. `Scene.image` carries the `# image: <path>` value, a file path
-relative to the bundle directory, or `None` without the tag. The host chooses its own display and input handling for each
+relative to the bundle directory, or `None` without the tag. `Scene.dice` and
+`TheEnd.dice` carry the `# dice: <id>` value read while the scene ran. The
+engine passes the id through, and the host picks the presentation: the
+terminal player draws the dice overlay for `overlay` and shows a text line for
+anything else. `TheEnd.dice` holds the tag of the final scene, so a check that
+ends the story can still show its dice. The host chooses its own display and input handling for each
 mode. See the [scene tags](ink-api.md#scene-tags).
 
 ## Rulebook loader
@@ -151,6 +157,7 @@ pub struct CheckResult {
 
 pub struct DiceRoll {
     pub kind: RollKind,
+    pub die: Die,
     pub dice: Vec<u16>,
     pub kept: Vec<bool>,
     pub total: i32,
@@ -168,6 +175,10 @@ pub struct PassiveResult {
     pub breakdown: Breakdown,
 }
 ```
+
+`DiceRoll.die` names the die the faces came from, so a UI can draw the
+right shape for the roll: d2 to d20, or the percentile pair. `kind` tells
+how to read the faces, and `kept` marks dropped dice from keep pools.
 
 Build a request with `CheckRequest::new(ability, difficulty)`, then use 
 `with_tags(tags)`, `with_modifier(value)`, and `with_pool(Some(name))` when needed.

@@ -9,6 +9,7 @@
 //! - `# portrait: <id>` overrides the portrait of the scene.
 //! - `# map: <id>` selects the map layout of a map scene.
 //! - `# image: <file>` adds a picture to the scene, relative to the bundle.
+//! - `# dice: <id>` selects how a player shows the checks of the scene.
 //!
 //! Every other tag stays unknown to the engine. Each tag applies to the
 //! whole scene, and the last tag of a kind wins.
@@ -70,6 +71,15 @@ pub fn image_from_tags(tags: &[String]) -> Option<String> {
     value_from_tags("image", tags)
 }
 
+/// The `dice` id of the last scene tag, or `None` without one.
+///
+/// The id names how a player shows the checks of the scene. The engine
+/// passes it through; the player knows the ids. The terminal player reads
+/// `overlay` as: show the dice of the scene's active checks.
+pub fn dice_from_tags(tags: &[String]) -> Option<String> {
+    value_from_tags("dice", tags)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +133,7 @@ mod tests {
             "portrait: keeper",
             "map: ravine",
             "image: art/shrine.png",
+            "dice: overlay",
         ]);
         assert_eq!(mode_from_tags(&tags), Some("dialog".to_string()));
         assert_eq!(speaker_from_tags(&tags), Some("keeper".to_string()));
@@ -130,6 +141,13 @@ mod tests {
         assert_eq!(portrait_from_tags(&tags), Some("keeper".to_string()));
         assert_eq!(map_from_tags(&tags), Some("ravine".to_string()));
         assert_eq!(image_from_tags(&tags), Some("art/shrine.png".to_string()));
+        assert_eq!(dice_from_tags(&tags), Some("overlay".to_string()));
+    }
+
+    #[test]
+    fn a_scene_without_the_dice_tag_shows_no_dice_id() {
+        assert_eq!(dice_from_tags(&tags(&["mode: prose"])), None);
+        assert_eq!(dice_from_tags(&tags(&["dice:"])), None);
     }
 
     #[test]

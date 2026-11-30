@@ -15,6 +15,7 @@ use crate::picture::Picture;
 use crate::wrap;
 
 use super::app::{App, Screen};
+use super::dice::{self, DiceArt};
 use super::text;
 use super::theme::Theme;
 
@@ -32,6 +33,7 @@ pub fn draw(
     cover: Option<&mut Picture>,
     portrait: Option<&mut Picture>,
     image: Option<&mut Picture>,
+    dice: &mut DiceArt,
 ) {
     let area = frame.area();
     if area.height < 6 || area.width < 2 * MARGIN + 4 {
@@ -58,6 +60,10 @@ pub fn draw(
         Screen::Panel(_) => String::new(),
         Screen::Menu => "Menu".to_string(),
         Screen::Item => app.detail_title(),
+        Screen::Dice => app
+            .dice_check()
+            .map(|check| format!("{} check", check.ability))
+            .unwrap_or_default(),
         Screen::Page | Screen::End => app.title.clone(),
     };
     draw_header(frame, header, &title, theme);
@@ -67,6 +73,7 @@ pub fn draw(
         Screen::Panel(view) => draw_panel(frame, column, app, theme, view),
         Screen::Menu => draw_menu(frame, column, app, theme),
         Screen::Item => draw_item(frame, column, app, theme, image),
+        Screen::Dice => draw_dice(frame, column, app, theme, dice),
         Screen::Page | Screen::End => draw_page(frame, column, body, app, theme, portrait, image),
     }
     draw_footer(frame, footer, app, theme);
@@ -130,6 +137,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
             "q",
         ],
         Screen::End => &["Enter close", "Enter"],
+        Screen::Dice => &["any key or click · q quit", "any key · q", "q"],
     };
     let line = match &app.notice {
         Some(notice) => Line::styled(notice.clone(), theme.note),
@@ -156,6 +164,58 @@ fn draw_cover(
         Line::styled("Press Enter to begin", theme.hint).centered(),
     ];
     frame.render_widget(Paragraph::new(Text::from(lines)), caption);
+}
+
+/// The dice overlay: one generated picture per rolled die with the rolled
+/// number stamped in, the total, and the outcome word in its color. Each
+/// picture is terminal pixel art: the art is exactly the size of its cells,
+/// one pixel per half cell, so it stays legible on every terminal, Alacritty
+/// included, with no graphics protocol. The scene waits under the overlay
+/// and shows when the queue runs empty.
+fn draw_dice(frame: &mut Frame, column: Rect, app: &App, theme: &Theme, dice: &mut DiceArt) {
+    let Some(check) = app.dice_check() else {
+        return;
+    };
+    let Some(rolled) = &check.dice else {
+        return;
+    };
+    let mut lines = Vec::new();
+    lines.push(Line::styled(format!("total {}", rolled.total), theme.check).centered());
+    let outcome = check.outcome.replace('_', " ");
+    lines.push(Line::styled(outcome, text::outcome_style(&check.outcome, theme)).centered());
+    lines.push(
+        Line::styled(
+            format!("score {} vs {}", check.score, check.target),
+            theme.check,
+        )
+        .centered(),
+    );
+
+    let gap: u16 = 1;
+    let count = rolled.dice.len() as u16;
+    let per_row = (column.width / (dice::DIE_CELLS + gap)).max(1);
+    let rows = count.div_ceil(per_row);
+    let dice_height = rows * (dice::DIE_ROWS + gap);
+    let top = column
+        .height
+        .saturating_sub(dice_height + lines.len() as u16 + 1)
+        / 2;
+    let dice_area = Rect {
+        y: column.y + top,
+        height: dice_height,
+        ..column
+    };
+    for (index, area) in dice::dice_areas(rolled, dice_area).into_iter().enumerate() {
+        if let Some(art) = dice.image(rolled, index) {
+            dice::paint(frame, area, art);
+        }
+    }
+    let text_area = Rect {
+        y: dice_area.bottom(),
+        height: column.bottom().saturating_sub(dice_area.bottom()),
+        ..column
+    };
+    frame.render_widget(Paragraph::new(Text::from(lines)), text_area);
 }
 
 /// A panel: the sheet, the inventory, or the log, paged over the column
@@ -459,8 +519,9 @@ mod tests {
     fn render(app: &mut App, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let theme = Theme::colored();
+        let mut dice = DiceArt::new();
         terminal
-            .draw(|frame| draw(frame, app, &theme, None, None, None))
+            .draw(|frame| draw(frame, app, &theme, None, None, None, &mut dice))
             .unwrap();
         terminal.backend().buffer().clone()
     }
@@ -595,6 +656,7 @@ mod tests {
     fn a_dialog_scene_names_the_speaker() {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
         let buffer = render(&mut app, 40, 12);
         let rows = lines_of(&buffer);
         assert!(
@@ -612,6 +674,7 @@ mod tests {
     fn a_map_scene_labels_the_map_and_marks_the_locations() {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
         app.update(Action::Confirm).unwrap();
         let buffer = render(&mut app, 40, 12);
         let rows = lines_of(&buffer);
@@ -631,13 +694,44 @@ mod tests {
     }
 
     #[test]
-    fn the_ending_shows_the_house_line() {
+    fn the_dice_overlay_draws_pictures_and_the_outcome() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        let check = app.dice_check().unwrap().clone();
+        let rolled = check.dice.clone().expect("the check rolled dice");
+        let buffer = render(&mut app, 40, 16);
+        let rows = lines_of(&buffer);
+        assert_eq!(rows[0].trim(), "might check", "{rows:?}");
+        assert!(
+            rows.iter()
+                .any(|row| row.contains('▀') || row.contains('▄')),
+            "the dice draw as half-block pictures: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(&format!("total {}", rolled.total))),
+            "{rows:?}"
+        );
+        let outcome = check.outcome.replace('_', " ");
+        assert!(rows.iter().any(|row| row.trim() == outcome), "{rows:?}");
+    }
+
+    #[test]
+    fn the_ending_shows_the_check_line_and_the_house_line() {
         let mut app = app();
         app.update(Action::Pick(1)).unwrap();
-        assert_eq!(app.screen, Screen::End);
+        assert_eq!(
+            app.screen,
+            Screen::End,
+            "a check without the dice tag opens no overlay"
+        );
         let buffer = render(&mut app, 40, 12);
         let rows = lines_of(&buffer);
-        assert!(rows.iter().any(|r| r.trim() == "You leave."), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("You leave.")), "{rows:?}");
+        assert!(
+            rows.iter().any(|r| r.contains("✦ might check")),
+            "the check stays a text line: {rows:?}"
+        );
         let width = (40 - 2 * MARGIN) as usize;
         let ending = wrap::wrap_plain(THE_END, width);
         assert!(ending.len() > 1, "the house line wraps at this width");

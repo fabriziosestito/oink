@@ -372,7 +372,7 @@ pub enum Degrees {
 }
 
 /// One die size supported by the engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Die {
     D2,
     D4,

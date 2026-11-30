@@ -153,6 +153,7 @@ id does not overwrite a previous value.
 | `portrait: <id>` | Overrides the portrait of the scene. Without the tag, a dialog scene shows the portrait of the speaker. |
 | `map: <id>` | Selects the map layout. The player resolves the id against `ui.maps`. |
 | `image: <path>` | Shows a picture with the scene. The path is relative to the bundle directory. |
+| `dice: <id>` | Selects how the player shows the checks of the scene. `overlay` draws the dice overlay; any other id, or no tag, draws the text line. |
 
 The player resolves character and map ids against the `ui.characters` and
 `ui.maps` blocks of `config.yaml`; see the
@@ -164,6 +165,17 @@ entry in `config.yaml`. The file can be a PNG, a PGM, or a PPM. A missing or
 unreadable file draws no picture and prints one warning to stderr. The
 terminal player draws the picture above the prose. A window too short for a
 picture keeps all the rows for the text.
+
+The `dice` tag applies to the checks that roll while the scene runs, even
+when the roll sits in the body of the choice that leads into the scene. Put
+the tag at the top of the knot the reader lands in, or inside the choice
+body that rolls. A roll that ends the story keeps the tag of its choice
+body. The tag replaces the text line for the active checks of the scene:
+the player shows their dice and the outcome word, and draws no check line.
+Passive checks have no dice, so they keep the text line. Without the tag,
+every check stays a text line: the behavior the players had before the
+overlay existed. See the [checks reference](checks.md) for the check line
+and the dice overlay.
 
 ## Character values and resources
 
