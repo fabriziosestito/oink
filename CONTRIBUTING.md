@@ -39,14 +39,15 @@ optional `cover.png` opens the game on a cover screen.
 In a terminal, `oink run` takes the whole window. The scene text sits in a
 centered column, the dice checks and the character notices follow it, and the
 choices come after one blank line. When the text does not fit, it scrolls and
-the choices stay at the bottom. The bottom bar shows the resources, the active
-conditions, the level, and the keys.
+the choices stay at the bottom. The top and bottom bars show the values and the
+fixed-page buttons that the `ui` block sets.
 
 Press a key from 1 to 9 to pick a choice at once. Move the highlight with the
 arrow keys, or with j and k, and press Enter to take it. Click a choice to pick
 it. Scroll long text with PageUp, PageDown, Home, End, or the mouse wheel.
-Press `s`, `i`, or `l` to open the sheet, the inventory, or the log, and
-`m` for the save and load slots. Page an open panel with PageUp and PageDown,
+Press `s`, `a`, `i`, or `l` to open the sheet, the map, the inventory, or the
+log, and `m` for the save and load slots. Page an open panel with PageUp and
+PageDown,
 and press Backspace to close it. In the inventory, move the highlight with
 the arrow keys and press Enter or click an item to open its detail page.
 Page the detail page with PageUp and PageDown, and press Backspace to return
@@ -59,9 +60,9 @@ The menu lists one save row and one load row for each slot. A save writes
 to the scene the slot holds. A failed save or load shows a message above the
 rows, and Backspace closes the menu.
 
-The player uses the 16 colors of the terminal palette, so it follows your
-theme. If `NO_COLOR` is set to a non-empty value, the player keeps bold,
-italic, and dim text and drops the colors. Terminals that speak the Kitty,
+The player uses a fixed set of terminal colors. If `NO_COLOR` is set to a
+non-empty value, the player keeps bold, italic, and dim text and drops the
+colors. Terminals that speak the Kitty,
 iTerm2, or Sixel graphics protocol show the cover as a picture. Other
 terminals draw it with Unicode half blocks.
 

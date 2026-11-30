@@ -21,9 +21,11 @@ These were deliberate choices. Do not revisit them without a strong reason.
    - Rule definitions and starting character: **YAML** (`rulebook.yaml`).
      The game title lives in `config.yaml`.
    - A game bundle is one directory with those three fixed file names.
-     An optional `ui:` block in `config.yaml` sets presentation: reader
-     page sizes, the status bar, and the e-ink and terminal palettes. The
-     engine never reads it. The demo game is `examples/high-pass/`.
+     An optional `ui:` block in `config.yaml` sets presentation: the two
+     bars and their values, the fixed-page buttons, the characters (name,
+     portrait, mood variants), and the map labels. Page sizes and palettes
+     are fixed player choices. The engine never reads the block. The demo
+     game is `examples/high-pass/`.
    - Checks use configurable dice profiles from YAML. The default profile rolls
      2d6 over with margin degrees and passive 6. Profiles can use d2 through
      d20 and d%, roll over or under, and define their own outcome table.
@@ -92,7 +94,7 @@ oink/
 ├── oink-ui/             # shared reader layout and UI config for device players
 │   ├── src/             # `config` and `content` always build; drawing needs `render`
 │   │   ├── lib.rs
-│   │   ├── config.rs    # the ui block of config.yaml: schema, defaults, validation, page overrides
+│   │   ├── config.rs    # the ui block of config.yaml: schema, defaults, and validation
 │   │   ├── content.rs   # scene lines, panels, markup, wrapping, pager
 │   │   ├── metrics.rs   # screen measurements and font sizes
 │   │   ├── layout.rs    # top, center, and bottom zones, page bar heights, dirty zones
@@ -124,10 +126,10 @@ oink/
 │   │   └── tui/         # the full-screen player (ratatui)
 │   │       ├── mod.rs   # event loop, key and mouse mapping, terminal setup
 │   │       ├── app.rs   # state: page, highlight, scroll, status, panels, actions
-│   │       ├── view.rs  # layout: header, prose column, choices, status bar
+│   │       ├── view.rs  # layout: header, prose column, choices, bars
 │   │       ├── dice.rs  # dice overlay art: generated pixel pictures, half blocks
 │   │       ├── text.rs  # styled lines for prose, checks, notices, choices
-│   │       └── theme.rs # semantic styles from the 16-color palette, NO_COLOR
+│   │       └── theme.rs # semantic styles from a fixed palette, NO_COLOR
 │   └── tests/
 │       ├── run.rs       # plays examples/high-pass through the binary
 │       └── docs.rs      # runs the Ink examples in docs/ against the demo rulebook
@@ -155,8 +157,10 @@ oink/
   `Engine::set_seed(seed)` makes rolls deterministic.
 - `Engine::start() -> Result<Event, EngineError>` /
   `Engine::choose(index) -> Result<Event, EngineError>`.
-- `Event::Scene { mode, text, choices }` — prose paragraphs + choices to
-  render. `mode` is the `# mode: <id>` scene tag, `prose` by default.
+- `Event::Scene { mode, text, choices, speaker, mood, portrait, side, map,
+  image }` — prose paragraphs + choices to render, with the scene tags
+  carried as `Option<String>`. `mode` is the `# mode: <id>` scene tag,
+  `prose` by default.
 - `Event::TheEnd { text }` — story over. House flavor: the death/ending screen
   references the classic librogame line *"La tua vita e la tua missione
   terminano qui"* (Lupo Solitario). Fighting Fantasy trivia: those books had
@@ -178,22 +182,26 @@ section updated as the single source of truth):
 
 | Tag | Where | Meaning |
 |---|---|---|
-| `# mode: prose` | knot | default full-text gamebook rendering |
-| `# mode: dialog` | knot | portrait/name dialog layout |
-| `# mode: map` | knot | choices render as tappable map locations |
+| `# mode: prose` | knot | default full-text layout, no picture |
+| `# mode: dialog` | knot | speaker name, portrait column, and prose |
+| `# mode: image` | knot | scene picture above the prose description |
 | `# speaker: <id>` | knot | character speaking (id defined in `ui.characters`) |
-| `# mood: <id>` | knot | portrait variant (carried, no player draws variants yet) |
-| `# portrait: <id>` | knot | explicit portrait override |
-| `# map: <id>` | knot | which map layout (id defined in `ui.maps`) |
-| `# image: <path>` | knot | scene picture, relative to the bundle directory |
+| `# mood: <id>` | knot | portrait and prose style variant of the speaker |
+| `# portrait: <id>` | knot | explicit portrait override in a dialog scene |
+| `# side: left\|right` | knot | side of the dialog portrait column, default left |
+| `# map: <id>` | knot | active map of the fixed map page (id defined in `ui.maps`) |
+| `# image: <path>` | knot | picture of an `image`-layout scene, relative to the bundle directory |
 | `# dice: <id>` | knot | how the player shows the scene's checks: `overlay` opens the dice overlay, anything else or no tag keeps the text line |
 
 The tags configure the whole scene: read them at the top of a knot, and the
 value of the last knot wins when a scene crosses several knots. `oink-core/src/tags.rs`
-parses all seven keys and `Event::Scene` returns `mode`, `speaker`, `mood`,
-`portrait`, `map`, `image`, and `dice`; `mode` defaults to `prose`. The terminal player
-draws the scene picture above the prose, the dialog name, the portrait column,
-and the map label with location markers.
+parses every key and `Event::Scene` returns `mode`, `speaker`, `mood`,
+`portrait`, `side`, `map`, `image`, and `dice`; `mode` defaults to `prose`. The three
+layouts are `prose`, `dialog`, and `image`. The terminal player draws the
+scene picture above the prose in `image`, the speaker name and portrait column
+in `dialog` (on the `side`), and the map label with location markers on the
+fixed map page. The map is not a layout: it is a fixed page that the bar
+buttons open, and `# map:` only sets its active map.
 Per-line tags stay open: `bladeink` exposes tags per line
 (`Story::get_current_tags`, `Choice::tags`) and per choice, so no runtime
 change is needed, but the engine reads them per scene for now.
@@ -209,8 +217,9 @@ tags, checks, environments, resources; see the Engine API list). The writer call
 `end_scene()` once per scene boundary to advance timed conditions. Choices,
 knots, and story endings do not advance durations automatically.
 
-Character definitions (name, portrait assets), map layouts, and mode config
-go in YAML, referenced by ID from tags.
+Character definitions (name, base portrait, mood variants), map labels, and
+the two bars go in the `ui` block of YAML, referenced by ID from tags. The page
+layout is chosen in Ink with the `mode` tag, not in YAML.
 
 ## Commands
 
@@ -270,19 +279,17 @@ theme, and deployment.
 - [x] Full-screen ratatui page: styled checks and notices, a status bar
       with resources, conditions, and level, emphasis markup in prose,
       `--plain` for the transcript.
-- [x] Optional `ui:` block in `config.yaml`: reader page sizes, sheet order,
-      top bar, status bar, and palettes. Parsed by `oink-ui::config`, never
-      by `oink-core`.
-- [x] Per-page layout resolution: `ui.layout` base layout, `ui.pages.<id>`
-      overrides that merge field by field and can remove a bar, and zone
-      dirty flags for partial e-ink refreshes.
+- [x] Optional `ui:` block in `config.yaml`: typed stat values on the two
+      bars, the fixed-page buttons, characters with portraits and moods, and
+      map labels. Parsed by `oink-ui::config`, never by `oink-core`.
+- [x] Zone dirty flags for partial e-ink refreshes.
 - [x] Center page: wrapped prose through the markup parser, check records,
       numbered choices, and the pager.
-- [x] Reader bars: resource and characteristic values on top, and the sheet,
-      inventory, and log buttons below.
-- [x] Paged character sheet: one page per configured group, with spell
-      ability and cost.
-- [x] Paged inventory: name and weight, grouped by the configured item count.
+- [x] Fixed bars: typed stat values on top and bottom, and the sheet, map,
+      inventory, log, and menu buttons.
+- [x] Paged character sheet in a fixed group order, with spell ability and
+      cost.
+- [x] Paged inventory: name and weight, grouped by the fixed item count.
 - [x] Session log: a host-side ring buffer with a newest-first paged view.
 - [x] Touch targets: choice rows, page arrows, bar buttons, and the back
       label.
@@ -306,9 +313,10 @@ theme, and deployment.
       half blocks with no graphics protocol. `DiceRoll.die` names the die so
       players pick the right shape; transcript runs stay text-only.
 - [ ] Terminal player extras: a help overlay and a journal of past scenes.
-- [x] Terminal player panels: the sheet, the inventory, and the session log
-      open with the `s`, `i`, and `l` keys, page with PgUp/PgDn and the wheel,
-      and close with Backspace. The log feeds from the state-change notices.
+- [x] Terminal player panels: the sheet, the map, the inventory, and the
+      session log open with the `s`, `a`, `i`, and `l` keys, page with
+      PgUp/PgDn and the wheel, and close with Backspace. The log feeds from
+      the state-change notices.
 - [x] Save and load slots: `Engine::snapshot()` and `Engine::restore()` write
       and read a versioned JSON envelope of story, character, and dice state.
       The `m` key opens the menu, which saves and loads numbered slots in
@@ -318,16 +326,18 @@ theme, and deployment.
 - [ ] A cover picture for `examples/high-pass` (`cover.png`).
 - [ ] More e-ink hardware targets beyond the M5Paper.
 - [ ] Mobile builds (iOS, Android).
-- [x] Mode tag parsing in `oink-core`: `Event::Scene` returns the mode id.
+- [x] Scene tag parsing in `oink-core`: `Event::Scene` returns the mode id,
+      the speaker, the mood, the portrait, the side, the map, and the image.
       Per-line speaker tags (`speaker`, `mood`, `portrait`) still open.
 - [x] External functions (inventory/perks/conditions/tags/checks/environments/
       resources) bound into Ink via `bladeink`'s `bind_external_function`.
-- [x] Dialog and map renderers in the terminal player: speaker name, portrait
-      column, map label, location markers. Device renderers wait for the
-      M5Paper crate.
-- [x] Character names and portraits and map labels in the `ui` block of
-      `config.yaml`.
-- [ ] Full characters/maps YAML schemas (portrait variants, map geometry).
+- [x] Three scene layouts in the terminal player: `prose`, `dialog` (speaker
+      name, portrait column on the tagged side, mood style), and `image`
+      (picture above the prose). The map is a fixed page with a label and
+      location markers. Device renderers wait for the M5Paper crate.
+- [x] Character names, base portraits, and mood variants, and map labels in
+      the `ui` block of `config.yaml`.
+- [ ] Map geometry in the `ui` block (portrait variants are done).
 - [x] Spells module with cost and cast resolution.
 - [ ] Story and world state (flags, counters).
 - [x] Pig mascot + logo (`assets/logo.png`, hi-res in `assets/logo-hires.png`).
