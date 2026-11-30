@@ -92,6 +92,7 @@ pub enum Event {
         speaker: Option<String>,
         mood: Option<String>,
         portrait: Option<String>,
+        side: Option<String>,
         map: Option<String>,
         image: Option<String>,
         dice: Option<String>,
@@ -108,17 +109,18 @@ pub enum EngineError {
 }
 ```
 
-Text contains trimmed, nonempty output chunks. `Scene.mode` is the scene mode
-from the `# mode: <id>` knot tag, and `prose` without one. `Scene.speaker`,
-`mood`, `portrait`, and `map` carry the ids of the other scene tags, or `None`
-without the tag. `Scene.image` carries the `# image: <path>` value, a file path
-relative to the bundle directory, or `None` without the tag. `Scene.dice` and
-`TheEnd.dice` carry the `# dice: <id>` value read while the scene ran. The
-engine passes the id through, and the host picks the presentation: the
-terminal player draws the dice overlay for `overlay` and shows a text line for
-anything else. `TheEnd.dice` holds the tag of the final scene, so a check that
-ends the story can still show its dice. The host chooses its own display and input handling for each
-mode. See the [scene tags](ink-api.md#scene-tags).
+Text contains trimmed, nonempty output chunks. `Scene.mode` is the scene
+layout from the `# mode: <id>` knot tag: `prose`, `dialog`, or `image`, and
+`prose` without one. `Scene.speaker`, `mood`, `portrait`, `side`, and `map`
+carry the values of the other scene tags, or `None` without the tag.
+`Scene.image` carries the `# image: <path>` value, a file path relative to the
+bundle directory, or `None` without the tag. `Scene.dice` and `TheEnd.dice`
+carry the `# dice: <id>` value read while the scene ran. The engine passes the
+id through, and the host picks the presentation: the terminal player draws the
+dice overlay for `overlay` and shows a text line for anything else.
+`TheEnd.dice` holds the tag of the final scene, so a check that ends the story
+can still show its dice. The host chooses its own display and input handling
+for each layout. See the [scene tags](ink-api.md#scene-tags).
 
 ## Rulebook loader
 
@@ -310,33 +312,44 @@ ui.validate(&engine.data.rulebook)?;
 
 `UiConfig::from_config` parses the `ui` block of `config.yaml` and checks its
 structure.
-`validate` checks the resource and characteristic ids against the rulebook.
+`validate` checks the resource and characteristic names and the mood styles
+against the rulebook.
 `UiConfig::default()` is the same as a missing or empty block.
-A device player reads `reader` and `theme.eink`; the terminal player reads
-`reader`, `status`, and `theme.terminal`, and resolves the `characters` and
-`maps` blocks for dialog and map scenes. See the
+Every player reads the same block: the two bars, the characters, and the maps.
+The bars hold typed stat values and fixed-page buttons. Page sizes, the sheet
+order, and the palettes are fixed constants (`ITEMS_PER_PAGE`, `LOG_ENTRIES`,
+and the fixed palettes). See the
 [UI configuration reference](ui.md) for the format.
 
-The `content` module is always compiled too. A player builds the panels and
-the pager from it:
+The `content` module is always compiled too. A player builds the header, the
+panels, and the pager from it:
 
 ```rust
-use oink_ui::{Log, Pager, Panel, View};
+use oink_ui::{Header, Log, Pager, Panel};
 
-// The sheet at 40 columns; the pager holds 10 rows per page.
-let panel = Panel::sheet(&rulebook, &character, &reader, 40);
+// The top bar values, built from the configured stats.
+let header = Header::new(&rulebook, &character, &ui.top_bar.stats);
+
+// The sheet at 40 columns. The pager holds 10 rows per page.
+let panel = Panel::sheet(&rulebook, &character, 40);
 let mut pager = Pager::new(panel.lines, 10);
 pager.next_page();
 
 // The session log, filled by the host from the state-change notices.
-let mut log = Log::from_config(&reader);
+let mut log = Log::default();
 log.push("item added: Brass Key");
 let panel = log.panel(40);
 ```
 
-`Panel::sheet`, `Panel::inventory`, and `Panel::log` wrap to a column count;
-`Pager` splits the lines by rows and honors the panel's page breaks. `View`
-names the screens a reader shows: the story page and the three panels.
+`Header::new` builds the flat bar values. `Panel::sheet`, `Panel::inventory`,
+and `Panel::log` wrap to a column count. `Pager` splits the lines by rows and
+honors the panel's page breaks. `View` names the fixed pages a reader shows:
+`Sheet`, `Map`, `Inventory`, `Log`, and `Menu`.
+
+A device player draws both bars with `draw_reader`. Each bar is a `ReaderBar`
+with the `Header` values on the left and the `BarButton` list on the right, so
+a bar that sets `stats` and `buttons` draws both. `UiState::set_buttons` limits
+the focus and the hit targets to the configured buttons, in reading order.
 
 ## Generated API reference
 

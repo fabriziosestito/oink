@@ -134,37 +134,55 @@ tag at the top of a knot configures that scene:
 === meeting ===
 # mode: dialog
 # speaker: guard
+# side: right
 # image: art/watchtower.png
 The guard leans on the wall.
 + [Talk to him]
     -> END
 ```
 
-The tags configure the whole scene, not a single line. Each tag takes an id
+The tags configure the whole scene, not a single line. Each tag takes a value
 after the colon, with optional spaces, and the key in any case. When a scene
 crosses several knots, the value of the last knot wins. A tag with an empty
-id does not overwrite a previous value.
+value does not overwrite a previous value.
 
 | Tag | Meaning |
 | --- | --- |
-| `mode: <id>` | Selects the presentation page. `prose` is the base full-text layout and is the default. |
+| `mode: <id>` | Selects the page layout. The values are `prose` (the default), `dialog`, and `image`. |
 | `speaker: <id>` | Names the character that speaks. The player resolves the id against `ui.characters`. |
-| `mood: <id>` | Selects the portrait variant of the speaker. Reserved: the players carry the id, and no player draws variants yet. |
-| `portrait: <id>` | Overrides the portrait of the scene. Without the tag, a dialog scene shows the portrait of the speaker. |
-| `map: <id>` | Selects the map layout. The player resolves the id against `ui.maps`. |
-| `image: <path>` | Shows a picture with the scene. The path is relative to the bundle directory. |
+| `mood: <id>` | Selects a mood variant of the speaker: its portrait and its prose style. The player resolves the id against the `moods` of the speaker. |
+| `portrait: <id>` | Overrides the portrait of a dialog scene. Without the tag, the scene shows the portrait of the speaker. |
+| `side: <left\|right>` | Places the dialog portrait column on one side of the prose. The default is `left`. |
+| `map: <id>` | Sets the active map of the fixed map page. The player resolves the id against `ui.maps`. |
+| `image: <path>` | Shows the picture of an `image`-layout scene. The path is relative to the bundle directory. |
 | `dice: <id>` | Selects how the player shows the checks of the scene. `overlay` draws the dice overlay; any other id, or no tag, draws the text line. |
 
+The three layouts differ in what they draw:
+
+- `prose` draws the text and the choices. It is the default and draws no
+  picture, even when the scene has an `image` tag.
+- `dialog` draws the speaker name and a portrait column beside the prose. The
+  `side` tag picks the column side. The `mood` tag picks the portrait and the
+  prose style.
+- `image` draws the scene picture above the prose. The prose is the
+  description of the picture.
+
+The map is not a layout. The `map` tag sets the active map that the fixed map
+page shows. See [UI configuration](ui.md#fixed-pages-and-modes). The map page
+lists the locations the current scene offers.
+
 The player resolves character and map ids against the `ui.characters` and
-`ui.maps` blocks of `config.yaml`; see the
+`ui.maps` blocks of `config.yaml`. See the
 [UI configuration reference](ui.md). An unknown id falls back to the raw id.
-A character without a portrait file draws with the name only.
+A character without a portrait file draws with the name only. A mood without a
+portrait variant keeps the base portrait and the `normal` style.
 
 The `image` tag takes a file path, not an id, so a scene picture needs no
 entry in `config.yaml`. The file can be a PNG, a PGM, or a PPM. A missing or
-unreadable file draws no picture and prints one warning to stderr. The
-terminal player draws the picture above the prose. A window too short for a
-picture keeps all the rows for the text.
+unreadable file draws no picture and prints one warning to stderr. The player
+then falls back to the `prose` layout. The terminal player draws the picture
+above the prose. A window too short for a picture keeps all the rows for the
+text.
 
 The `dice` tag applies to the checks that roll while the scene runs, even
 when the roll sits in the body of the choice that leads into the scene. Put

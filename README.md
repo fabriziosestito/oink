@@ -35,7 +35,7 @@ rulebook, the YAML format, checks, and the engine API.
 
 - 📟 [M5Paper](https://docs.m5stack.com/en/core/m5paper) firmware first, then
   more e-ink devices.
-- 🧩 Presentation modes: prose, dialog, and map layouts chosen by story tags.
+- 🧩 Presentation layouts: prose, dialog, and image scenes chosen by story tags, and a fixed map page.
 - 💾 Bookmarks: save and load your place in the story.
 - 📱 iOS and Android builds.
 
