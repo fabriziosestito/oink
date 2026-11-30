@@ -47,8 +47,7 @@ arrow keys, or with j and k, and press Enter to take it. Click a choice to pick
 it. Scroll long text with PageUp, PageDown, Home, End, or the mouse wheel.
 Press `s`, `a`, `i`, or `l` to open the sheet, the map, the inventory, or the
 log, and `m` for the save and load slots. Page an open panel with PageUp and
-PageDown,
-and press Backspace to close it. In the inventory, move the highlight with
+PageDown, and press Backspace to close it. In the inventory, move the highlight with
 the arrow keys and press Enter or click an item to open its detail page.
 Page the detail page with PageUp and PageDown, and press Backspace to return
 to the list. Press Esc, q, or Ctrl-C to quit. The player

@@ -1533,7 +1533,7 @@ starting_character:
     #[test]
     fn item_count_and_weight_share_one_line() {
         let panel = inventory();
-        let mut pager = Pager::new(panel.lines, 10);
+        let pager = Pager::new(panel.lines, 10);
         assert_eq!(pager.pages(), 1, "three items fit one page of eight");
         assert_eq!(pager.current().len(), 3);
         assert_eq!(pager.current()[1].text(), "Rope x2 (2)");
