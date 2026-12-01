@@ -238,9 +238,6 @@ mod tests {
     #[test]
     fn a_photo_composites_on_the_paper() {
         let kept = picture(face!("d6_3"), true).unwrap().into_rgb8();
-        assert!(kept.pixels().all(|p| p.0[0] <= 255));
-        // A straight photo crop leaves the corner transparent, so the
-        // composited corner shows the paper gray alone.
         assert_eq!(kept.get_pixel(0, 0).0, [PAPER; 3], "corners sit on paper");
     }
 
