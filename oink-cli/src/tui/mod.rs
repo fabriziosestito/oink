@@ -135,7 +135,6 @@ fn play(
             scenes.want(key);
         }
         if dirty {
-            trace("draw");
             let portrait = portraits.art(portrait_key.as_deref());
             let image = scenes.art(image_key.as_deref());
             terminal.draw(|frame| {
@@ -162,12 +161,10 @@ fn play(
             IDLE_POLL
         };
         if event::poll(timeout)? {
-            trace(&format!("event ready after {timeout:?}, dirty={dirty}"));
             dirty |= apply(&mut app, event::read()?)?;
             while event::poll(Duration::ZERO)? {
                 dirty |= apply(&mut app, event::read()?)?;
             }
-            trace("drain done");
         }
     }
     Ok(app.screen == Screen::End)
@@ -178,7 +175,6 @@ fn play(
 /// every movement of the pointer, and a full frame per report is what makes
 /// the player crawl.
 fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
-    trace(&format!("apply {event:?}"));
     if matches!(event, TermEvent::Resize(_, _)) {
         // The new size must repaint, also when the viewport shrank under the
         // page and the scroll position has to change.
@@ -195,21 +191,6 @@ fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
             Ok(true)
         }
         None => Ok(false),
-    }
-}
-
-/// Temporary tracing while the fast-input behaviour is under test.
-fn trace(line: &str) {
-    use std::io::Write;
-    let Ok(path) = std::env::var("OINK_TRACE") else {
-        return;
-    };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "{line}");
     }
 }
 
@@ -234,7 +215,7 @@ struct Decoded {
 /// One picture of the player: still decoding, or decoded (or unreadable).
 enum Entry {
     Loading,
-    Ready(Option<Picture>),
+    Ready(Option<Box<Picture>>),
 }
 
 /// The pictures of one kind, keyed by their path in the bundle. A path is
@@ -316,7 +297,7 @@ impl Loader {
                 loaded.warnings.push(warning);
             }
             self.entries
-                .insert(decoded.key, Entry::Ready(decoded.picture));
+                .insert(decoded.key, Entry::Ready(decoded.picture.map(Box::new)));
         }
         loaded
     }
@@ -489,10 +470,7 @@ mod tests {
         assert!(matches!(loader.art(Some("art/test.pgm")), Art::Missing));
         loader.want("art/test.pgm");
         assert!(loader.pending());
-        assert!(matches!(
-            loader.art(Some("art/test.pgm")),
-            Art::Loading
-        ));
+        assert!(matches!(loader.art(Some("art/test.pgm")), Art::Loading));
         let mut ready = false;
         for _ in 0..200 {
             loader.poll();
@@ -526,10 +504,7 @@ mod tests {
         }
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("art/missing.png"), "{warnings:?}");
-        assert!(matches!(
-            loader.art(Some("art/missing.png")),
-            Art::Missing
-        ));
+        assert!(matches!(loader.art(Some("art/missing.png")), Art::Missing));
         // A picture asked for twice starts one worker only.
         loader.want("art/missing.png");
         assert!(!loader.pending());
