@@ -392,8 +392,8 @@ theme, and deployment.
 - [x] Kobo player (`players/kobo`): a Cobalt app with a library over the
       shelf, the demo built in, paginated scenes with choices and checks,
       the sheet, map, inventory and log panels, autosave and three slots.
-      It builds and plays in the simulator. The device build needs an ARM C
-      compiler, and the run on a reader is not done yet.
+      It plays in the simulator and on a Libra 2 running firmware 4.38.23852,
+      installed inside the Cobalt package by `make kobo-install`.
 - [x] Kobo scene pictures: the `# image:` picture is decoded with
       `kobo-image`, fitted above the prose, and replaced by the `# alt:` text
       when it cannot be shown.
