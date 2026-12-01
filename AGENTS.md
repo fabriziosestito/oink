@@ -244,6 +244,13 @@ layout is chosen in Ink with the `mode` tag, not in YAML.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the full `make` list, and the
 player controls.
 
+The Kobo player is its own workspace, so the workspace commands do not reach
+it: `make kobo-test`, `make kobo-lint`, and `make kobo-sim` do. A reader
+installs the player inside Cobalt, never on its own, because the runtime only
+admits signed Store packages or its own built-in applications:
+`make kobo-install VOLUME=<mount>` builds `target/kobo/KoboRoot.tgz` and
+copies it across. That overwrites the runtime on the reader.
+
 Always run `make test` (and `make lint` before committing) after engine
 changes. The terminal player is the manual test bed: `make run`, or
 `cargo run -p oink-cli -- run examples/high-pass`. For a repeatable walk, add

@@ -72,8 +72,14 @@ a playable bundle under your ruleset, then playtests it with the CLI. See
 
 oink also runs on a Kobo e-reader through [Cobalt](https://bandarlabs.github.io/Cobalt/),
 a runtime for Kobo devices. The player lives in `players/kobo`, and the demo
-story is built in. See [Play on a Kobo](docs/kobo.md) to build it and to send
-a game to the reader.
+story is built in. With the reader plugged in:
+
+```sh
+make kobo-install VOLUME=/run/media/$USER/KOBOeReader
+```
+
+See [Play on a Kobo](docs/kobo.md) for the rest, including how to send a game
+to the reader.
 
 ## 📜 License
 
