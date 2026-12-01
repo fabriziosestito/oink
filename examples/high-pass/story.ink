@@ -81,7 +81,8 @@ One talent to claim.
 
 === sheet ===
 # mode: image
-# image: art/pass.pgm
+# image: art/pass.png
+# alt: the high pass under an evening sky
 ~ add_item("climbing_rope")
 { not has_item("rusty_cleaver"):
     ~ add_item("rusty_cleaver")
@@ -123,6 +124,7 @@ The bread is hard, and the meat will keep. -> shrine
 // leads into it, show as text lines only.
 # mode: image
 # image: art/shrine.png
+# alt: the wayside shrine, older than the guild
 A wayside shrine, older than the guild.
 ~ outcome = roll_check("logic", 8, "", 0, "standard")
 Roll {check_roll()}: {outcome}.
