@@ -1,0 +1,11 @@
+# Fixture presentation for the convert-gamebook self-test.
+title: "The Test Pass"
+
+ui:
+  top_bar:
+    buttons: [sheet, inventory, log, menu]
+  bottom_bar:
+    buttons: []
+    stats:
+      - { type: resource, name: health }
+      - { type: conditions }

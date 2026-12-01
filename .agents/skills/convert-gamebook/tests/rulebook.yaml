@@ -1,0 +1,62 @@
+# Fixture ruleset for the convert-gamebook self-test. A classic 2d6-over
+# gamebook system: raw Skill and Luck, a health resource, two items.
+
+difficulties:
+  easy: 8
+  medium: 10
+  hard: 12
+  formidable: 14
+
+dice:
+  default: standard
+  profiles:
+    standard:
+      notation: "2d6"
+      direction: over
+      degrees: margin
+      passive: 6
+      outcomes:
+        - { all_max: true, outcome: critical_success }
+        - { all_min: true, outcome: critical_failure }
+        - { margin_at_least: 5, outcome: critical_success }
+        - { margin_at_least: 0, outcome: success }
+        - { margin_at_least: -4, outcome: failure }
+        - { outcome: critical_failure }
+
+characteristics:
+  skill:
+    name: Skill
+    min: 1
+    max: 12
+    default: 7
+    bonus: direct
+  luck:
+    name: Luck
+    min: 1
+    max: 12
+    default: 7
+    bonus: direct
+
+abilities:
+  combat: { name: Combat, characteristic: skill }
+  evasion: { name: Evasion, characteristic: luck }
+
+items:
+  rope:
+    name: Rope
+    description: A coil of hemp rope.
+    weight: 2
+    tags: [tool]
+  ration:
+    name: Ration
+    description: Dried meat and hard bread.
+    weight: 1
+    consumable: true
+
+resources:
+  health: { name: Health, min: 0, max: 24 }
+
+starting_character:
+  characteristics: { skill: 7, luck: 7 }
+  abilities: { combat: 0 }
+  resources: { health: 24 }

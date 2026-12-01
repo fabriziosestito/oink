@@ -1,0 +1,22 @@
+{
+  "walks": [
+    { "name": "load", "choices": null },
+    { "name": "cave-item", "seed": 1, "choices": [1],
+      "expect": ["item added: rope"] },
+    { "name": "combat-win", "choices": [1, 1, 1],
+      "expect": ["item added: rope"],
+      "search": { "expect": "The imp falls", "seeds": 80 } },
+    { "name": "combat-lose", "choices": [1, 1, 1], "expect_end": true,
+      "search": { "expect": "The imp's claws", "seeds": 200 } },
+    { "name": "ridge-rest", "seed": 1, "choices": [2, 2],
+      "expect": ["item added: ration", "You recover 6 Health"] },
+    { "name": "gate-win", "choices": [2, 1], "expect_end": true,
+      "search": { "expect": "The gate yields", "seeds": 40 } },
+    { "name": "gate-lose", "choices": [2, 1], "expect_end": true,
+      "search": { "expect": "The gate holds", "seeds": 60 } }
+  ],
+  "audit": {
+    "knot_prefix": "section_",
+    "sections": ["1", "2", "3", "4", "5", "6", "7", "8"]
+  }
+}
