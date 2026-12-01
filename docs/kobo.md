@@ -117,7 +117,12 @@ or zig, which the Cobalt command finds by itself. Download it from
 
 Copy `KoboRoot.tgz` to the folder `.kobo` on the reader's drive over USB,
 eject the drive, and restart the reader. It installs the runtime and the
-player together. A reader that is already set up over Wi-Fi can take the same
+player together. One script does the copy and refuses when the drive is not
+really there:
+
+```sh
+players/kobo/scripts/install-package.sh KoboRoot.tgz
+``` A reader that is already set up over Wi-Fi can take the same
 build without USB:
 
 ```sh

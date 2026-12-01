@@ -85,8 +85,10 @@ tile to the launcher. `RUSTUP_TOOLCHAIN=stable` is required because the
 checkout pins Rust 1.85.1 and the oink engine's Ink runtime needs a newer one.
 
 The build needs a C cross-compiler for ARM: `sudo apt-get install
-gcc-arm-linux-gnueabihf`, or zig on the PATH. Then copy `KoboRoot.tgz` to
-`.kobo` on the reader over USB, eject, and restart. With the reader already
+gcc-arm-linux-gnueabihf`, or zig on the PATH. Then plug the reader in, tap
+Connect on its screen, and run
+`players/kobo/scripts/install-package.sh KoboRoot.tgz`. Eject, and restart
+the reader. With the reader already
 on Wi-Fi, `RUSTUP_TOOLCHAIN=stable kobo deploy --device <address>` does the
 same without USB.
 
