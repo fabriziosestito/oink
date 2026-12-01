@@ -26,7 +26,7 @@ to connect. Tap Connect.
 
 Then run one of these:
 
-- Open <https://bandarlabs.github.io/Cobalt/install/> in a browser. The page
+- Open [the Cobalt installer](https://bandarlabs.github.io/Cobalt/install/) in a browser. The page
   writes Cobalt into the reader.
 - In a terminal, run:
 
@@ -75,7 +75,7 @@ cd players/kobo
 kobo dev
 ```
 
-Open <http://127.0.0.1:8787>. Tap The High Pass. The story starts with the
+Open `http://127.0.0.1:8787`. Tap The High Pass. The story starts with the
 built-in demo.
 
 ## Install the player on the reader
@@ -105,7 +105,7 @@ database libraries contain C. Either an ARM gcc:
 sudo apt-get install gcc-arm-linux-gnueabihf
 ```
 
-or zig from <https://ziglang.org/download/> on the PATH.
+or zig from [ziglang.org](https://ziglang.org/download/) on the PATH.
 
 When the command finishes, eject the drive, unplug the reader, and hold the
 power button until it restarts. It installs while it boots and returns to the
