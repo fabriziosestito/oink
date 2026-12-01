@@ -63,6 +63,10 @@ flags that make `oink run` scriptable.
 The pages live in [`docs/`](docs/). Run `make docs` to serve them on your
 machine with hot reload.
 
+The `convert-gamebook` skill converts an existing PDF or EPUB gamebook into
+a playable bundle under your ruleset, then playtests it with the CLI. See
+[Convert a gamebook](docs/converting.md).
+
 ## 📜 License
 
 [Apache-2.0](LICENSE).
