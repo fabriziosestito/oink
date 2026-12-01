@@ -3,12 +3,20 @@
 //! the alt text instead, unless the player asks for the Unicode half
 //! blocks. The cover and the dialog portraits draw through the same painter.
 
+use std::time::Duration;
+
 use image::DynamicImage;
 use ratatui::layout::Rect;
 use ratatui::Frame;
+use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{Resize, StatefulImage};
+
+/// How long the probe waits for the terminal to answer. The replies arrive
+/// in a few milliseconds on a local terminal; the window stays short
+/// because a key pressed while the probe reads stdin is lost.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// How the player picks the protocol of the terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -25,6 +33,15 @@ pub enum Images {
 /// One picture ready to draw.
 pub struct Picture {
     protocol: StatefulProtocol,
+}
+
+/// What the player has for a picture: the bundle has none, a worker thread
+/// is still decoding it, or it is ready. The view reserves the room of a
+/// picture that is still loading, so the page does not shift when it lands.
+pub enum Art<'a> {
+    Missing,
+    Loading,
+    Ready(&'a mut Picture),
 }
 
 impl Picture {
@@ -45,6 +62,7 @@ impl Picture {
 
 /// The terminal probe: which graphics protocol the terminal speaks, and
 /// whether pictures draw at all.
+#[derive(Clone)]
 pub struct Painter {
     picker: Picker,
     graphics: bool,
@@ -60,15 +78,21 @@ impl Painter {
         match images {
             Images::Text => Self::text(),
             Images::Halfblocks => Self::halfblocks(),
-            Images::Auto => match Picker::from_query_stdio() {
-                Ok(picker) => {
-                    // ratatui-image answers Halfblocks exactly when the
-                    // terminal found no graphics protocol.
-                    let graphics = picker.protocol_type() != ProtocolType::Halfblocks;
-                    Self { picker, graphics }
+            Images::Auto => {
+                let options = QueryStdioOptions {
+                    timeout: PROBE_TIMEOUT,
+                    ..QueryStdioOptions::default()
+                };
+                match Picker::from_query_stdio_with_options(options) {
+                    Ok(picker) => {
+                        // ratatui-image answers Halfblocks exactly when the
+                        // terminal found no graphics protocol.
+                        let graphics = picker.protocol_type() != ProtocolType::Halfblocks;
+                        Self { picker, graphics }
+                    }
+                    Err(_) => Self::text(),
                 }
-                Err(_) => Self::text(),
-            },
+            }
         }
     }
 

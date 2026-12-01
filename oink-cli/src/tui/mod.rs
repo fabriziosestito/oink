@@ -11,7 +11,9 @@ mod view;
 use std::collections::HashMap;
 use std::error::Error;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 
 use image::DynamicImage;
 use oink_core::Engine;
@@ -26,7 +28,7 @@ use ratatui::DefaultTerminal;
 
 use crate::bundle::Bundle;
 use crate::game::{self, THE_END};
-use crate::picture::{Images, Painter, Picture};
+use crate::picture::{Art, Images, Painter, Picture};
 use crate::saves::Saves;
 use app::{Action, App, Presentation, Screen};
 use dice::DiceArt;
@@ -34,6 +36,14 @@ use theme::Theme;
 
 /// Rows one notch of the mouse wheel scrolls.
 const WHEEL_ROWS: u16 = 3;
+
+/// How often the loop wakes while a picture is still decoding, so the
+/// picture shows as soon as it lands.
+const LOAD_POLL: Duration = Duration::from_millis(10);
+
+/// How long the loop waits for input when nothing is loading. The wait ends
+/// at the next event anyway; the timeout only bounds the idle wake-up.
+const IDLE_POLL: Duration = Duration::from_secs(1);
 
 /// Play `bundle` full screen and leave the terminal as it was. After an
 /// ending, the house line stays on the terminal.
@@ -91,63 +101,234 @@ fn play(
         maps: ui.maps,
     };
     let mut app = App::new(engine, bundle.cover().is_some(), presentation, saves)?;
-    // The dialog portraits, keyed by their resolved file path so a mood
-    // variant loads its own picture. Kept for the session.
-    let mut portraits: HashMap<String, Option<Picture>> = HashMap::new();
-    // The scene and item pictures, keyed by their path in the bundle.
-    let mut scene_images: HashMap<String, Option<Picture>> = HashMap::new();
+    // The dialog portraits and the scene and item pictures decode on worker
+    // threads, keyed by their path in the bundle. The page reserves the room
+    // of a picture that is still loading and draws it when it lands, so no
+    // scene waits for a file.
+    let mut portraits = Loader::new(&bundle.dir, painter.clone());
+    let mut scenes = Loader::new(&bundle.dir, painter.clone());
+    let mut dirty = true;
     while !app.quit {
-        let portrait = match app
+        // A picture that finished decoding marks the frame dirty, and a
+        // broken file warns in the status bar.
+        let portraits_loaded = portraits.poll();
+        let scenes_loaded = scenes.poll();
+        dirty |= portraits_loaded.changed || scenes_loaded.changed;
+        for warning in portraits_loaded
+            .warnings
+            .into_iter()
+            .chain(scenes_loaded.warnings)
+        {
+            app.notice = Some(warning);
+        }
+        // Ask for the pictures of the page before drawing it, so the first
+        // frame after a scene change already reserves their space.
+        let portrait_key = app
             .portrait()
             .and_then(|id| app.portrait_path(id))
-            .map(str::to_string)
-        {
-            Some(path) if painter.graphics() => {
-                if !portraits.contains_key(&path) {
-                    let (picture, warning) = load_image(&bundle.dir, &painter, &path);
-                    if let Some(warning) = warning {
-                        app.notice = Some(warning);
-                    }
-                    portraits.insert(path.clone(), picture);
-                }
-                portraits
-                    .get_mut(&path)
-                    .and_then(|picture| picture.as_mut())
-            }
-            _ => None,
+            .map(str::to_string);
+        let image_key = app.image_path().map(str::to_string);
+        if let Some(key) = &portrait_key {
+            portraits.want(key);
+        }
+        if let Some(key) = &image_key {
+            scenes.want(key);
+        }
+        if dirty {
+            trace("draw");
+            let portrait = portraits.art(portrait_key.as_deref());
+            let image = scenes.art(image_key.as_deref());
+            terminal.draw(|frame| {
+                view::draw(
+                    frame,
+                    &mut app,
+                    theme,
+                    cover.as_mut(),
+                    portrait,
+                    image,
+                    &mut dice_art,
+                )
+            })?;
+            app.notice = None;
+            dirty = false;
+        }
+        // Wait for the next event, waking up while a picture is still
+        // decoding so it shows as soon as it can. Everything that queued up
+        // meanwhile is handled before the next frame, so a burst of mouse
+        // motion costs one draw, not one per move.
+        let timeout = if portraits.pending() || scenes.pending() {
+            LOAD_POLL
+        } else {
+            IDLE_POLL
         };
-        let image = match app.image_path().map(str::to_string) {
-            Some(path) if painter.graphics() => {
-                if !scene_images.contains_key(&path) {
-                    let (picture, warning) = load_image(&bundle.dir, &painter, &path);
-                    if let Some(warning) = warning {
-                        app.notice = Some(warning);
-                    }
-                    scene_images.insert(path.clone(), picture);
-                }
-                scene_images
-                    .get_mut(&path)
-                    .and_then(|picture| picture.as_mut())
+        if event::poll(timeout)? {
+            trace(&format!("event ready after {timeout:?}, dirty={dirty}"));
+            dirty |= apply(&mut app, event::read()?)?;
+            while event::poll(Duration::ZERO)? {
+                dirty |= apply(&mut app, event::read()?)?;
             }
-            _ => None,
-        };
-        terminal.draw(|frame| {
-            view::draw(
-                frame,
-                &mut app,
-                theme,
-                cover.as_mut(),
-                portrait,
-                image,
-                &mut dice_art,
-            )
-        })?;
-        app.notice = None;
-        if let Some(action) = action(event::read()?) {
-            app.update(action)?;
+            trace("drain done");
         }
     }
     Ok(app.screen == Screen::End)
+}
+
+/// Apply one terminal event and report whether it can change the screen. A
+/// mouse move counts only when it moves a highlight: the terminal reports
+/// every movement of the pointer, and a full frame per report is what makes
+/// the player crawl.
+fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
+    trace(&format!("apply {event:?}"));
+    if matches!(event, TermEvent::Resize(_, _)) {
+        // The new size must repaint, also when the viewport shrank under the
+        // page and the scroll position has to change.
+        return Ok(true);
+    }
+    match action(event) {
+        Some(Action::Hover(position)) => {
+            let before = highlight(app);
+            app.update(Action::Hover(position))?;
+            Ok(highlight(app) != before)
+        }
+        Some(action) => {
+            app.update(action)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// Temporary tracing while the fast-input behaviour is under test.
+fn trace(line: &str) {
+    use std::io::Write;
+    let Ok(path) = std::env::var("OINK_TRACE") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// The state a mouse move can change while it only moves a highlight.
+fn highlight(app: &App) -> (Screen, usize, usize, usize) {
+    (
+        app.screen,
+        app.selected,
+        app.menu_selection,
+        app.item_selection,
+    )
+}
+
+/// A picture decoded on a worker thread, or the warning of a file that did
+/// not read.
+struct Decoded {
+    key: String,
+    picture: Option<Picture>,
+    warning: Option<String>,
+}
+
+/// One picture of the player: still decoding, or decoded (or unreadable).
+enum Entry {
+    Loading,
+    Ready(Option<Picture>),
+}
+
+/// The pictures of one kind, keyed by their path in the bundle. A path is
+/// requested once; the first request starts a worker thread and every frame
+/// after it draws the picture as soon as it lands.
+struct Loader {
+    dir: PathBuf,
+    painter: Painter,
+    sender: Sender<Decoded>,
+    receiver: Receiver<Decoded>,
+    entries: HashMap<String, Entry>,
+}
+
+impl Loader {
+    fn new(dir: &Path, painter: Painter) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self {
+            dir: dir.to_path_buf(),
+            painter,
+            sender,
+            receiver,
+            entries: HashMap::new(),
+        }
+    }
+
+    /// Start decoding `key` unless the player already asked for it or draws
+    /// no pictures at all.
+    fn want(&mut self, key: &str) {
+        if !self.painter.graphics() || self.entries.contains_key(key) {
+            return;
+        }
+        self.entries.insert(key.to_string(), Entry::Loading);
+        let sender = self.sender.clone();
+        let painter = self.painter.clone();
+        let path = self.dir.join(key);
+        let key = key.to_string();
+        std::thread::spawn(move || {
+            let message = match image::open(&path) {
+                Ok(picture) => Decoded {
+                    key,
+                    picture: Some(painter.view(picture)),
+                    warning: None,
+                },
+                Err(error) => Decoded {
+                    key,
+                    picture: None,
+                    warning: Some(format!(
+                        "warning: cannot read image {}: {error}",
+                        path.display()
+                    )),
+                },
+            };
+            let _ = sender.send(message);
+        });
+    }
+
+    /// What the view draws for `key`.
+    fn art(&mut self, key: Option<&str>) -> Art<'_> {
+        match key.and_then(|key| self.entries.get_mut(key)) {
+            Some(Entry::Ready(Some(picture))) => Art::Ready(picture),
+            Some(Entry::Loading) => Art::Loading,
+            _ => Art::Missing,
+        }
+    }
+
+    /// Whether some requested picture is still decoding.
+    fn pending(&self) -> bool {
+        self.entries
+            .values()
+            .any(|entry| matches!(entry, Entry::Loading))
+    }
+
+    /// Take every picture that finished decoding.
+    fn poll(&mut self) -> Loaded {
+        let mut loaded = Loaded::default();
+        while let Ok(decoded) = self.receiver.try_recv() {
+            loaded.changed = true;
+            if let Some(warning) = decoded.warning {
+                loaded.warnings.push(warning);
+            }
+            self.entries
+                .insert(decoded.key, Entry::Ready(decoded.picture));
+        }
+        loaded
+    }
+}
+
+/// What one poll of the worker threads turned up.
+#[derive(Default)]
+struct Loaded {
+    /// A picture landed, or a file failed, so the frame must be redrawn.
+    changed: bool,
+    /// The warning of every file that did not read.
+    warnings: Vec<String>,
 }
 
 /// The cover picture, when the bundle ships one and the file reads, with a
@@ -164,7 +345,9 @@ fn load_cover(bundle: &Bundle) -> Option<DynamicImage> {
 }
 
 /// A scene, item, or portrait picture, when its file reads, plus a warning
-/// for the status bar when it does not.
+/// for the status bar when it does not. Only the tests decode through it;
+/// the player loads its pictures on worker threads.
+#[cfg(test)]
 fn load_image(dir: &Path, painter: &Painter, path: &str) -> (Option<Picture>, Option<String>) {
     let path = dir.join(path);
     match image::open(&path) {
@@ -242,9 +425,126 @@ impl Drop for MouseCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::layout::Rect;
 
     fn press(code: KeyCode) -> TermEvent {
         TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn moved(column: u16, row: u16) -> TermEvent {
+        TermEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    /// A directory of its own for one test, removed by `temp_dir`'s caller.
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "oink-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(dir.join("art")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_hover_that_moves_no_highlight_needs_no_frame() {
+        let mut app = crate::tui::app::tests::app();
+        assert!(
+            !apply(&mut app, moved(1, 1)).unwrap(),
+            "a hover over nothing changes no state"
+        );
+        app.choice_areas = vec![Rect::new(0, 10, 20, 1), Rect::new(0, 11, 20, 1)];
+        assert!(
+            apply(&mut app, moved(5, 11)).unwrap(),
+            "a hover over a choice moves the highlight"
+        );
+        assert_eq!(app.selected, 1);
+        assert!(
+            !apply(&mut app, moved(5, 11)).unwrap(),
+            "the highlight is already there"
+        );
+        assert!(
+            apply(&mut app, TermEvent::Resize(80, 24)).unwrap(),
+            "a resize always repaints"
+        );
+    }
+
+    #[test]
+    fn a_picture_loads_on_a_worker_thread() {
+        let dir = temp_dir("loader");
+        std::fs::write(
+            dir.join("art/test.pgm"),
+            "P2\n# a tiny gradient\n3 2\n255\n0 127 255\n255 127 0\n",
+        )
+        .unwrap();
+        let mut loader = Loader::new(&dir, Painter::halfblocks());
+        assert!(matches!(loader.art(Some("art/test.pgm")), Art::Missing));
+        loader.want("art/test.pgm");
+        assert!(loader.pending());
+        assert!(matches!(
+            loader.art(Some("art/test.pgm")),
+            Art::Loading
+        ));
+        let mut ready = false;
+        for _ in 0..200 {
+            loader.poll();
+            if matches!(loader.art(Some("art/test.pgm")), Art::Ready(_)) {
+                ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ready, "the worker thread decodes the picture");
+        assert!(!loader.pending());
+        assert!(
+            matches!(loader.art(Some("art/test.pgm")), Art::Ready(_)),
+            "a decoded picture stays cached"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_broken_picture_warns_once_and_shows_nothing() {
+        let dir = temp_dir("broken");
+        let mut loader = Loader::new(&dir, Painter::halfblocks());
+        loader.want("art/missing.png");
+        let mut warnings = Vec::new();
+        for _ in 0..200 {
+            warnings.extend(loader.poll().warnings);
+            if !loader.pending() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("art/missing.png"), "{warnings:?}");
+        assert!(matches!(
+            loader.art(Some("art/missing.png")),
+            Art::Missing
+        ));
+        // A picture asked for twice starts one worker only.
+        loader.want("art/missing.png");
+        assert!(!loader.pending());
+        assert!(loader.poll().warnings.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_text_painter_requests_no_picture() {
+        let dir = temp_dir("text");
+        let mut loader = Loader::new(&dir, Painter::probe(Images::Text));
+        loader.want("art/test.pgm");
+        assert!(!loader.pending(), "text mode never decodes a picture");
+        assert!(matches!(loader.art(Some("art/test.pgm")), Art::Missing));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
