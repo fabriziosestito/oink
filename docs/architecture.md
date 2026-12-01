@@ -53,8 +53,11 @@ is a fixed page rather than a layout: the `# map:` tag sets its active map,
 and the page draws the map label above the locations of the current scene and
 marks each one with a location glyph.
 The cover, the portraits, and the scene and item pictures show through
-ratatui-image, as pictures in terminals with the Kitty, iTerm2, or Sixel
-graphics protocol and as Unicode half blocks elsewhere.
+ratatui-image: through the Kitty, iTerm2, or Sixel graphics protocol when the
+terminal has one, and as alt text otherwise. The alt text of a scene picture
+comes from the `# alt:` tag; the game title, the speaker name, and the item
+name stand in for the other pictures. `--images text` forces the alt text,
+and `--images halfblocks` draws every picture as Unicode half blocks.
 When stdin or stdout is not a terminal, or with `--plain`, the player prints a
 transcript and reads one pick per line.
 The `--seed` and `--choices` flags make a run repeatable without input.

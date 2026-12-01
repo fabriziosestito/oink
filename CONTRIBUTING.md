@@ -62,8 +62,11 @@ rows, and Backspace closes the menu.
 The player uses a fixed set of terminal colors. If `NO_COLOR` is set to a
 non-empty value, the player keeps bold, italic, and dim text and drops the
 colors. Terminals that speak the Kitty,
-iTerm2, or Sixel graphics protocol show the cover as a picture. Other
-terminals draw it with Unicode half blocks.
+iTerm2, or Sixel graphics protocol show the cover and the scene pictures
+through it. Other terminals show alt text instead: the title stands in for
+the cover, and the `# alt:` tag names a scene picture. `--images text` forces
+the alt text on every terminal, and `--images halfblocks` draws every picture
+as Unicode half blocks.
 
 Story text can carry emphasis markup: `**bold**`, `*italic*`, and `_italic_`.
 The [Ink API reference](docs/reference/ink-api.md#emphasis-in-prose) has the

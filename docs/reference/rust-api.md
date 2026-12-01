@@ -95,6 +95,7 @@ pub enum Event {
         side: Option<String>,
         map: Option<String>,
         image: Option<String>,
+        alt: Option<String>,
         dice: Option<String>,
         text: Vec<String>,
         choices: Vec<Choice>,
@@ -114,7 +115,9 @@ layout from the `# mode: <id>` knot tag: `prose`, `dialog`, or `image`, and
 `prose` without one. `Scene.speaker`, `mood`, `portrait`, `side`, and `map`
 carry the values of the other scene tags, or `None` without the tag.
 `Scene.image` carries the `# image: <path>` value, a file path relative to the
-bundle directory, or `None` without the tag. `Scene.dice` and `TheEnd.dice`
+bundle directory, or `None` without the tag. `Scene.alt` carries the
+`# alt: <text>` value, and names the picture for a player that cannot draw it.
+`Scene.dice` and `TheEnd.dice`
 carry the `# dice: <id>` value read while the scene ran. The engine passes the
 id through, and the host picks the presentation: the terminal player draws the
 dice overlay for `overlay` and shows a text line for anything else.

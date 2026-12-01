@@ -26,7 +26,7 @@ use ratatui::DefaultTerminal;
 
 use crate::bundle::Bundle;
 use crate::game::{self, THE_END};
-use crate::picture::{Painter, Picture};
+use crate::picture::{Images, Painter, Picture};
 use crate::saves::Saves;
 use app::{Action, App, Presentation, Screen};
 use dice::DiceArt;
@@ -37,17 +37,14 @@ const WHEEL_ROWS: u16 = 3;
 
 /// Play `bundle` full screen and leave the terminal as it was. After an
 /// ending, the house line stays on the terminal.
-pub fn run(bundle: &Bundle, seed: Option<u64>) -> Result<(), Box<dyn Error>> {
+pub fn run(bundle: &Bundle, seed: Option<u64>, images: Images) -> Result<(), Box<dyn Error>> {
     let engine = game::load(bundle, seed)?;
     let ui = UiConfig::from_config(&bundle.config)?;
     ui.validate(&engine.data.rulebook)?;
-    let picture = bundle.cover().and_then(|path| match image::open(&path) {
-        Ok(picture) => Some(picture),
-        Err(error) => {
-            eprintln!("warning: cannot read {}: {error}", path.display());
-            None
-        }
-    });
+    // The title screen opens whenever the bundle ships a cover, with or
+    // without a picture above it. The picture decodes here, before the
+    // player opens, so a broken file warns on stderr.
+    let picture = load_cover(bundle);
     let theme = Theme::new();
 
     let hook = std::panic::take_hook();
@@ -56,7 +53,7 @@ pub fn run(bundle: &Bundle, seed: Option<u64>) -> Result<(), Box<dyn Error>> {
         hook(info);
     }));
     let mut terminal = ratatui::init();
-    let result = play(&mut terminal, bundle, engine, ui, picture, &theme);
+    let result = play(&mut terminal, bundle, engine, ui, picture, images, &theme);
     ratatui::restore();
     drop(terminal);
 
@@ -72,12 +69,19 @@ fn play(
     bundle: &Bundle,
     engine: Engine,
     ui: UiConfig,
-    picture: Option<DynamicImage>,
+    cover_image: Option<DynamicImage>,
+    images: Images,
     theme: &Theme,
 ) -> Result<bool, Box<dyn Error>> {
     let _mouse = MouseCapture::enable()?;
-    let painter = Painter::probe();
-    let mut cover = picture.map(|picture| painter.view(picture));
+    let painter = Painter::probe(images);
+    // A graphics protocol draws the decoded cover; in text mode the title
+    // screen draws alone. The title screen opens whenever the bundle ships
+    // a cover, with or without a picture above it.
+    let mut cover = match painter.graphics() {
+        true => cover_image.map(|picture| painter.view(picture)),
+        false => None,
+    };
     let mut dice_art = DiceArt::new();
     let saves = Saves::beside(&bundle.dir, crate::saves::SAVE_SLOTS);
     let presentation = Presentation {
@@ -86,19 +90,19 @@ fn play(
         characters: ui.characters,
         maps: ui.maps,
     };
-    let mut app = App::new(engine, cover.is_some(), presentation, saves)?;
+    let mut app = App::new(engine, bundle.cover().is_some(), presentation, saves)?;
     // The dialog portraits, keyed by their resolved file path so a mood
     // variant loads its own picture. Kept for the session.
     let mut portraits: HashMap<String, Option<Picture>> = HashMap::new();
     // The scene and item pictures, keyed by their path in the bundle.
-    let mut images: HashMap<String, Option<Picture>> = HashMap::new();
+    let mut scene_images: HashMap<String, Option<Picture>> = HashMap::new();
     while !app.quit {
         let portrait = match app
             .portrait()
             .and_then(|id| app.portrait_path(id))
             .map(str::to_string)
         {
-            Some(path) => {
+            Some(path) if painter.graphics() => {
                 if !portraits.contains_key(&path) {
                     let (picture, warning) = load_image(&bundle.dir, &painter, &path);
                     if let Some(warning) = warning {
@@ -110,20 +114,22 @@ fn play(
                     .get_mut(&path)
                     .and_then(|picture| picture.as_mut())
             }
-            None => None,
+            _ => None,
         };
         let image = match app.image_path().map(str::to_string) {
-            Some(path) => {
-                if !images.contains_key(&path) {
+            Some(path) if painter.graphics() => {
+                if !scene_images.contains_key(&path) {
                     let (picture, warning) = load_image(&bundle.dir, &painter, &path);
                     if let Some(warning) = warning {
                         app.notice = Some(warning);
                     }
-                    images.insert(path.clone(), picture);
+                    scene_images.insert(path.clone(), picture);
                 }
-                images.get_mut(&path).and_then(|picture| picture.as_mut())
+                scene_images
+                    .get_mut(&path)
+                    .and_then(|picture| picture.as_mut())
             }
-            None => None,
+            _ => None,
         };
         terminal.draw(|frame| {
             view::draw(
@@ -142,6 +148,19 @@ fn play(
         }
     }
     Ok(app.screen == Screen::End)
+}
+
+/// The cover picture, when the bundle ships one and the file reads, with a
+/// warning on stderr when it does not. Runs before the player opens.
+fn load_cover(bundle: &Bundle) -> Option<DynamicImage> {
+    let path = bundle.cover()?;
+    match image::open(&path) {
+        Ok(picture) => Some(picture),
+        Err(error) => {
+            eprintln!("warning: cannot read {}: {error}", path.display());
+            None
+        }
+    }
 }
 
 /// A scene, item, or portrait picture, when its file reads, plus a warning
@@ -323,8 +342,9 @@ mod tests {
             .draw(|frame| picture.render(frame, frame.area()))
             .unwrap();
 
-        // The Unicode fallback paints half blocks, so the picture is visible
-        // even when the terminal has no graphics protocol.
+        // Half blocks paint the picture even when the terminal has no
+        // graphics protocol; the player asks for them with --images
+        // halfblocks.
         let drawn: String = terminal
             .backend()
             .buffer()

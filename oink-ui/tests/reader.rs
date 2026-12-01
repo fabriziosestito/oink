@@ -70,6 +70,7 @@ fn the_center_page_draws_and_turns() {
             side: None,
             map: None,
             image: None,
+            alt: None,
             dice: None,
             text: vec![prose],
             choices: vec![
@@ -212,6 +213,7 @@ fn the_reader_reports_its_touch_targets() {
             side: None,
             map: None,
             image: None,
+            alt: None,
             dice: None,
             text: vec!["One short line.".to_string()],
             choices: vec![
