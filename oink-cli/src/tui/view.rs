@@ -578,13 +578,7 @@ fn draw_page(
 /// The detail page of one inventory item. The picture, when the rulebook
 /// gives one, takes the top of the page with the text below. Page controls
 /// sit on the last row, as in the panels.
-fn draw_item(
-    frame: &mut Frame,
-    column: Rect,
-    app: &mut App,
-    theme: &Theme,
-    image: Art,
-) {
+fn draw_item(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme, image: Art) {
     let text_area = split_image(frame, column, image);
     let rows = text_area.height.saturating_sub(1) as usize;
     app.sync_item(text_area.width as usize, rows);
@@ -649,13 +643,7 @@ mod tests {
         render_with(app, width, height, Art::Missing, Art::Missing)
     }
 
-    fn render_with(
-        app: &mut App,
-        width: u16,
-        height: u16,
-        portrait: Art,
-        image: Art,
-    ) -> Buffer {
+    fn render_with(app: &mut App, width: u16, height: u16, portrait: Art, image: Art) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let theme = Theme::colored();
         let mut dice = DiceArt::new();
@@ -957,8 +945,7 @@ mod tests {
         let mut app = app();
         app.update(Action::Pick(0)).unwrap();
         app.update(Action::Confirm).unwrap();
-        app.page.paragraphs =
-            vec![markup::parse("AAAAAAAAAA BBBBBBBBBB CCCCCCCCCC DDDDDDDDDD")];
+        app.page.paragraphs = vec![markup::parse("AAAAAAAAAA BBBBBBBBBB CCCCCCCCCC DDDDDDDDDD")];
         // The prose wraps to the portrait column before the picture lands,
         // so the text does not reflow when it does.
         let buffer = render_with(&mut app, 40, 16, Art::Loading, Art::Missing);
