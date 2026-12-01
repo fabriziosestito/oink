@@ -27,12 +27,11 @@ use ratatui::crossterm::execute;
 use ratatui::layout::Position;
 use ratatui::DefaultTerminal;
 
-use crate::bundle::Bundle;
-use crate::game::{self, THE_END};
 use crate::picture::{Art, Images, Painter, Picture};
 use crate::saves::Saves;
 use app::{Action, App, Presentation, Screen};
 use dice::DiceArt;
+use oink_bundle::{game, Bundle, THE_END};
 use theme::Theme;
 
 /// Rows one notch of the mouse wheel scrolls.

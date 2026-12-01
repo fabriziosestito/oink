@@ -1,10 +1,12 @@
 //! A game bundle: one directory with `config.yaml`, `rulebook.yaml`, and
 //! `story.ink` (or a precompiled `story.ink.json`). A `cover.png` is optional.
+//!
+//! The types and file names build without the `fs` feature. Reading a
+//! directory ([`Bundle::open`], [`Bundle::cover`]) needs `fs`.
 
 use std::fmt;
-use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const CONFIG: &str = "config.yaml";
 pub const RULEBOOK: &str = "rulebook.yaml";
@@ -56,10 +58,19 @@ impl fmt::Display for BundleError {
 
 impl std::error::Error for BundleError {}
 
+#[cfg(feature = "fs")]
 impl Bundle {
     /// Read the three bundle files from `dir`. The Ink source wins when
     /// both the source and the precompiled JSON exist.
-    pub fn open(dir: &Path) -> Result<Self, BundleError> {
+    pub fn open(dir: &std::path::Path) -> Result<Self, BundleError> {
+        use std::fs;
+        use std::path::Path;
+
+        fn read(dir: &Path, name: &str) -> Result<String, BundleError> {
+            let path = dir.join(name);
+            fs::read_to_string(&path).map_err(|source| BundleError::Read { path, source })
+        }
+
         if !dir.is_dir() {
             return Err(BundleError::NotADirectory(dir.to_path_buf()));
         }
@@ -87,14 +98,11 @@ impl Bundle {
     }
 }
 
-fn read(dir: &Path, name: &str) -> Result<String, BundleError> {
-    let path = dir.join(name);
-    fs::read_to_string(&path).map_err(|source| BundleError::Read { path, source })
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "fs"))]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::Path;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("oink-bundle-{name}-{}", std::process::id()));
@@ -128,7 +136,7 @@ mod tests {
         fs::write(dir.join(RULEBOOK), "resources: {}\n").unwrap();
         fs::write(dir.join(STORY_JSON), "{}").unwrap();
 
-        let bundle = Bundle::open(&dir).unwrap();
+        let bundle = Bundle::open(Path::new(&dir)).unwrap();
         assert!(matches!(bundle.story, Story::Json(ref json) if json == "{}"));
         fs::remove_dir_all(&dir).unwrap();
     }

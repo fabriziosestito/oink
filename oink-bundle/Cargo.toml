@@ -1,0 +1,19 @@
+[package]
+name = "oink-bundle"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "oink game bundles: directory reading, engine setup, and the .oink archive"
+
+[features]
+default = ["fs"]
+# Filesystem access: Bundle::open and Archive::pack. Device players that
+# receive bytes through a brokered service use the crate without it.
+fs = ["dep:bladeink-compiler", "dep:serde_yaml"]
+
+[dependencies]
+oink-core = { path = "../oink-core" }
+base64.workspace = true
+serde_json.workspace = true
+bladeink-compiler = { workspace = true, optional = true }
+serde_yaml = { workspace = true, optional = true }

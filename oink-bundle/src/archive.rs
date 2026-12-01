@@ -1,0 +1,465 @@
+//! The `.oink` archive: one bundle as one versioned JSON envelope.
+//!
+//! The envelope carries the two YAML documents, the precompiled story
+//! JSON, and the pictures as base64. A player with brokered file access
+//! (the Kobo app) downloads one envelope and calls [`Archive::decode`]
+//! and [`Archive::load`]; no filesystem and no Ink compiler are involved.
+//! [`Archive::pack`] (feature `fs`) builds the envelope from a bundle
+//! directory and compiles `story.ink` on the host.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path;
+
+use base64::Engine as _;
+use serde_json::{Map, Value};
+
+use crate::bundle::Story;
+use crate::game;
+
+/// The `format` field of every envelope.
+pub const FORMAT: &str = "oink-bundle";
+/// The envelope version this crate writes and accepts.
+pub const VERSION: u64 = 1;
+/// Content limit in bytes, before base64. The Cobalt shelf download
+/// limit is 32 MiB and base64 adds one third, so 24 MiB stays inside it.
+pub const MAX_CONTENT: usize = 24 * 1024 * 1024;
+
+const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+
+/// One packed bundle.
+#[derive(Debug)]
+pub struct Archive {
+    pub title: String,
+    pub config: String,
+    pub rulebook: String,
+    pub story_json: String,
+    /// Pictures by bundle-relative path, for example `art/door.png`.
+    pub images: BTreeMap<String, Vec<u8>>,
+}
+
+#[derive(Debug)]
+pub enum ArchiveError {
+    /// The bundle directory could not be read (feature `fs`).
+    Bundle(crate::bundle::BundleError),
+    /// The Ink source did not compile (feature `fs`).
+    Compile(String),
+    /// A referenced picture could not be read (feature `fs`).
+    Image {
+        path: String,
+        source: std::io::Error,
+    },
+    /// A picture path is absolute or escapes the bundle directory.
+    UnsafePath(String),
+    /// The content exceeds [`MAX_CONTENT`].
+    TooLarge { bytes: usize, limit: usize },
+    /// The envelope is not a valid `oink-bundle` of a known version.
+    Invalid(String),
+}
+
+impl fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ArchiveError::Bundle(error) => write!(f, "{error}"),
+            ArchiveError::Compile(error) => write!(f, "cannot compile the story: {error}"),
+            ArchiveError::Image { path, source } => {
+                write!(f, "cannot read picture {path}: {source}")
+            }
+            ArchiveError::UnsafePath(path) => {
+                write!(f, "picture path {path} must stay inside the bundle")
+            }
+            ArchiveError::TooLarge { bytes, limit } => write!(
+                f,
+                "the bundle content is {bytes} bytes, over the {limit} byte limit"
+            ),
+            ArchiveError::Invalid(error) => write!(f, "invalid archive: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ArchiveError {}
+
+impl From<crate::bundle::BundleError> for ArchiveError {
+    fn from(error: crate::bundle::BundleError) -> Self {
+        ArchiveError::Bundle(error)
+    }
+}
+
+impl Archive {
+    /// The content size in bytes, before base64.
+    pub fn content_bytes(&self) -> usize {
+        self.config.len()
+            + self.rulebook.len()
+            + self.story_json.len()
+            + self.images.values().map(Vec::len).sum::<usize>()
+    }
+
+    /// Write the envelope as JSON text.
+    pub fn encode(&self) -> Result<String, ArchiveError> {
+        let bytes = self.content_bytes();
+        if bytes > MAX_CONTENT {
+            return Err(ArchiveError::TooLarge {
+                bytes,
+                limit: MAX_CONTENT,
+            });
+        }
+        let images: Map<String, Value> = self
+            .images
+            .iter()
+            .map(|(name, bytes)| (name.clone(), Value::String(B64.encode(bytes))))
+            .collect();
+        let mut root = Map::new();
+        root.insert("format".into(), Value::String(FORMAT.into()));
+        root.insert("version".into(), Value::from(VERSION));
+        root.insert("title".into(), Value::String(self.title.clone()));
+        root.insert("config".into(), Value::String(self.config.clone()));
+        root.insert("rulebook".into(), Value::String(self.rulebook.clone()));
+        root.insert("story_json".into(), Value::String(self.story_json.clone()));
+        root.insert("images".into(), Value::Object(images));
+        serde_json::to_string(&Value::Object(root))
+            .map_err(|error| ArchiveError::Invalid(error.to_string()))
+    }
+
+    /// Read and validate an envelope. Checks the format and version,
+    /// the required fields, every picture path, and the content limit.
+    pub fn decode(text: &str) -> Result<Self, ArchiveError> {
+        let root: Value = serde_json::from_str(text)
+            .map_err(|error| ArchiveError::Invalid(format!("not JSON: {error}")))?;
+        let field = |name: &str| -> Result<String, ArchiveError> {
+            root.get(name)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| ArchiveError::Invalid(format!("missing or empty {name}")))
+        };
+        if field("format")? != FORMAT {
+            return Err(ArchiveError::Invalid(format!("format is not {FORMAT}")));
+        }
+        if root.get("version").and_then(Value::as_u64) != Some(VERSION) {
+            return Err(ArchiveError::Invalid(format!("version is not {VERSION}")));
+        }
+        let mut images = BTreeMap::new();
+        if let Some(map) = root.get("images").and_then(Value::as_object) {
+            for (name, value) in map {
+                check_image_path(name)?;
+                let encoded = value
+                    .as_str()
+                    .ok_or_else(|| ArchiveError::Invalid(format!("picture {name} is not text")))?;
+                let bytes = B64
+                    .decode(encoded)
+                    .map_err(|error| ArchiveError::Invalid(format!("picture {name}: {error}")))?;
+                images.insert(name.clone(), bytes);
+            }
+        }
+        let archive = Archive {
+            title: field("title")?,
+            config: field("config")?,
+            rulebook: field("rulebook")?,
+            story_json: field("story_json")?,
+            images,
+        };
+        let bytes = archive.content_bytes();
+        if bytes > MAX_CONTENT {
+            return Err(ArchiveError::TooLarge {
+                bytes,
+                limit: MAX_CONTENT,
+            });
+        }
+        Ok(archive)
+    }
+
+    /// Build the engine from the packed parts. The story is precompiled,
+    /// so this path never runs the Ink compiler.
+    pub fn load(&self, seed: Option<u64>) -> Result<oink_core::Engine, Box<dyn std::error::Error>> {
+        game::load_parts(
+            &self.config,
+            &self.rulebook,
+            &Story::Json(self.story_json.clone()),
+            seed,
+        )
+    }
+}
+
+/// A picture path must be relative and stay inside the bundle.
+fn check_image_path(name: &str) -> Result<(), ArchiveError> {
+    let bad = name.is_empty()
+        || name.contains('\\')
+        || Path::new(name)
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)));
+    if bad {
+        return Err(ArchiveError::UnsafePath(name.to_owned()));
+    }
+    Ok(())
+}
+
+/// Collect `# image: <path>` tag values from story text. Works on Ink
+/// source and on compiled JSON, where the tag sits inside a string.
+#[cfg(any(feature = "fs", test))]
+fn scan_story_images(text: &str, out: &mut std::collections::BTreeSet<String>) {
+    const TAG: &str = "# image: ";
+    let mut rest = text;
+    while let Some(at) = rest.find(TAG) {
+        rest = &rest[at + TAG.len()..];
+        let path: String = rest
+            .chars()
+            .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\\')
+            .collect();
+        if !path.is_empty() {
+            out.insert(path);
+        }
+    }
+}
+
+#[cfg(feature = "fs")]
+impl Archive {
+    /// Pack a bundle directory into an archive. Compiles `story.ink`
+    /// when the bundle has no precompiled `story.ink.json`, and collects
+    /// `cover.png` plus every picture the YAML documents and the story
+    /// tags reference. A referenced picture that is missing is an error.
+    pub fn pack(dir: &Path) -> Result<Self, ArchiveError> {
+        use crate::bundle::{Bundle, COVER};
+
+        let bundle = Bundle::open(dir)?;
+        let story_text = match &bundle.story {
+            Story::Ink(source) => source.clone(),
+            Story::Json(json) => json.clone(),
+        };
+        let story_json = match &bundle.story {
+            Story::Ink(source) => bladeink_compiler::Compiler::new()
+                .compile(source)
+                .map_err(|error| ArchiveError::Compile(error.to_string()))?,
+            Story::Json(json) => json.clone(),
+        };
+        let title = serde_yaml::from_str::<serde_yaml::Value>(&bundle.config)
+            .ok()
+            .and_then(|config| {
+                config
+                    .get("title")
+                    .and_then(|t| t.as_str().map(str::to_owned))
+            })
+            .or_else(|| {
+                dir.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "Untitled".into());
+
+        let mut references = std::collections::BTreeSet::new();
+        if dir.join(COVER).is_file() {
+            references.insert(COVER.to_owned());
+        }
+        for text in [&bundle.rulebook, &bundle.config] {
+            if let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(text) {
+                scan_yaml_images(&value, &mut references);
+            }
+        }
+        scan_story_images(&story_text, &mut references);
+
+        let mut images = BTreeMap::new();
+        for name in references {
+            check_image_path(&name)?;
+            let bytes = std::fs::read(dir.join(&name)).map_err(|source| ArchiveError::Image {
+                path: name.clone(),
+                source,
+            })?;
+            images.insert(name, bytes);
+        }
+        Ok(Archive {
+            title,
+            config: bundle.config,
+            rulebook: bundle.rulebook,
+            story_json,
+            images,
+        })
+    }
+}
+
+/// Collect `image:` and `portrait:` string values from a YAML document,
+/// at any depth: item pictures, character portraits, and mood variants.
+#[cfg(feature = "fs")]
+fn scan_yaml_images(value: &serde_yaml::Value, out: &mut std::collections::BTreeSet<String>) {
+    match value {
+        serde_yaml::Value::Mapping(map) => {
+            for (key, value) in map {
+                if matches!(key.as_str(), Some("image" | "portrait")) {
+                    if let Some(path) = value.as_str() {
+                        out.insert(path.to_owned());
+                    }
+                }
+                scan_yaml_images(value, out);
+            }
+        }
+        serde_yaml::Value::Sequence(items) => {
+            for item in items {
+                scan_yaml_images(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn archive() -> Archive {
+        Archive {
+            title: "Fixture".into(),
+            config: "title: Fixture\n".into(),
+            rulebook: "resources: {}\n".into(),
+            story_json: "{}".into(),
+            images: BTreeMap::from([("art/pic.png".to_owned(), vec![1, 2, 3])]),
+        }
+    }
+
+    #[test]
+    fn encodes_and_decodes_the_same_parts() {
+        let packed = archive();
+        let text = packed.encode().unwrap();
+        let back = Archive::decode(&text).unwrap();
+        assert_eq!(back.title, packed.title);
+        assert_eq!(back.config, packed.config);
+        assert_eq!(back.rulebook, packed.rulebook);
+        assert_eq!(back.story_json, packed.story_json);
+        assert_eq!(back.images, packed.images);
+    }
+
+    #[test]
+    fn rejects_a_foreign_format_or_version() {
+        let text = archive().encode().unwrap();
+        let mut root: Value = serde_json::from_str(&text).unwrap();
+        root["format"] = Value::String("other".into());
+        let error = Archive::decode(&root.to_string()).unwrap_err();
+        assert!(error.to_string().contains("format"), "{error}");
+
+        let mut root: Value = serde_json::from_str(&text).unwrap();
+        root["version"] = Value::from(VERSION + 1);
+        let error = Archive::decode(&root.to_string()).unwrap_err();
+        assert!(error.to_string().contains("version"), "{error}");
+    }
+
+    #[test]
+    fn rejects_missing_fields_and_bad_pictures() {
+        let error = Archive::decode("not json").unwrap_err();
+        assert!(matches!(error, ArchiveError::Invalid(_)), "{error}");
+
+        let text = archive().encode().unwrap();
+        let mut root: Value = serde_json::from_str(&text).unwrap();
+        root["story_json"] = Value::String(String::new());
+        assert!(Archive::decode(&root.to_string()).is_err());
+
+        let mut root: Value = serde_json::from_str(&text).unwrap();
+        root["images"]["art/pic.png"] = Value::String("!!!".into());
+        assert!(Archive::decode(&root.to_string()).is_err());
+
+        for path in ["../escape.png", "/absolute.png", "a/../b.png", ""] {
+            let mut root: Value = serde_json::from_str(&text).unwrap();
+            root["images"] = Value::Object(Map::from_iter([(
+                path.to_owned(),
+                Value::String(B64.encode([0])),
+            )]));
+            let error = Archive::decode(&root.to_string()).unwrap_err();
+            assert!(matches!(error, ArchiveError::UnsafePath(_)), "{error}");
+        }
+    }
+
+    #[test]
+    fn refuses_content_over_the_limit() {
+        let mut packed = archive();
+        packed.story_json = "x".repeat(MAX_CONTENT + 1);
+        let error = packed.encode().unwrap_err();
+        assert!(
+            matches!(error, ArchiveError::TooLarge { limit, .. } if limit == MAX_CONTENT),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn scans_image_tags_in_source_and_json() {
+        let mut out = BTreeSet::new();
+        scan_story_images("# mode: image\n# image: art/pass.pgm\nText.\n", &mut out);
+        scan_story_images(r##"{"tags":["# image: art/shrine.png"]} "##, &mut out);
+        assert_eq!(
+            out,
+            BTreeSet::from(["art/pass.pgm".to_owned(), "art/shrine.png".to_owned()])
+        );
+    }
+
+    #[cfg(feature = "fs")]
+    #[test]
+    fn scans_yaml_picture_fields_at_any_depth() {
+        let value: serde_yaml::Value = serde_yaml::from_str(
+            "items:\n  key: { name: Key, image: art/key.png }\nui:\n  characters:\n    k:\n      portrait: art/k.png\n      moods:\n        calm: { portrait: art/k-calm.png }\n",
+        )
+        .unwrap();
+        let mut out = BTreeSet::new();
+        scan_yaml_images(&value, &mut out);
+        assert_eq!(
+            out,
+            BTreeSet::from([
+                "art/key.png".to_owned(),
+                "art/k.png".to_owned(),
+                "art/k-calm.png".to_owned()
+            ])
+        );
+    }
+
+    #[cfg(feature = "fs")]
+    #[test]
+    fn packs_a_directory_and_the_archive_plays() {
+        use oink_core::Event;
+
+        let dir = std::env::temp_dir().join(format!("oink-archive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("art")).unwrap();
+        std::fs::write(
+            dir.join(crate::bundle::CONFIG),
+            include_str!("../../oink-core/tests/fixtures/config.yaml"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::bundle::RULEBOOK),
+            include_str!("../../oink-core/tests/fixtures/rulebook.yaml"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(crate::bundle::STORY_INK),
+            include_str!("../../oink-core/tests/fixtures/story.ink"),
+        )
+        .unwrap();
+        std::fs::write(dir.join(crate::bundle::COVER), b"cover bytes").unwrap();
+
+        let packed = Archive::pack(&dir).unwrap();
+        assert_eq!(packed.title, "Fixture");
+        assert_eq!(packed.images[crate::bundle::COVER], b"cover bytes");
+        assert!(!packed.story_json.is_empty());
+
+        let back = Archive::decode(&packed.encode().unwrap()).unwrap();
+        let mut engine = back.load(Some(7)).unwrap();
+        assert!(matches!(engine.start().unwrap(), Event::Scene { .. }));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(feature = "fs")]
+    #[test]
+    fn reports_a_missing_referenced_picture() {
+        let dir = std::env::temp_dir().join(format!("oink-archive-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::bundle::CONFIG), "title: T\n").unwrap();
+        std::fs::write(dir.join(crate::bundle::RULEBOOK), "resources: {}\n").unwrap();
+        std::fs::write(
+            dir.join(crate::bundle::STORY_INK),
+            "# image: art/gone.png\nHi.\n-> END\n",
+        )
+        .unwrap();
+
+        let error = Archive::pack(&dir).unwrap_err();
+        assert!(
+            matches!(error, ArchiveError::Image { ref path, .. } if path == "art/gone.png"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

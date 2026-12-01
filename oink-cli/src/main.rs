@@ -1,7 +1,5 @@
 //! `oink`: play a game bundle in the terminal.
 
-mod bundle;
-mod game;
 mod picture;
 mod player;
 mod saves;
@@ -14,7 +12,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
-use bundle::Bundle;
+use oink_bundle::{Archive, Bundle};
 use picture::Images;
 use player::Options;
 
@@ -34,6 +32,11 @@ enum Command {
     /// When stdin or stdout is a pipe, or with --plain, the scenes print as
     /// a transcript and picks are read one per line.
     Run(RunArgs),
+    /// Pack a game bundle into one .oink archive for device players.
+    ///
+    /// The archive holds the two YAML documents, the story compiled to
+    /// JSON, and every referenced picture. The device never compiles Ink.
+    Pack(PackArgs),
 }
 
 #[derive(Args)]
@@ -58,10 +61,20 @@ struct RunArgs {
     images: Images,
 }
 
+#[derive(Args)]
+struct PackArgs {
+    /// Directory with config.yaml, rulebook.yaml, and story.ink.
+    bundle: PathBuf,
+    /// Output file. Defaults to <bundle name>.oink beside the bundle.
+    #[arg(short, long, value_name = "FILE")]
+    out: Option<PathBuf>,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Run(args) => run(args),
+        Command::Pack(args) => pack(args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -90,4 +103,26 @@ fn run(args: RunArgs) -> Result<(), Box<dyn Error>> {
         images: args.images,
     };
     player::play(&bundle, options, &mut std::io::stdout())
+}
+
+fn pack(args: PackArgs) -> Result<(), Box<dyn Error>> {
+    let archive = Archive::pack(&args.bundle)?;
+    let text = archive.encode()?;
+    let out = args.out.unwrap_or_else(|| {
+        let name = args
+            .bundle
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "bundle".into());
+        args.bundle.with_file_name(format!("{name}.oink"))
+    });
+    std::fs::write(&out, text)?;
+    println!(
+        "packed {} ({} bytes, {} pictures) to {}",
+        archive.title,
+        archive.content_bytes(),
+        archive.images.len(),
+        out.display()
+    );
+    Ok(())
 }

@@ -1092,11 +1092,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oink-bundle"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bladeink-compiler",
+ "oink-core",
+ "serde_json",
+ "serde_yaml",
+]
+
+[[package]]
 name = "oink-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "image",
+ "oink-bundle",
  "oink-core",
  "oink-ui",
  "ratatui",
