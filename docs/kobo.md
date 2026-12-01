@@ -60,14 +60,9 @@ cargo test                           # checks every screen fits a Clara BW
 cargo build                          # host build, for the simulator
 ```
 
-To build for the reader, add the ARM target and an ARM C compiler. The C
-compiler is needed because the network and database libraries contain C:
-
-```sh
-rustup target add armv7-unknown-linux-musleabihf
-sudo apt-get install gcc-arm-linux-gnueabihf
-cargo build --release --target armv7-unknown-linux-musleabihf
-```
+The build for the reader happens inside the Cobalt checkout, because the
+player ships as part of the runtime. See
+[Install the player on the reader](#install-the-player-on-the-reader).
 
 ## Try it in the simulator
 
@@ -84,13 +79,54 @@ built-in demo.
 
 ## Install the player on the reader
 
+A Cobalt app cannot be side-loaded as a file. The runtime accepts an
+application only through the Store or as part of the runtime's own build,
+because it checks a signature that a build on this computer does not have.
+The player therefore goes onto the reader inside Cobalt itself.
+
+One script does the checkout work for you:
+
 ```sh
-kobo setup                        # once, over USB
-kobo deploy --device <address>    # installs this application over Wi-Fi
+players/kobo/scripts/install-on-kobo.sh /path/to/Cobalt
 ```
 
-`kobo setup` also saves the reader, so later commands can leave out
-`--device`. Replace `<address>` with the address that `kobo devices` prints.
+It copies the player to `apps/oink` in the Cobalt checkout, adds it to the
+runtime's workspace, adds `bin/kobo-oink` to the installed binaries, and adds
+the tile to the launcher. It changes nothing in this repository.
+
+Then build the package on the computer:
+
+```sh
+rustup target add armv7-unknown-linux-musleabihf
+cd /path/to/Cobalt
+RUSTUP_TOOLCHAIN=stable cargo run -p kobo-cli -- package --out KoboRoot.tgz
+```
+
+The build needs a C cross-compiler, because the network and database
+libraries contain C. Use an ARM compiler:
+
+```sh
+sudo apt-get install gcc-arm-linux-gnueabihf
+```
+
+or zig, which the Cobalt command finds by itself. Download it from
+<https://ziglang.org/download/> and put `zig` on your PATH.
+
+`RUSTUP_TOOLCHAIN=stable` is not optional. The Cobalt checkout pins Rust
+1.85.1, and the oink engine's Ink runtime needs a newer compiler.
+
+Copy `KoboRoot.tgz` to the folder `.kobo` on the reader's drive over USB,
+eject the drive, and restart the reader. It installs the runtime and the
+player together. A reader that is already set up over Wi-Fi can take the same
+build without USB:
+
+```sh
+RUSTUP_TOOLCHAIN=stable kobo build --device
+RUSTUP_TOOLCHAIN=stable kobo deploy --device <address>
+```
+
+The package is about 30 MB, and the player binary inside it is a static ARMv7
+executable of about 5.5 MB.
 
 ## Play
 
@@ -150,6 +186,10 @@ cannot: it reads its own private shelf, and the platform has no public call
 for a shared folder yet. The push script above writes into that shelf through
 SSH. A plain copy into a folder called `/oink` over USB does not reach the
 application.
+
+The push needs SSH, which the Cobalt terminal installer turns on during
+`kobo setup`. A game can also be packed and pushed from a computer that never
+ran the installer, but then the reader has no key it trusts.
 
 ## Troubleshooting
 

@@ -36,11 +36,12 @@ State of the work at handover:
 
 What is not done, and why:
 
-1. The device build needs an ARM C cross-compiler, because the SDK pulls
-   ring and bundled SQLite. This machine has no `gcc-arm-linux-gnueabihf`
-   and no sudo. Run `make kobo-build` on a machine that has it:
-   `sudo apt-get install gcc-arm-linux-gnueabihf`, then
-   `rustup target add armv7-unknown-linux-musleabihf`.
+1. The device build is done and verified on this machine: zig supplies the
+   ARM C compiler, `RUSTUP_TOOLCHAIN=stable` supplies the compiler that
+   bladeink needs, and `kobo package` produced a 30 MB `KoboRoot.tgz` whose
+   `bin/kobo-oink` is a static ARMv7 executable. `make kobo-build` was the
+   wrong command: it builds the app alone, and the runtime only admits a
+   signed package or a built-in. Section 5, M4 says what changed.
 2. M4 needs the reader: `kobo setup`, `make kobo-device DEVICE=<address>`,
    then `players/kobo/scripts/push.sh bundle.oink <address>`.
 3. Every picture the plan named is drawn: the `# image:` scene picture with
@@ -425,8 +426,14 @@ a load, and a failed-write retry.
 
 ### M4: the owner's Kobo
 
-Status: blocked on the device. The build and the push script exist and are
-not yet run against a reader.
+Status: blocked on the reader itself. The route is now known and built:
+`players/kobo/scripts/install-on-kobo.sh` copies the player into a Cobalt
+checkout as `apps/oink`, adds it to the package and to the launcher, and
+`kobo package` writes a `KoboRoot.tgz` that holds `bin/kobo-oink`. Copying
+that file to `.kobo` over USB installs the runtime and the player together.
+`kobo deploy` does the same over Wi-Fi. The app cannot be side-loaded alone:
+the runtime verifies the Cobalt release signature on anything under
+`apps/<id>`, and a local build has none.
 
 1. `kobo build --device`, then `kobo deploy --device IP`.
 2. Push the demo and one converted bundle with the transfer script.
