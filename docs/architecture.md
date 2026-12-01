@@ -13,10 +13,16 @@ The host application owns display, input, and file access.
 
 ```text
 oink-cli
-  -> oink-core
-       -> bladeink / bladeink-compiler
-       -> oink-rulebook
+  -> oink-bundle
+       -> oink-core
+            -> bladeink / bladeink-compiler
+            -> oink-rulebook
+       -> bladeink-compiler (optional, `fs` feature, pack only)
   -> oink-ui (config only, no renderer)
+
+players/kobo (a Cobalt app, outside this workspace)
+  -> oink-core, oink-bundle (no `fs`), oink-ui (no `render`)
+  -> kobo-sdk and kobo-ui from the Cobalt checkout
 
 oink-ui
   -> oink-core (rulebook ids in the ui block)
@@ -32,10 +38,23 @@ host default and reads the clock and process ID; tests can inject `SeededDice`.
 functions. It owns the live character, dice source, and notification queues.
 Rulebook operations perform the character mutations.
 
-`oink-cli` is the first player. It builds the `oink` command, whose `run`
-subcommand reads a game bundle from disk and plays it in the terminal.
-A bundle is one directory with `config.yaml`, `rulebook.yaml`, and `story.ink`
-or a precompiled `story.ink.json`, plus an optional `cover.png`.
+`oink-bundle` holds the game bundle code shared by every player. A bundle is
+one directory with `config.yaml`, `rulebook.yaml`, and `story.ink` or a
+precompiled `story.ink.json`, plus optional pictures. `Bundle::open` reads
+that directory and `game::load` builds the engine from it. Both sit behind
+the default `fs` feature when they touch files. The bytes-only path always
+builds: `game::load_parts` takes the two YAML strings and the story, and
+`Archive` packs or reads one versioned JSON envelope, the `.oink` archive.
+The envelope carries the YAML documents, the story compiled to JSON, and
+every referenced picture as base64, under a 24 MiB content limit. A player
+with brokered file access, like the planned Kobo app, downloads one envelope
+and calls `Archive::decode` and `Archive::load`; it never reads a directory
+and never runs the Ink compiler.
+
+`oink-cli` is the first player. It builds the `oink` command. The `run`
+subcommand reads a game bundle from disk through `oink-bundle` and plays it
+in the terminal. The `pack` subcommand compiles the story on the host and
+writes one `.oink` archive for device players.
 In a terminal the player draws a full-screen page with ratatui: the prose in a
 centered column, the check records and state notices under it, the choices
 below, and the two bars with the typed values and the fixed-page buttons.
@@ -103,9 +122,23 @@ the page arrows, the bar buttons, and the back label. The terminal player
 keeps its ratatui drawing and reuses the panels, the pager, and the log from
 `content`. A device player uses both modules.
 
-Each player is a separate crate with its own binary. Device players will live
-under `players/`, with the M5Paper first. Their shared layout is `oink-ui`.
-The terminal player draws with ratatui and uses only the `config` module.
+Each player is a separate crate with its own binary. Device players live
+under `players/`, with the Kobo player first. Their shared layout is `oink-ui`.
+The terminal player draws with ratatui and uses only the `config` and
+`content` modules.
+
+The Kobo player, `players/kobo`, is a Cobalt application. Cobalt is a runtime
+for Kobo e-readers: it owns the panel, the input, and the files, and an
+application describes screens with the SDK's `ScreenBuilder`. So this player
+uses no `embedded-graphics` and draws nothing itself. It reads no directory:
+a bundle arrives as one `.oink` archive on the application's shelf,
+`oink-bundle` decodes it, and the engine loads the
+precompiled story. The scene page paginates with the SDK's own prose measure,
+so the last paragraph of a page never falls off the panel; the choices are
+rows under the last page. The fixed pages come from `oink-ui::content`, the
+same panels the terminal player shows. The crate is outside the workspace,
+because it needs the Cobalt checkout and its toolchain, and it is
+AGPL-3.0-only, because `kobo-sdk` is.
 
 ## Fixed definitions and live state
 

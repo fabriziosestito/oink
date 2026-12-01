@@ -48,12 +48,17 @@ These were deliberate choices. Do not revisit them without a strong reason.
      Pipes, `--choices`, and `--plain` get a plain transcript instead.
      No SDL, no system dependencies.
    - Each player is its own crate with its own binary. Device players go
-     under `players/` when they exist (M5Paper first), because they need
-     their own toolchains and cannot share one crate with the CLI.
-   - Device rendering goes through `embedded-graphics`'s `DrawTarget` trait.
-     The shared device layout lives in `oink-ui`; the terminal player uses
-     only its `config` module and draws with ratatui.
-   - On device the target is the IT8951 e-ink driver (`it8951` crate).
+     under `players/` when they exist, because they need their own
+     toolchains and cannot share one crate with the CLI. The Kobo player is
+     the first, and it is a Cobalt app in `players/kobo`.
+   - On an e-ink device with its own runtime (Cobalt on Kobo), the runtime
+     owns the panel and the app describes screens. There is no `DrawTarget`
+     in that player. Shared device layout still comes from `oink-ui`.
+   - Device rendering for the M5Paper goes through `embedded-graphics`'s
+     `DrawTarget` trait. The shared device layout lives in `oink-ui`; the
+     terminal player uses its `config` and `content` modules and draws with
+     ratatui.
+   - On the M5Paper the target is the IT8951 e-ink driver (`it8951` crate).
    - The engine core is a plain Rust crate, unit-testable with `cargo test` —
      faster iteration than any emulator.
 
@@ -114,11 +119,15 @@ oink/
 │       ├── names.rs     # renameable display labels
 │       ├── spell.rs     # cost and cast resolution
 │       └── state.rs     # Character state and change events
-├── oink-cli/            # the `oink` command: `run` plays a bundle in the terminal
+├── oink-bundle/         # shared bundle code: directory reading, engine setup, .oink archive
+│   └── src/
+│       ├── lib.rs
+│       ├── bundle.rs    # Bundle, Story, file names; directory reading needs `fs`
+│       ├── game.rs      # engine setup from parts, THE_END line
+│       └── archive.rs   # the .oink JSON envelope: pack, encode, decode, load
+├── oink-cli/            # the `oink` command: `run` plays a bundle, `pack` writes a .oink archive
 │   ├── src/
-│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain]
-│   │   ├── bundle.rs    # reads config.yaml, rulebook.yaml, story.ink[.json], cover.png
-│   │   ├── game.rs      # engine setup shared by both players, THE_END line
+│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain]; oink pack <BUNDLE_DIR> [-o FILE]
 │   │   ├── saves.rs     # numbered save slots in a `saves` directory beside the bundle
 │   │   ├── markup.rs    # emphasis markup in prose: **bold**, *italic*, _italic_
 │   │   ├── wrap.rs      # word wrap over styled fragments
@@ -134,7 +143,13 @@ oink/
 │   └── tests/
 │       ├── run.rs       # plays examples/high-pass through the binary
 │       └── docs.rs      # runs the Ink examples in docs/ against the demo rulebook
-├── players/             # (planned) device players, one crate each: m5paper first
+├── players/             # device players, one crate each
+│   └── kobo/            # the Kobo player: a Cobalt app, outside the workspace
+│       ├── Cargo.toml   # own workspace, AGPL-3.0-only, kobo-sdk from ../Cobalt
+│       ├── cobalt-app.json # the Cobalt app manifest
+│       ├── assets/high-pass.oink # the packed demo, made by `make kobo-demo`
+│       ├── scripts/push.sh # copies one .oink into the app shelf over SSH
+│       └── src/         # main (state machine), view (screens), story, pages
 ├── examples/
 │   └── high-pass/       # demo game bundle: The High Pass
 │       ├── config.yaml  # game title
@@ -245,9 +260,15 @@ theme, and deployment.
   `cargo test`-able on the host and eventually embedded-friendly.
 - Presentation settings live in `oink-ui::config` and the optional `ui:`
   block of `config.yaml`. Players read them; `oink-core` never does.
-- Device rendering goes through `embedded_graphics::DrawTarget`; never code
-  against the IT8951 directly in shared code. The terminal player draws with
-  `ratatui` and does not use `embedded-graphics`.
+- Device rendering for the M5Paper goes through
+  `embedded_graphics::DrawTarget`; never code against the IT8951 directly in
+  shared code. The terminal player draws with `ratatui` and does not use
+  `embedded-graphics`. The Kobo player draws through the Cobalt SDK and uses
+  neither.
+- A device player reads bundles through `oink-bundle`, never by parsing the
+  bundle files itself. A runtime that hands over one blob instead of a
+  directory uses `Archive`, and the story is precompiled on the host by
+  `oink pack`.
 - Players are binaries, not libraries. Shared host code (bundle loading, a
   layout for e-ink) gets extracted only when a second player needs it.
 - The demo game lives in `examples/high-pass/`; `assets/` holds branding
@@ -351,3 +372,13 @@ theme, and deployment.
 - [x] Spells module with cost and cast resolution.
 - [ ] Story and world state (flags, counters).
 - [x] Pig mascot + logo (`assets/logo.png`, hi-res in `assets/logo-hires.png`).
+- [x] `oink-bundle` crate: bundle reading, engine setup, and the `.oink`
+      JSON envelope, with `oink pack` in the CLI and the demo packed as an
+      asset.
+- [x] Kobo player (`players/kobo`): a Cobalt app with a library over the
+      shelf, the demo built in, paginated scenes with choices and checks,
+      the sheet, map, inventory and log panels, autosave and three slots.
+      It builds and plays in the simulator. The device build needs an ARM C
+      compiler, and the run on a reader is not done yet.
+- [ ] Kobo pictures and the dice overlay: scene pictures, portraits, and the
+      generated dice art that the terminal player draws.
