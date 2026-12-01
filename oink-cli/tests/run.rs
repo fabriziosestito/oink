@@ -81,9 +81,9 @@ fn the_demo_images_load() {
         "art/keeper.pgm",
         "art/keeper-calm.pgm",
         "art/pass.pgm",
-        "art/ravine.png",
+        "art/ravine.pgm",
         "art/rope.pgm",
-        "art/shrine.png",
+        "art/shrine.pgm",
     ] {
         let image = image::open(example.join(path))
             .unwrap_or_else(|error| panic!("{path} does not load: {error}"));

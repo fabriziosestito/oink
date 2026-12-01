@@ -10,6 +10,7 @@
 //! - `# side: <left|right>` places the dialog portrait column.
 //! - `# map: <id>` selects the active map of the fixed map page.
 //! - `# image: <file>` adds a picture to the scene, relative to the bundle.
+//! - `# alt: <text>` names the picture, for a player that cannot draw it.
 //! - `# dice: <id>` selects how a player shows the checks of the scene.
 //!
 //! Every other tag stays unknown to the engine. Each tag applies to the
@@ -77,6 +78,15 @@ pub fn map_from_tags(tags: &[String]) -> Option<String> {
 /// The file path is relative to the bundle directory.
 pub fn image_from_tags(tags: &[String]) -> Option<String> {
     value_from_tags("image", tags)
+}
+
+/// The alt text of the last `alt` scene tag, or `None` without one.
+///
+/// A player that cannot draw the scene picture shows the alt text in its
+/// place. The engine passes it through; the terminal player draws it as a
+/// bracketed line where the picture would sit.
+pub fn alt_from_tags(tags: &[String]) -> Option<String> {
+    value_from_tags("alt", tags)
 }
 
 /// The `dice` id of the last scene tag, or `None` without one.
@@ -190,6 +200,24 @@ mod tests {
             Some("art/the-ravine.png".to_string())
         );
         assert_eq!(image_from_tags(&tags(&["image:"])), None);
+    }
+
+    #[test]
+    fn the_alt_tag_keeps_its_text() {
+        assert_eq!(
+            alt_from_tags(&tags(&[
+                "image: art/the-ravine.png",
+                "alt: the ravine under fresh snow"
+            ])),
+            Some("the ravine under fresh snow".to_string())
+        );
+        assert_eq!(alt_from_tags(&tags(&["alt:"])), None);
+        assert_eq!(alt_from_tags(&tags(&["image: art/the-ravine.png"])), None);
+        assert_eq!(
+            alt_from_tags(&tags(&["alt: dusk", "alt: night"])),
+            Some("night".to_string()),
+            "the last alt tag wins"
+        );
     }
 
     #[test]

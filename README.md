@@ -52,8 +52,9 @@ make test   # the engine walks the test story in milliseconds
 The game opens full screen in your terminal. Press a key from 1 to 9, move with
 the arrow keys and press Enter, or click a choice to pick it. Press Esc or q to
 quit. Terminals that speak the Kitty, iTerm2, or Sixel graphics protocol
-(WezTerm, Kitty, Ghostty, iTerm2, foot) show the cover as a picture. Other
-terminals draw it with Unicode half blocks.
+(WezTerm, Kitty, Ghostty, iTerm2, foot) show the cover and the scene pictures
+through it. Other terminals show alt text instead, and `--images text` or
+`--images halfblocks` force one of the two.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full command list and the
 flags that make `oink run` scriptable.

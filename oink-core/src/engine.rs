@@ -3,7 +3,7 @@
 use crate::data::GameData;
 use crate::external::bind_external_functions;
 use crate::tags::{
-    dice_from_tags, image_from_tags, map_from_tags, mode_from_tags, mood_from_tags,
+    alt_from_tags, dice_from_tags, image_from_tags, map_from_tags, mode_from_tags, mood_from_tags,
     portrait_from_tags, side_from_tags, speaker_from_tags, DEFAULT_MODE,
 };
 use bladeink::story::Story;
@@ -28,14 +28,17 @@ pub struct Choice {
 }
 
 /// What the UI should present next.
+// The scene variant carries the tag strings of the scene contract; its
+// Vec fields already heap their data, so boxing them saves little.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
     /// Prose paragraphs followed by choices to pick from. `mode` is the
     /// page layout from the `# mode: <id>` tag, and defaults to `prose`.
-    /// `speaker`, `mood`, `portrait`, `side`, `map`, and `image` carry the
-    /// values of the other scene tags, or `None` without the tag. `dice`
-    /// carries the `# dice: <id>` tag and names how a player shows the
-    /// checks of the scene, or `None` without the tag.
+    /// `speaker`, `mood`, `portrait`, `side`, `map`, `image`, and `alt`
+    /// carry the values of the other scene tags, or `None` without the
+    /// tag. `dice` carries the `# dice: <id>` tag and names how a player
+    /// shows the checks of the scene, or `None` without the tag.
     Scene {
         mode: String,
         speaker: Option<String>,
@@ -44,6 +47,11 @@ pub enum Event {
         side: Option<String>,
         map: Option<String>,
         image: Option<String>,
+        /// The alt text of the scene picture, from the `# alt: <text>`
+        /// tag. A player that cannot draw the picture shows the alt text
+        /// in its place.
+        #[serde(default)]
+        alt: Option<String>,
         /// How a player shows the checks of the scene, from the
         /// `# dice: <id>` tag. The engine passes the id through; a player
         /// that does not know it shows the checks as text lines.
@@ -399,6 +407,7 @@ impl Engine {
                 side: side_from_tags(&tags),
                 map: map_from_tags(&tags),
                 image: image_from_tags(&tags),
+                alt: alt_from_tags(&tags),
                 dice: dice_from_tags(&tags),
                 text,
                 choices,
@@ -434,6 +443,7 @@ impl Engine {
             side: side_from_tags(&tags),
             map: map_from_tags(&tags),
             image: image_from_tags(&tags),
+            alt: alt_from_tags(&tags),
             dice: dice_from_tags(&tags),
             text: Vec::new(),
             choices,
@@ -863,6 +873,7 @@ A quiet word.
 # speaker: keeper
 # mood: calm
 # image: art/shrine.png
+# alt: the shrine at dusk
 A quiet word.
 + [Ask]
     -> crossroads
@@ -884,6 +895,7 @@ Two ways down.
             portrait,
             map,
             image,
+            alt,
             ..
         } = event
         else {
@@ -895,6 +907,7 @@ Two ways down.
         assert_eq!(portrait, None);
         assert_eq!(map, None);
         assert_eq!(image.as_deref(), Some("art/shrine.png"));
+        assert_eq!(alt.as_deref(), Some("the shrine at dusk"));
 
         let event = engine.choose(0).unwrap();
         let Event::Scene {
@@ -902,6 +915,7 @@ Two ways down.
             speaker,
             portrait,
             map,
+            alt,
             ..
         } = event
         else {
@@ -911,6 +925,7 @@ Two ways down.
         assert_eq!(speaker, None);
         assert_eq!(portrait, None);
         assert_eq!(map.as_deref(), Some("valley"));
+        assert_eq!(alt, None, "a scene without the tag carries no alt");
     }
 
     #[test]

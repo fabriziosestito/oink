@@ -213,16 +213,29 @@ fn draw_cover(
     theme: &Theme,
     cover: Option<&mut Picture>,
 ) {
-    let [picture, caption] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(3)]).areas(column);
-    if let Some(cover) = cover {
-        cover.render(frame, picture);
-    }
     let lines = vec![
         Line::styled(app.title.clone(), theme.title).centered(),
         Line::default(),
         Line::styled("Press Enter to begin", theme.hint).centered(),
     ];
+    let Some(cover) = cover else {
+        // No picture above the title: the title block sits in the middle
+        // of the column.
+        let y = column.y + column.height.saturating_sub(3) / 2;
+        frame.render_widget(
+            Paragraph::new(Text::from(lines)),
+            Rect {
+                x: column.x,
+                y,
+                width: column.width,
+                height: 3,
+            },
+        );
+        return;
+    };
+    let [picture, caption] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(3)]).areas(column);
+    cover.render(frame, picture);
     frame.render_widget(Paragraph::new(Text::from(lines)), caption);
 }
 
@@ -391,7 +404,8 @@ fn draw_menu(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
 /// The `prose` layout draws text only. The `dialog` layout names the speaker
 /// above the prose and draws the portrait column on the tagged side, with the
 /// mood text style on the prose. The `image` layout draws the scene picture
-/// above the prose, which reads as its description.
+/// above the prose, which reads as its description. Without a picture, the
+/// `# alt:` text draws as a dim bracketed line instead.
 fn draw_page(
     frame: &mut Frame,
     column: Rect,
@@ -429,6 +443,17 @@ fn draw_page(
         if let Some(speaker) = &app.page.speaker {
             lines.insert(0, Line::styled(speaker.clone(), theme.title));
             lines.insert(1, Line::default());
+        }
+    }
+    // The alt text takes the picture's place: the scene names its picture
+    // when no picture draws, in text mode or when the file failed.
+    if app.page.mode == "image" && image.is_none() {
+        if let Some(alt) = &app.page.alt {
+            let mut alt_lines = vec![Line::default()];
+            for line in wrap::wrap_plain(&format!("[ {alt} ]"), width) {
+                alt_lines.push(Line::styled(line, theme.hint).centered());
+            }
+            lines.splice(0..0, alt_lines);
         }
     }
     if app.screen == Screen::End {
@@ -851,6 +876,54 @@ mod tests {
         assert!(
             drawn.contains('▀') || drawn.contains('▄'),
             "the picture draws half blocks"
+        );
+    }
+
+    #[test]
+    fn an_image_scene_without_a_picture_shows_the_alt_text() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.page.mode, "image");
+        // Text mode, or an unreadable picture file: no picture draws, and
+        // the alt text takes its place as a dim bracketed line.
+        let buffer = render_with(&mut app, 40, 16, None, None);
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("[ the valley under fresh snow ]")),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_scene_without_the_alt_tag_draws_no_marker() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.page.alt = None;
+        let buffer = render_with(&mut app, 40, 16, None, None);
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter().all(|r| !r.contains('[')),
+            "no bracketed marker without the tag: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_drawn_picture_leaves_the_alt_text_out() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        let mut image = picture();
+        let buffer = render_with(&mut app, 40, 16, None, Some(&mut image));
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter().all(|r| !r.contains("valley under")),
+            "the alt text stays out while the picture draws: {rows:?}"
         );
     }
 

@@ -43,7 +43,8 @@ These were deliberate choices. Do not revisit them without a strong reason.
      player, `oink run` in `oink-cli`. In a terminal it draws a full-screen
      page with `ratatui`: prose column, check records and notices, choices,
      and a status bar. It takes keys and mouse clicks and shows the cover
-     through `ratatui-image` (Kitty, iTerm2, Sixel, or Unicode half blocks).
+     through `ratatui-image` (Kitty, iTerm2, Sixel, or alt text on other
+     terminals).
      Pipes, `--choices`, and `--plain` get a plain transcript instead.
      No SDL, no system dependencies.
    - Each player is its own crate with its own binary. Device players go
@@ -122,7 +123,7 @@ oink/
 │   │   ├── markup.rs    # emphasis markup in prose: **bold**, *italic*, _italic_
 │   │   ├── wrap.rs      # word wrap over styled fragments
 │   │   ├── player.rs    # the transcript: stdin lines and scripted picks, --plain
-│   │   ├── picture.rs   # cover, portrait, and scene pictures through ratatui-image
+│   │   ├── picture.rs   # pictures through ratatui-image: protocol probe, --images flag, alt text verdict
 │   │   └── tui/         # the full-screen player (ratatui)
 │   │       ├── mod.rs   # event loop, key and mouse mapping, terminal setup
 │   │       ├── app.rs   # state: page, highlight, scroll, status, panels, actions
@@ -192,12 +193,13 @@ section updated as the single source of truth):
 | `# side: left\|right` | knot | side of the dialog portrait column, default left |
 | `# map: <id>` | knot | active map of the fixed map page (id defined in `ui.maps`) |
 | `# image: <path>` | knot | picture of an `image`-layout scene, relative to the bundle directory |
+| `# alt: <text>` | knot | alt text of the scene picture, drawn when no picture shows (no graphics protocol, `--images text`, or an unreadable file) |
 | `# dice: <id>` | knot | how the player shows the scene's checks: `overlay` opens the dice overlay, anything else or no tag keeps the text line |
 
 The tags configure the whole scene: read them at the top of a knot, and the
 value of the last knot wins when a scene crosses several knots. `oink-core/src/tags.rs`
 parses every key and `Event::Scene` returns `mode`, `speaker`, `mood`,
-`portrait`, `side`, `map`, `image`, and `dice`; `mode` defaults to `prose`. The three
+`portrait`, `side`, `map`, `image`, `alt`, and `dice`; `mode` defaults to `prose`. The three
 layouts are `prose`, `dialog`, and `image`. The terminal player draws the
 scene picture above the prose in `image`, the speaker name and portrait column
 in `dialog` (on the `side`), and the map label with location markers on the
@@ -313,6 +315,10 @@ theme, and deployment.
       half cell, so every terminal, Alacritty included, draws the same crisp
       half blocks with no graphics protocol. `DiceRoll.die` names the die so
       players pick the right shape; transcript runs stay text-only.
+- [x] Terminal player pictures: Kitty, iTerm2, or Sixel through the probe, and
+      alt text on a terminal without a protocol: the `# alt:` tag for the
+      scene picture, the title, the speaker name, and the item name for the
+      rest. `--images auto|text|halfblocks` picks the behavior.
 - [ ] Terminal player extras: a help overlay and a journal of past scenes.
 - [x] Gamebook conversion skill: `.agents/skills/convert-gamebook` turns a
       PDF/EPUB gamebook into a bundle under a user ruleset and playtests it

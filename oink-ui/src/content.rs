@@ -197,6 +197,9 @@ impl Scene {
                 // The device players show checks as text lines, so the dice
                 // mode of the scene is not read here yet.
                 dice: _,
+                // The device players have no protocol fallback yet, so the
+                // alt text of the picture is not read here yet.
+                alt: _,
                 text,
                 choices,
             } => Self {
@@ -969,6 +972,7 @@ mod tests {
                 side: None,
                 map: None,
                 image: None,
+                alt: None,
                 dice: None,
                 text: paragraphs.iter().map(|text| text.to_string()).collect(),
                 choices: choices
@@ -994,6 +998,7 @@ mod tests {
             side: Some("right".to_string()),
             map: Some("valley".to_string()),
             image: Some("art/valley.png".to_string()),
+            alt: Some("the valley under fresh snow".to_string()),
             dice: None,
             text: vec!["Hello.".to_string()],
             choices: Vec::new(),

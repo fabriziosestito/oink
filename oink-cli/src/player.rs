@@ -13,6 +13,7 @@ use ratatui::crossterm::terminal;
 
 use crate::bundle::Bundle;
 use crate::game::{self, THE_END};
+use crate::picture::Images;
 use crate::tui;
 use crate::wrap::wrap_plain;
 
@@ -28,6 +29,9 @@ pub struct Options {
     pub choices: Option<Vec<usize>>,
     /// Print the transcript even in a terminal.
     pub plain: bool,
+    /// How pictures draw in the full-screen player. The transcript never
+    /// draws pictures.
+    pub images: Images,
 }
 
 /// Where picks come from.
@@ -89,7 +93,9 @@ pub fn play(bundle: &Bundle, options: Options, out: &mut dyn Write) -> Result<()
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     let input = match options.choices {
         Some(list) => Input::Scripted(list.into_iter()),
-        None if interactive && !options.plain => return tui::run(bundle, options.seed),
+        None if interactive && !options.plain => {
+            return tui::run(bundle, options.seed, options.images)
+        }
         None => Input::Lines,
     };
     let width = text_width(io::stdout().is_terminal());

@@ -1,13 +1,26 @@
 //! Pictures through ratatui-image: Kitty, iTerm2, or Sixel when the
-//! terminal has one of them, Unicode half blocks otherwise. The cover and
-//! the dialog portraits draw through the same painter.
+//! terminal has one of them. A terminal without a graphics protocol shows
+//! the alt text instead, unless the player asks for the Unicode half
+//! blocks. The cover and the dialog portraits draw through the same painter.
 
 use image::DynamicImage;
 use ratatui::layout::Rect;
 use ratatui::Frame;
-use ratatui_image::picker::Picker;
+use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{Resize, StatefulImage};
+
+/// How the player picks the protocol of the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Images {
+    /// Probe the terminal: a graphics protocol when it has one, the alt
+    /// text otherwise.
+    Auto,
+    /// Never draw pictures: the alt text takes their place.
+    Text,
+    /// Draw every picture as Unicode half blocks, without the probe.
+    Halfblocks,
+}
 
 /// One picture ready to draw.
 pub struct Picture {
@@ -30,27 +43,57 @@ impl Picture {
     }
 }
 
-/// The terminal probe: which graphics protocol the terminal speaks.
+/// The terminal probe: which graphics protocol the terminal speaks, and
+/// whether pictures draw at all.
 pub struct Painter {
     picker: Picker,
+    graphics: bool,
 }
 
 impl Painter {
-    /// Ask the terminal which protocol it speaks. Call once after the
-    /// alternate screen opens and before any event is read: the probe
-    /// writes escape codes and reads the reply.
-    pub fn probe() -> Self {
-        Self {
-            picker: Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks()),
+    /// Decide how pictures draw. `Auto` asks the terminal, and a terminal
+    /// without a graphics protocol falls back to the alt text. `Text`
+    /// forces the alt text, and `Halfblocks` forces half blocks. The
+    /// probe writes escape codes and reads the reply, so call it once
+    /// after the alternate screen opens and before any event is read.
+    pub fn probe(images: Images) -> Self {
+        match images {
+            Images::Text => Self::text(),
+            Images::Halfblocks => Self::halfblocks(),
+            Images::Auto => match Picker::from_query_stdio() {
+                Ok(picker) => {
+                    // ratatui-image answers Halfblocks exactly when the
+                    // terminal found no graphics protocol.
+                    let graphics = picker.protocol_type() != ProtocolType::Halfblocks;
+                    Self { picker, graphics }
+                }
+                Err(_) => Self::text(),
+            },
         }
     }
 
-    /// A painter with the Unicode half-block fallback, for tests.
-    #[cfg(test)]
-    pub(crate) fn halfblocks() -> Self {
+    /// The alt-text painter: no graphics protocol was found, or the player
+    /// asked for text. Production never views a picture through it.
+    fn text() -> Self {
         Self {
             picker: Picker::halfblocks(),
+            graphics: false,
         }
+    }
+
+    /// The half-block painter: every picture draws as Unicode half blocks,
+    /// without a probe.
+    pub fn halfblocks() -> Self {
+        Self {
+            picker: Picker::halfblocks(),
+            graphics: true,
+        }
+    }
+
+    /// Whether the terminal draws pictures through a graphics protocol.
+    /// Without one, the player shows the alt text instead.
+    pub fn graphics(&self) -> bool {
+        self.graphics
     }
 
     /// Prepare `picture` for drawing.
@@ -78,5 +121,11 @@ mod tests {
         terminal
             .draw(|frame| picture.render(frame, ratatui::layout::Rect::new(0, 0, 10, 6)))
             .unwrap();
+    }
+
+    #[test]
+    fn the_text_choice_never_draws_and_halfblocks_always_draws() {
+        assert!(!Painter::probe(Images::Text).graphics());
+        assert!(Painter::halfblocks().graphics());
     }
 }

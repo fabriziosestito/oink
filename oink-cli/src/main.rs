@@ -15,6 +15,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 
 use bundle::Bundle;
+use picture::Images;
 use player::Options;
 
 #[derive(Parser)]
@@ -49,6 +50,12 @@ struct RunArgs {
     /// Print the transcript instead of the full-screen player.
     #[arg(long)]
     plain: bool,
+    /// How pictures draw in the full-screen player: auto probes the
+    /// terminal and shows the alt text when it has no graphics protocol,
+    /// text always shows the alt text, and halfblocks draws every picture
+    /// as Unicode half blocks. The transcript never draws pictures.
+    #[arg(long, value_enum, default_value_t = Images::Auto)]
+    images: Images,
 }
 
 fn main() -> ExitCode {
@@ -80,6 +87,7 @@ fn run(args: RunArgs) -> Result<(), Box<dyn Error>> {
         seed: args.seed,
         choices,
         plain: args.plain,
+        images: args.images,
     };
     player::play(&bundle, options, &mut std::io::stdout())
 }

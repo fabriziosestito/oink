@@ -98,8 +98,9 @@ The style applies to the prose of the scene. The values are `normal`, `bold`,
 `italic`, and `dim`. The default is `normal`.
 
 A character without a portrait file, or with a file that does not read, draws
-with the name only. An id that is not in the block falls back to the raw id as
-the display name.
+with the name only. A terminal without a graphics protocol draws the name
+only too, and shows the alt text of a scene picture in its place. An id that
+is not in the block falls back to the raw id as the display name.
 
 ## Maps
 

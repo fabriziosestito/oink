@@ -151,6 +151,10 @@ pub struct Page {
     /// The scene picture, from the `# image: <file>` tag, relative to the
     /// bundle directory. Only the `image` layout draws it.
     pub image: Option<String>,
+    /// The alt text of the scene picture, from the `# alt: <text>` tag.
+    /// The view draws it as a bracketed line when no picture sits above
+    /// the prose.
+    pub alt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -931,7 +935,7 @@ impl App {
             self.log.push(change_notice.text.clone());
         }
         self.panel_stale = true;
-        let (mode, speaker, mood, portrait_tag, side, map, image, dice, text, choices, screen) =
+        let (mode, speaker, mood, portrait_tag, side, map, image, alt, dice, text, choices, screen) =
             match event {
                 Event::Scene {
                     mode,
@@ -941,6 +945,7 @@ impl App {
                     side,
                     map,
                     image,
+                    alt,
                     dice,
                     text,
                     choices,
@@ -952,6 +957,7 @@ impl App {
                     side,
                     map,
                     image,
+                    alt,
                     dice,
                     text,
                     choices,
@@ -959,6 +965,7 @@ impl App {
                 ),
                 Event::TheEnd { text, dice, .. } => (
                     DEFAULT_MODE.to_string(),
+                    None,
                     None,
                     None,
                     None,
@@ -1009,6 +1016,7 @@ impl App {
             side,
             style,
             image,
+            alt,
         };
         self.top_status = status(&self.engine, &self.top_bar.stats);
         self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
@@ -1276,6 +1284,7 @@ Inside.
 === crossroads ===
 # mode: image
 # image: art/valley.png
+# alt: the valley under fresh snow
 # map: valley
 # portrait: keeper
 Two ways down.
@@ -1528,6 +1537,16 @@ Two ways down.
         assert!(!app.quit);
         app.update(Action::Confirm).unwrap();
         assert!(app.quit);
+    }
+
+    #[test]
+    fn the_alt_tag_names_the_scene_picture() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.page.mode, "image");
+        assert_eq!(app.page.alt.as_deref(), Some("the valley under fresh snow"));
     }
 
     #[test]

@@ -142,6 +142,7 @@ The guard leans on the wall.
 === watchtower ===
 # mode: image
 # image: art/watchtower.png
+# alt: the watchtower over the pass
 The watchtower leans over the pass.
 + [Look out]
     -> END
@@ -161,6 +162,7 @@ value does not overwrite a previous value.
 | `side: <left\|right>` | Places the dialog portrait column on one side of the prose. The default is `left`. |
 | `map: <id>` | Sets the active map of the fixed map page. The player resolves the id against `ui.maps`. |
 | `image: <path>` | Shows the picture of an `image`-layout scene. The path is relative to the bundle directory. |
+| `alt: <text>` | Names the scene picture. A player that cannot draw the picture shows the text in its place. |
 | `dice: <id>` | Selects how the player shows the checks of the scene. `overlay` draws the dice overlay; any other id, or no tag, draws the text line. |
 
 The three layouts differ in what they draw:
@@ -171,7 +173,7 @@ The three layouts differ in what they draw:
   `side` tag picks the column side. The `mood` tag picks the portrait and the
   prose style.
 - `image` draws the scene picture above the prose. The prose is the
-  description of the picture.
+  description of the picture. The `alt` tag names the picture.
 
 The map is not a layout. The `map` tag sets the active map that the fixed map
 page shows. See [UI configuration](ui.md#fixed-pages-and-modes). The map page
@@ -185,10 +187,21 @@ portrait variant keeps the base portrait and the `normal` style.
 
 The `image` tag takes a file path, not an id, so a scene picture needs no
 entry in `config.yaml`. The file can be a PNG, a PGM, or a PPM. A missing or
-unreadable file draws no picture and prints one warning to stderr. The player
-then falls back to the `prose` layout. The terminal player draws the picture
-above the prose. A window too short for a picture keeps all the rows for the
-text.
+unreadable file draws no picture and shows one warning in the status bar. The
+player then falls back to the `prose` layout. The terminal player draws the
+picture above the prose. A window too short for a picture keeps all the rows
+for the text.
+
+The terminal player asks the terminal how it draws pictures. A terminal with
+the Kitty, iTerm2, or Sixel graphics protocol draws the file through it. A
+terminal without one shows the alt text instead: a dim line in brackets, for
+example `[ the watchtower over the pass ]`, where the picture would sit. The
+`--images text` flag forces the alt text on every terminal, and
+`--images halfblocks` draws every picture as Unicode half blocks.
+A scene without an `alt` tag falls back to the `prose` layout with no marker.
+A terminal without a graphics protocol skips the cover, the portraits, and the
+item pictures too: the game title, the speaker name, and the item name take
+their places.
 
 The `dice` tag applies to the checks that roll while the scene runs, even
 when the roll sits in the body of the choice that leads into the scene. Put
