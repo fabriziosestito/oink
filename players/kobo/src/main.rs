@@ -13,7 +13,8 @@ use std::process::ExitCode;
 
 use kobo_sdk::prelude::*;
 use kobo_sdk::{
-    action_id, BannerLevel, DisplayMetrics, ShelfDownload, ShelfProgress, StoreError, StoreResult,
+    action_id, BannerLevel, Context, DisplayMetrics, PictureHandle, ShelfDownload, ShelfProgress,
+    StoreError, StoreResult, TilePicture,
 };
 use oink_bundle::Archive;
 
@@ -103,6 +104,10 @@ pub struct App {
     pub menu_note: Option<String>,
     pub panel: Panel,
     pub panel_page: usize,
+    /// Decoded scene pictures, by archive path.
+    pub pictures: std::collections::BTreeMap<String, TilePicture>,
+    /// The next picture handle to hand out.
+    next_picture: u32,
     download: Option<ShelfDownload>,
     /// The bundle to fetch again when the reader taps Try again.
     retry: Option<String>,
@@ -123,6 +128,8 @@ impl Default for App {
             menu_note: None,
             panel: Panel::Sheet,
             panel_page: 0,
+            pictures: std::collections::BTreeMap::new(),
+            next_picture: 1,
             download: None,
             retry: None,
             seed: None,
@@ -143,7 +150,7 @@ impl App {
 
     fn open_demo(&mut self, context: &mut Context) {
         match Archive::decode(DEMO) {
-            Ok(archive) => self.start_story(context, &archive, DEMO_SOURCE),
+            Ok(archive) => self.start_story(context, archive, DEMO_SOURCE),
             Err(error) => self.fail(context, format!("the demo does not decode: {error}")),
         }
     }
@@ -159,7 +166,8 @@ impl App {
         self.show(context);
     }
 
-    fn start_story(&mut self, context: &mut Context, archive: &Archive, source: &str) {
+    fn start_story(&mut self, context: &mut Context, archive: Archive, source: &str) {
+        self.pictures.clear();
         match Story::open(archive, source, self.seed) {
             Ok(mut story) => {
                 if let Some(save) = self.pending_save.take() {
@@ -189,6 +197,62 @@ impl App {
 
     // ---- moving around ----------------------------------------------------
 
+    /// Decode and hand over the picture the scene names, once.
+    ///
+    /// A picture costs a decode, a scale, and a transfer, so it is decoded
+    /// when the scene first asks for it and kept for the scenes that repeat
+    /// it. The handle lives until another bundle opens.
+    pub fn prepare_picture(&mut self, context: &mut Context) {
+        if !matches!(self.view, View::Reading) {
+            return;
+        }
+        let Some(story) = &self.story else { return };
+        let Some(name) = story.scene_image() else {
+            return;
+        };
+        if self.pictures.contains_key(name) {
+            return;
+        }
+        let Some(bytes) = story.images.get(name) else {
+            return;
+        };
+        let metrics = context.metrics();
+        let width = u32::try_from(metrics.readable_width().max(1)).unwrap_or(1);
+        let height = u32::try_from(metrics.tenth_mm(view::IMAGE_TENTHS_MM).max(1)).unwrap_or(1);
+        let prepared = kobo_image::decode(bytes).and_then(|picture| {
+            picture
+                .prepare(width, height, kobo_image::FitMode::Contain)
+                .map(|fitted| (fitted.width(), fitted.height(), fitted.into_grey()))
+        });
+        match prepared {
+            Ok((width, height, grey)) => {
+                let handle = PictureHandle(self.next_picture);
+                self.next_picture = self.next_picture.saturating_add(1);
+                if let Some(tile) = context.put_picture(handle, width, height, grey) {
+                    self.pictures.insert(name.to_owned(), tile);
+                } else {
+                    self.notice = Some((
+                        BannerLevel::Error,
+                        format!("the picture {name} is too large to show"),
+                    ));
+                }
+            }
+            Err(error) => {
+                self.notice = Some((
+                    BannerLevel::Error,
+                    format!("the picture {name} does not decode: {error}"),
+                ));
+            }
+        }
+    }
+
+    /// The picture of the current scene, when one is ready.
+    pub fn picture(&self) -> Option<&TilePicture> {
+        let story = self.story.as_ref()?;
+        let name = story.scene_image()?;
+        self.pictures.get(name)
+    }
+
     fn choose(&mut self, context: &mut Context, index: usize) {
         let Some(story) = &mut self.story else { return };
         if let Err(error) = story.choose(index) {
@@ -215,20 +279,9 @@ impl App {
     fn pages_of(&self, metrics: DisplayMetrics, story: &Story) -> usize {
         if let View::Panel(panel) = self.view {
             let blocks = view::panel_blocks(story, panel);
-            return pages::paginate(metrics, &blocks, true, 0).len().max(1);
+            return pages::paginate(metrics, &blocks, true, 0, 0).len().max(1);
         }
-        let rows = view::choice_rows(&story.choice_texts());
-        let reserve = if rows.is_empty() {
-            0
-        } else {
-            view::block_height(
-                metrics,
-                &kobo_sdk::ScreenBuilder::new("measure").rows(rows).build(),
-            )
-        };
-        pages::paginate(metrics, &story.blocks, true, reserve)
-            .len()
-            .max(1)
+        view::reading_pages(self, metrics, story).len().max(1)
     }
 
     fn open_panel(&mut self, context: &mut Context, panel: Panel) {
@@ -458,7 +511,7 @@ impl KoboApp for App {
                     }
                 };
                 match Archive::decode(&text) {
-                    Ok(archive) => self.start_story(context, &archive, name),
+                    Ok(archive) => self.start_story(context, archive, name),
                     Err(error) => {
                         self.retry = Some(name.to_owned());
                         self.fail(context, format!("{name}: {error}"));

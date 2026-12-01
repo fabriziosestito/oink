@@ -235,7 +235,7 @@ fn the_autosave_restores_the_last_bundle() {
     // last bundle was the demo, and then hands over an autosave.
     let archive =
         oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
-    let story = crate::story::Story::open(&archive, "demo", Some(7)).expect("demo opens");
+    let story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
     let snapshot = story.snapshot().expect("the demo saves");
 
     let mut harness = Harness::new();
@@ -284,7 +284,7 @@ fn each_slot_action_writes_its_own_slot() {
 fn the_demo_reaches_the_end_and_the_ending_fits() {
     let archive =
         oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
-    let mut story = crate::story::Story::open(&archive, "demo", Some(7)).expect("demo opens");
+    let mut story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
     // First choices only: the demo plays to an ending this way, as the CLI's
     // own tests show.
     for _ in 0..200 {
@@ -314,4 +314,62 @@ fn the_demo_reaches_the_end_and_the_ending_fits() {
         .expect("the ending screen is set");
     let issues = screen.validate(&CLARA_BW_METRICS);
     assert!(issues.is_empty(), "the ending does not fit: {issues:?}");
+}
+
+/// The app at the first scene of the demo that names a picture.
+fn image_scene() -> App {
+    let archive =
+        oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
+    let mut story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
+    for _ in 0..40 {
+        if story.scene_image().is_some() {
+            break;
+        }
+        if story.choose(0).is_err() {
+            break;
+        }
+    }
+    assert!(
+        story.scene_image().is_some(),
+        "the demo has a scene with a picture"
+    );
+    App {
+        view: crate::View::Reading,
+        story: Some(story),
+        ..App::default()
+    }
+}
+
+#[test]
+fn a_scene_picture_is_decoded_and_drawn() {
+    let app = image_scene();
+    let name = app
+        .story
+        .as_ref()
+        .and_then(|story| story.scene_image())
+        .expect("a picture")
+        .to_owned();
+    let mut runner = AppRunner::new(app);
+    let started = std::time::Instant::now();
+    let commands = runner.start();
+    let elapsed = started.elapsed();
+    let screen = commands
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::SetScreen(screen) => Some(screen.clone()),
+            _ => None,
+        })
+        .expect("the reading screen is set");
+    let issues = screen.validate(&CLARA_BW_METRICS);
+    assert!(issues.is_empty(), "the picture page fits: {issues:?}");
+    let debug = format!("{screen:?}");
+    assert!(
+        debug.contains("PictureHandle(1)"),
+        "the picture is on the page: {debug}"
+    );
+    assert!(
+        elapsed < kobo_sdk::CALLBACK_DEADLINE,
+        "decoding {name} and drawing the page took {elapsed:?}"
+    );
 }

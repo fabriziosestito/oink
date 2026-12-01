@@ -15,6 +15,7 @@ use crate::{App, Panel, View, DEMO_LABEL, SLOTS};
 impl App {
     /// Build the screen for the current state and hand it to the runtime.
     pub fn show(&mut self, context: &mut Context) {
+        self.prepare_picture(context);
         let screen = self.screen(context);
         context.set_screen(screen);
     }
@@ -124,15 +125,7 @@ impl App {
         let metrics = context.metrics();
         let choices = story.choice_texts();
         let rows = choice_rows(&choices);
-        let reserve = if rows.is_empty() {
-            0
-        } else {
-            block_height(
-                metrics,
-                &ScreenBuilder::new("measure").rows(rows.clone()).build(),
-            )
-        };
-        let pages = pages::paginate(metrics, &story.blocks, true, reserve);
+        let pages = reading_pages(self, metrics, story);
         let page = story.page.min(pages.len().saturating_sub(1));
         let last = page + 1 >= pages.len();
 
@@ -140,6 +133,13 @@ impl App {
             .top_bar(self.title_line(story))
             .reading(true)
             .owns_back(true);
+        // The picture stands above the first page only: the pages after it
+        // are the rest of the scene's words, with the picture's room back.
+        if page == 0 {
+            if let Some(picture) = self.picture() {
+                builder = builder.picture(*picture, IMAGE_MM);
+            }
+        }
         for block in pages.get(page).map(Vec::as_slice).unwrap_or(&[]) {
             builder = builder.rich_text(&block.text, block.spans.clone(), Block::presentation());
         }
@@ -176,7 +176,7 @@ impl App {
         );
         let mut blocks = story.blocks.clone();
         blocks.push(Block::plain(crate::story::THE_END_LINE));
-        let pages = pages::paginate(metrics, &blocks, true, reserve);
+        let pages = pages::paginate(metrics, &blocks, true, 0, reserve);
         let page = story.page.min(pages.len().saturating_sub(1));
         // The runtime draws Back, so the ending has no button of its own with
         // the same meaning.
@@ -206,7 +206,7 @@ impl App {
         };
         let blocks = panel_blocks(story, panel);
         let headings: Vec<String> = panel_headings(story, panel);
-        let pages = pages::paginate(context.metrics(), &blocks, true, 0);
+        let pages = pages::paginate(context.metrics(), &blocks, true, 0, 0);
         let page = self.panel_page.min(pages.len().saturating_sub(1));
         let mut builder = ScreenBuilder::new("panel")
             .top_bar(panel.label())
@@ -343,6 +343,45 @@ fn panel_headings(story: &Story, panel: Panel) -> Vec<String> {
         .filter(|line| line.heading)
         .map(|line| line.text)
         .collect()
+}
+
+/// The tallest a scene picture may be, in whole millimetres.
+pub const IMAGE_MM: u16 = 50;
+/// The same height in tenths of a millimetre, for the metrics.
+pub const IMAGE_TENTHS_MM: i32 = IMAGE_MM as i32 * 10;
+
+/// The pages of the current reading screen.
+///
+/// One function builds them, so the page count the app keeps and the page it
+/// draws can never disagree. The choice rows and the picture take their space
+/// off the prose before it is measured.
+pub fn reading_pages(app: &App, metrics: DisplayMetrics, story: &Story) -> Vec<Vec<Block>> {
+    let rows = choice_rows(&story.choice_texts());
+    let mut blocks = story.blocks.clone();
+    let mut first_page = 0;
+    match app.picture() {
+        Some(picture) => {
+            first_page = block_height(
+                metrics,
+                &ScreenBuilder::new("measure")
+                    .picture(*picture, IMAGE_MM)
+                    .build(),
+            );
+        }
+        // A scene with a picture the player cannot show keeps its words: the
+        // `# alt:` text stands where the picture would be.
+        None => {
+            if let Some(alt) = &story.scene.alt {
+                blocks.insert(0, Block::plain(format!("[ {alt} ]")));
+            }
+        }
+    }
+    let reserve = if rows.is_empty() {
+        0
+    } else {
+        block_height(metrics, &ScreenBuilder::new("measure").rows(rows).build())
+    };
+    pages::paginate(metrics, &blocks, true, first_page, reserve)
 }
 
 /// What a fixed page shows, in one line.
