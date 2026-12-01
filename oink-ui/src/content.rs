@@ -157,6 +157,10 @@ pub struct Scene {
     /// The picture's description, from the `# alt: <text>` tag. A player
     /// that cannot draw the picture shows this text instead.
     pub alt: Option<String>,
+    /// How the player shows the scene's checks, from the `# dice: <id>` tag.
+    /// `overlay` asks for the dice pictures; anything else, or no tag, keeps
+    /// the text line.
+    pub dice: Option<String>,
     /// Prose paragraphs, each parsed into emphasis runs.
     pub paragraphs: Vec<Vec<Run>>,
     /// Checks made since the previous step.
@@ -178,6 +182,7 @@ impl Default for Scene {
             map: None,
             image: None,
             alt: None,
+            dice: None,
             paragraphs: Vec::new(),
             checks: Vec::new(),
             choices: Vec::new(),
@@ -198,10 +203,8 @@ impl Scene {
                 side,
                 map,
                 image,
-                // The device players show checks as text lines, so the dice
-                // mode of the scene is not read here yet.
-                dice: _,
                 alt,
+                dice,
                 text,
                 choices,
             } => Self {
@@ -213,6 +216,7 @@ impl Scene {
                 map: map.clone(),
                 image: image.clone(),
                 alt: alt.clone(),
+                dice: dice.clone(),
                 paragraphs: text
                     .iter()
                     .map(|paragraph| markup::parse(paragraph))
