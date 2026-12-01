@@ -239,12 +239,13 @@ fn draw_cover(
     frame.render_widget(Paragraph::new(Text::from(lines)), caption);
 }
 
-/// The dice overlay: one generated picture per rolled die with the rolled
-/// number stamped in, the total, and the outcome word in its color. Each
-/// picture is terminal pixel art: the art is exactly the size of its cells,
-/// one pixel per half cell, so it stays legible on every terminal, Alacritty
-/// included, with no graphics protocol. The scene waits under the overlay
-/// and shows when the queue runs empty.
+/// The dice overlay: one picture per rolled die with the rolled face
+/// showing, the total, and the outcome word in its color. The real face
+/// photos draw through the terminal's graphics protocol when it has one;
+/// dice without photos draw as terminal pixel art, one pixel per half
+/// cell, so they stay legible on every terminal, Alacritty included, with
+/// no graphics protocol. The scene waits under the overlay and shows when
+/// the queue runs empty.
 fn draw_dice(frame: &mut Frame, column: Rect, app: &App, theme: &Theme, dice: &mut DiceArt) {
     let Some(check) = app.dice_check() else {
         return;
@@ -279,8 +280,10 @@ fn draw_dice(frame: &mut Frame, column: Rect, app: &App, theme: &Theme, dice: &m
         ..column
     };
     for (index, area) in dice::dice_areas(rolled, dice_area).into_iter().enumerate() {
-        if let Some(art) = dice.image(rolled, index) {
-            dice::paint(frame, area, art);
+        match dice.image(rolled, index) {
+            Some(dice::DieArt::Photo(picture)) => picture.render(frame, area),
+            Some(dice::DieArt::Generated(art)) => dice::paint(frame, area, art),
+            None => {}
         }
     }
     let text_area = Rect {
@@ -646,7 +649,7 @@ mod tests {
     fn render_with(app: &mut App, width: u16, height: u16, portrait: Art, image: Art) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let theme = Theme::colored();
-        let mut dice = DiceArt::new();
+        let mut dice = DiceArt::new(crate::picture::Painter::halfblocks());
         terminal
             .draw(|frame| draw(frame, app, &theme, None, portrait, image, &mut dice))
             .unwrap();
@@ -1042,6 +1045,42 @@ mod tests {
         );
         let outcome = check.outcome.replace('_', " ");
         assert!(rows.iter().any(|row| row.trim() == outcome), "{rows:?}");
+    }
+
+    #[test]
+    fn text_mode_keeps_the_generated_dice_art() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        let check = app.dice_check().unwrap().clone();
+        let rolled = check.dice.clone().expect("the check rolled dice");
+        let mut terminal = Terminal::new(TestBackend::new(40, 16)).unwrap();
+        let theme = Theme::colored();
+        let mut dice = DiceArt::new(crate::picture::Painter::probe(crate::picture::Images::Text));
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &mut app,
+                    &theme,
+                    None,
+                    Art::Missing,
+                    Art::Missing,
+                    &mut dice,
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains('▀') || row.contains('▄')),
+            "the generated art draws without a graphics protocol: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(&format!("total {}", rolled.total))),
+            "{rows:?}"
+        );
     }
 
     #[test]

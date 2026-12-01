@@ -304,17 +304,23 @@ theme, and deployment.
 - [x] Scene and item pictures: `# image: <path>` on a knot and `image:` on an
       item in `rulebook.yaml`, both relative to the bundle directory.
 - [x] Dice overlay: after each active check in a scene tagged
-      `# dice: overlay` the terminal player draws one generated picture per
-      rolled die (d2 coin to d20 hexagon, d% as a tens and units pair) with
-      the rolled number stamped in, the total, and the outcome word; any key
+      `# dice: overlay` the terminal player draws one picture per
+      rolled die (d% as a tens and units pair) with the rolled face
+      showing, the total, and the outcome word; any key
       or click closes it. The overlay replaces the check text line for
       those rolls: the page draws no line for them, while passive checks
       keep theirs. A scene without the tag keeps the text line only,
-      the behavior before the overlay. Each picture is terminal
-      pixel art: the art is exactly the size of its cells, one pixel per
-      half cell, so every terminal, Alacritty included, draws the same crisp
-      half blocks with no graphics protocol. `DiceRoll.die` names the die so
-      players pick the right shape; transcript runs stay text-only.
+      the behavior before the overlay. The real face photos ship embedded
+      in the `oink-cli` binary (`oink-cli/assets/dice/`) and draw through
+      the terminal's graphics protocol; the d6, d10, d20, and the
+      percentile pair have photos today, and adding a kind means adding
+      files plus the manifest arm in `oink-cli/src/tui/faces.rs`. Dice
+      without photos, a terminal without a graphics protocol, and
+      `--images text` draw the generated terminal pixel art instead: the
+      art is exactly the size of its cells, one pixel per half cell, so
+      every terminal, Alacritty included, draws the same crisp half
+      blocks. `DiceRoll.die` names the die so players pick the right
+      face; transcript runs stay text-only.
 - [x] Terminal player pictures: Kitty, iTerm2, or Sixel through the probe, and
       alt text on a terminal without a protocol: the `# alt:` tag for the
       scene picture, the title, the speaker name, and the item name for the

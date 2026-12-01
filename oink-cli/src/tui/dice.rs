@@ -1,9 +1,11 @@
-//! Dice pictures for the check overlay: one generated image per die kind,
-//! with the rolled number stamped into the picture. A picture is drawn as
-//! Unicode half blocks, one art pixel per half cell, so every terminal,
-//! Alacritty included, shows the same crisp pixel art without a graphics
-//! protocol. Dropped dice stamp in a lighter gray, like the parentheses in
-//! the check line.
+//! Dice pictures for the check overlay: one picture per die kind, with the
+//! rolled number stamped into the picture. The real face photos ship
+//! embedded in the binary and draw through the terminal's graphics
+//! protocol (`faces`); everything else draws as Unicode half blocks, one
+//! art pixel per half cell, so every terminal, Alacritty included, shows
+//! the same crisp pixel art without a graphics protocol. Dropped dice
+//! stamp in a lighter gray, like the parentheses in the check line, and
+//! their photos wash out toward the same gray.
 
 use std::collections::HashMap;
 
@@ -12,6 +14,9 @@ use oink_core::oink_rulebook::{DiceRoll, Die, RollKind};
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::Frame;
+
+use super::faces;
+use crate::picture::{Painter, Picture};
 
 /// Cells one die picture takes, width.
 pub const DIE_CELLS: u16 = 16;
@@ -90,34 +95,88 @@ pub fn die_image(die: Die, number: &str, kept: bool) -> RgbImage {
     canvas
 }
 
-/// The dice pictures of a session, built once per face on first use and
-/// reused for every later roll of the same face.
-#[derive(Default)]
+/// How one die of a roll draws: the real face photo through the painter,
+/// or the generated half-block art where no photos ship.
+pub enum DieArt<'a> {
+    /// A real face photo, decoded once per face and drawn through the
+    /// painter.
+    Photo(&'a mut Picture),
+    /// The generated half-block art, for dice whose photos are not in the
+    /// manifest.
+    Generated(&'a RgbImage),
+}
+
+/// The key of a photo in the cache. `slot` separates the two dice of a
+/// percentile pair, which can roll the same face.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PhotoKey {
+    die: Die,
+    slot: u8,
+    face: u16,
+    kept: bool,
+}
+
+/// The dice pictures of a session: the real face photos through the
+/// painter where the art ships, the generated half-block art everywhere
+/// else, built once per face on first use and reused for every later roll.
 pub struct DiceArt {
-    cache: HashMap<(Die, String, bool), RgbImage>,
+    painter: Painter,
+    photos: HashMap<PhotoKey, Picture>,
+    generated: HashMap<(Die, String, bool), RgbImage>,
 }
 
 impl DiceArt {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(painter: Painter) -> Self {
+        Self {
+            painter,
+            photos: HashMap::new(),
+            generated: HashMap::new(),
+        }
     }
 
-    /// The picture of die `index` of `roll`, ready to draw. The first die
-    /// of a percentile pair stamps its tens value, the second its digit.
-    pub fn image(&mut self, roll: &DiceRoll, index: usize) -> Option<&RgbImage> {
+    /// The picture of die `index` of `roll`, ready to draw. A photo face
+    /// wins when the terminal draws pictures and the manifest ships the
+    /// kind; the first die of a percentile pair carries its tens value, the
+    /// second its digit.
+    pub fn image(&mut self, roll: &DiceRoll, index: usize) -> Option<DieArt<'_>> {
         let face = *roll.dice.get(index)?;
         let kept = *roll.kept.get(index)?;
+        if self.painter.graphics() {
+            let slot = match roll.kind {
+                RollKind::Percentile => u8::try_from(index).unwrap_or(u8::MAX),
+                RollKind::Sum => 0,
+            };
+            let key = PhotoKey {
+                die: roll.die,
+                slot,
+                face,
+                kept,
+            };
+            if !self.photos.contains_key(&key) {
+                let art = faces::bytes(roll.kind, roll.die, index, face)
+                    .and_then(|bytes| faces::picture(bytes, kept))
+                    .map(|picture| self.painter.view(picture));
+                if let Some(picture) = art {
+                    self.photos.insert(key, picture);
+                }
+            }
+            if let Some(picture) = self.photos.get_mut(&key) {
+                return Some(DieArt::Photo(picture));
+            }
+        }
+        // The generated fallback: dice whose photos are not in the
+        // manifest, or a terminal in text mode.
         let number = match roll.kind {
             RollKind::Percentile if index == 0 => format!("{:02}", u32::from(face) * 10),
             RollKind::Percentile => face.to_string(),
             RollKind::Sum => face.to_string(),
         };
         let key = (roll.die, number.clone(), kept);
-        Some(
-            self.cache
-                .entry(key)
-                .or_insert_with(|| die_image(roll.die, &number, kept)),
-        )
+        let entry = self
+            .generated
+            .entry(key)
+            .or_insert_with(|| die_image(roll.die, &number, kept));
+        Some(DieArt::Generated(entry))
     }
 }
 
@@ -267,6 +326,7 @@ fn stamp(canvas: &mut RgbImage, number: &str, at: Point, ink: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::picture::{Images, Painter};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -396,8 +456,8 @@ mod tests {
     }
 
     #[test]
-    fn percentile_dice_stamp_two_different_numbers() {
-        let mut art = DiceArt::new();
+    fn percentile_dice_show_two_different_photos() {
+        let mut art = DiceArt::new(Painter::halfblocks());
         let rolled = DiceRoll {
             kind: RollKind::Percentile,
             die: Die::Percentile,
@@ -405,13 +465,38 @@ mod tests {
             kept: vec![true, true],
             total: 33,
         };
-        assert!(art.image(&rolled, 0).is_some());
-        assert!(art.image(&rolled, 1).is_some());
+        assert!(matches!(art.image(&rolled, 0), Some(DieArt::Photo(_))));
+        assert!(matches!(art.image(&rolled, 1), Some(DieArt::Photo(_))));
         assert_eq!(
-            art.cache.len(),
+            art.photos.len(),
             2,
             "tens 30 and units 3 are different pictures"
         );
         assert!(art.image(&rolled, 2).is_none(), "no third die exists");
+    }
+
+    #[test]
+    fn a_dropped_die_uses_its_own_photo() {
+        let mut art = DiceArt::new(Painter::halfblocks());
+        let rolled = roll(Die::D6, vec![3, 3], vec![true, false]);
+        assert!(matches!(art.image(&rolled, 0), Some(DieArt::Photo(_))));
+        assert!(matches!(art.image(&rolled, 1), Some(DieArt::Photo(_))));
+        assert_eq!(art.photos.len(), 2, "kept and dropped do not share a photo");
+    }
+
+    #[test]
+    fn dice_without_photos_fall_back_to_the_generated_art() {
+        let mut art = DiceArt::new(Painter::halfblocks());
+        let rolled = roll(Die::D12, vec![4], vec![true]);
+        assert!(matches!(art.image(&rolled, 0), Some(DieArt::Generated(_))));
+        assert!(art.photos.is_empty(), "no photo was cached");
+    }
+
+    #[test]
+    fn text_mode_keeps_the_generated_art() {
+        let mut art = DiceArt::new(Painter::probe(Images::Text));
+        let rolled = roll(Die::D6, vec![3], vec![true]);
+        assert!(matches!(art.image(&rolled, 0), Some(DieArt::Generated(_))));
+        assert!(art.photos.is_empty(), "text mode requests no photo");
     }
 }

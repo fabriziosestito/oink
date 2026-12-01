@@ -164,7 +164,16 @@ each die and format each breakdown entry separately.
 
 The terminal player draws the check line for every check of a scene without
 the `# dice: overlay` tag. A scene with the tag shows its active checks only
-as the dice overlay: one generated picture per rolled die and the outcome
-word, closed by any key or click. The page draws no check line for those
-rolls. Passive checks have no dice, so they keep their text line in a tagged
-scene too. See the [scene tags](ink-api.md#scene-tags).
+as the dice overlay: one picture per rolled die, the total, and the outcome
+word, closed by any key or click. The player ships the face photos of the
+d6, the d10, and the d20 inside the binary, and draws the photo of the
+rolled face. A percentile pair uses the d10 art: the tens face from `00` to
+`90`, the units face from `0` to `9`. A die kind without photos yet draws
+as generated half-block pixel art, one pixel per half cell, so it stays
+legible on every terminal, Alacritty included. A terminal without a
+graphics protocol, and `--images text`, keeps the generated art for every
+die. `--images halfblocks` redraws the photos as half blocks. Dropped dice
+wash out toward the paper gray, like the parentheses in the check line.
+The page draws no check line for those rolls. Passive checks have no dice,
+so they keep their text line in a tagged scene too. See the [scene
+tags](ink-api.md#scene-tags).
