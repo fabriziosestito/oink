@@ -11,8 +11,9 @@ and how to play.
 
 ## What you need
 
-- A supported Kobo. The player is tested on the Clara BW. Other models that
-  Cobalt supports also work and show an untested-device notice.
+- A supported Kobo. The player runs on a Libra 2 with firmware 4.38.23852 and
+  is checked on the Clara BW panel in the simulator. Other models that Cobalt
+  supports also work and show an untested-device notice.
 - Firmware older than 5.x. Cobalt refuses firmware 5.x.
 - A computer with Rust, and a Cobalt checkout beside this one (see
   [Build the player from source](#build-the-player-from-source)).

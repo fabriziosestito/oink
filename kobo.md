@@ -36,7 +36,7 @@ State of the work at handover:
 
 What is not done, and why:
 
-1. The device build is done and verified on this machine: zig supplies the
+1. The device build is done, installed, and running on the reader: zig supplies the
    ARM C compiler, `RUSTUP_TOOLCHAIN=stable` supplies the compiler that
    bladeink needs, and `kobo package` produced a 30 MB `KoboRoot.tgz` whose
    `bin/kobo-oink` is a static ARMv7 executable. `make kobo-build` was the
@@ -426,8 +426,11 @@ a load, and a failed-write retry.
 
 ### M4: the owner's Kobo
 
-Status: the package was built, copied to the Libra 2, and verified byte for
-byte on the drive; the reader was rebooted to install it. The route is
+Status: done. The package was built, copied to the Libra 2 (firmware
+4.38.23852), verified byte for byte on the drive, and installed by a reboot.
+The owner reports oink running on the e-ink panel, with the demo playing.
+The route is automated now: `make kobo-install VOLUME=<mount>` builds and
+copies, and `install-package.sh` refuses a drive that is not really mounted. The route is
 automated now: `make kobo-install VOLUME=<mount>` builds and copies, and
 `install-package.sh` refuses a drive that is not really mounted. The package
 is reproducible: two builds produced the same SHA-256:
