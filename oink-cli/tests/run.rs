@@ -80,6 +80,7 @@ fn the_demo_images_load() {
         "art/cleaver.pgm",
         "art/keeper.pgm",
         "art/keeper-calm.pgm",
+        "art/lantern.pgm",
         "art/pass.pgm",
         "art/ravine.pgm",
         "art/rope.pgm",
