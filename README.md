@@ -33,7 +33,7 @@ rulebook, the YAML format, checks, and the engine API.
   runs on Linux, Windows, macOS, iOS, and Android.
 ## 🚧 Coming soon
 
-- 📟 [M5Paper](https://docs.m5stack.com/en/core/m5paper) firmware first, then
+- 📟 [M5Paper](https://docs.m5stack.com/en/core/m5paper) firmware, then
   more e-ink devices.
 - 🧩 Presentation layouts: prose, dialog, and image scenes chosen by story tags, and a fixed map page.
 - 💾 Bookmarks: save and load your place in the story.
@@ -67,6 +67,13 @@ machine with hot reload.
 The `convert-gamebook` skill converts an existing PDF or EPUB gamebook into
 a playable bundle under your ruleset, then playtests it with the CLI. See
 [Convert a gamebook](docs/converting.md).
+
+## 📟 Kobo
+
+oink also runs on a Kobo e-reader through [Cobalt](https://bandarlabs.github.io/Cobalt/),
+a runtime for Kobo devices. The player lives in `players/kobo`, and the demo
+story is built in. See [Play on a Kobo](docs/kobo.md) to build it and to send
+a game to the reader.
 
 ## 📜 License
 

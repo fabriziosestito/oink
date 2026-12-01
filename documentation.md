@@ -9,6 +9,7 @@ Start with the [documentation index](docs/index.md).
 - [Ink API](docs/reference/ink-api.md)
 - [UI configuration](docs/reference/ui.md)
 - [Convert a gamebook](docs/converting.md)
+- [Play on a Kobo](docs/kobo.md)
 - [Rust API](docs/reference/rust-api.md)
 - [Architecture](docs/architecture.md)
 - [Writing docs](docs/publishing.md)

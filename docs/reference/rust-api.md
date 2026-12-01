@@ -355,6 +355,55 @@ with the `Header` values on the left and the `BarButton` list on the right, so
 a bar that sets `stats` and `buttons` draws both. `UiState::set_buttons` limits
 the focus and the hit targets to the configured buttons, in reading order.
 
+## Bundles and the archive
+
+`oink-bundle` holds the bundle code shared by every player. `Bundle::open`
+reads a bundle directory, and `game::load` builds the engine from it. Both sit
+behind the default `fs` feature.
+
+`Archive` is the bytes-only path, for a player that receives a file instead
+of a directory. A bundle becomes one `.oink` file, a versioned JSON envelope:
+
+```json
+{
+  "format": "oink-bundle",
+  "version": 1,
+  "title": "The High Pass",
+  "config": "<config.yaml>",
+  "rulebook": "<rulebook.yaml>",
+  "story_json": "<compiled ink json>",
+  "images": { "cover.png": "<base64>", "art/door.png": "<base64>" }
+}
+```
+
+```rust
+use oink_bundle::Archive;
+
+// On the host: compile the story and collect the pictures.
+let archive = Archive::pack(std::path::Path::new("examples/high-pass"))?;
+let text = archive.encode()?;
+
+// Anywhere: decode and play, with no filesystem and no compiler.
+let archive = Archive::decode(&text)?;
+let mut engine = archive.load(Some(7))?;
+```
+
+`Archive::pack` needs the `fs` feature and compiles `story.ink` on the host.
+It collects `cover.png`, every `image:` and `portrait:` path in the two YAML
+documents, and every `# image:` tag in the story. A missing referenced
+picture is an error. Picture paths must stay inside the bundle.
+`Archive::decode` checks the format, the version, the picture paths, and the
+content limit, and reports `ArchiveError`. The limit is 24 MiB of content
+before base64, because the Cobalt shelf download stops at 32 MiB.
+
+`oink pack BUNDLE_DIR [-o FILE]` writes the envelope and prints its size, its
+picture count, and its path. It defaults to `<bundle name>.oink` beside the
+bundle directory. See the [Kobo guide](../kobo.md) for the transfer to a
+reader.
+
+The `fs` feature is off for a device player: `cargo check -p oink-bundle
+--no-default-features` compiles the bytes-only path.
+
 ## Generated API reference
 
 Run `cargo doc --workspace --all-features --no-deps` to generate rustdoc for all
