@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean m5paper kobo-demo kobo-sim kobo-test kobo-lint kobo-build kobo-device docs docs-build docs-serve
+.PHONY: all build run test check fmt lint clean m5paper kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install docs docs-build docs-serve
 
 all: build
 
@@ -42,11 +42,13 @@ docs-serve: website/node_modules
 
 # Kobo player (players/kobo). A Cobalt app: it needs the Cobalt checkout
 # beside this one, and the `kobo` command from that checkout.
-#   make kobo-demo    pack the demo story into the app asset
-#   make kobo-sim     run the browser simulator
-#   make kobo-test    validate the screens
-#   make kobo-build   build the static ARMv7 binary for the reader
-#   make kobo-device  install it over Wi-Fi: make kobo-device DEVICE=<address>
+#   make kobo-demo     pack the demo story into the app asset
+#   make kobo-sim      run the browser simulator
+#   make kobo-test     validate the screens
+#   make kobo-lint     formatting and clippy for the player
+#   make kobo-package  build KoboRoot.tgz with Cobalt and the player inside
+#   make kobo-install  build it and copy it to the reader:
+#                      make kobo-install VOLUME=/run/media/$USER/KOBOeReader
 kobo-demo:
 	cargo run -p oink-cli -- pack examples/high-pass -o players/kobo/assets/high-pass.oink
 
@@ -60,12 +62,13 @@ kobo-lint: kobo-demo
 	cd players/kobo && cargo fmt --check
 	cd players/kobo && cargo clippy --all-targets -- -D warnings
 
-kobo-build: kobo-demo
-	cd players/kobo && cargo build --release --target armv7-unknown-linux-musleabihf
+kobo-package: kobo-demo
+	players/kobo/scripts/build-package.sh $(COBALT_DIR)
 
-kobo-device: kobo-build
-	@test -n "$(DEVICE)" || { echo "usage: make kobo-device DEVICE=<address>" >&2; exit 1; }
-	kobo deploy --device $(DEVICE)
+kobo-install: kobo-demo
+	@test -n "$(VOLUME)" || { echo "usage: make kobo-install VOLUME=/run/media/$$USER/KOBOeReader" >&2; exit 1; }
+	players/kobo/scripts/build-package.sh $(COBALT_DIR)
+	players/kobo/scripts/install-package.sh target/kobo/KoboRoot.tgz $(VOLUME)
 
 # M5Paper firmware player (planned as players/m5paper, built outside the workspace).
 # Requires the espup toolchain: cargo install espup && espup install
