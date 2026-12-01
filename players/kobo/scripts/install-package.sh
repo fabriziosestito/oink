@@ -20,11 +20,13 @@ find_volume() {
         echo "$2"
         return
     fi
+    # The suffix matters: a second mount of the same label becomes
+    # KOBOeReader1, which is what happens when an old mount was left behind.
     for candidate in \
-        "/run/media/$USER/KOBOeReader" \
-        "/media/$USER/KOBOeReader" \
-        "/media/KOBOeReader" \
-        "/Volumes/KOBOeReader"
+        "/run/media/$USER/KOBOeReader"* \
+        "/media/$USER/KOBOeReader"* \
+        "/media/KOBOeReader"* \
+        "/Volumes/KOBOeReader"*
     do
         if [ -d "$candidate/.kobo" ]; then
             echo "$candidate"

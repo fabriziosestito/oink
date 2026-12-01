@@ -69,28 +69,33 @@ cargo build --release --target armv7-unknown-linux-musleabihf
 
 ## Install and play
 
-A Cobalt app cannot be side-loaded: the runtime checks a signature that a
-local build does not have. The player therefore ships inside Cobalt itself.
+A Cobalt app cannot be side-loaded: the runtime only admits signed packages
+from the Store, or applications built into the runtime. The player therefore
+ships inside Cobalt, and installing it replaces the runtime on the reader.
+
+Plug the reader in, tap Connect on its screen, and run this from the
+repository root:
 
 ```sh
-players/kobo/scripts/install-on-kobo.sh ../Cobalt
-rustup target add armv7-unknown-linux-musleabihf
-cd ../Cobalt
-RUSTUP_TOOLCHAIN=stable cargo run -p kobo-cli -- package --out KoboRoot.tgz
+make kobo-install VOLUME=/run/media/$USER/KOBOeReader
 ```
 
-The script copies this crate to `apps/oink` in the Cobalt checkout, adds it to
-the workspace, adds `bin/kobo-oink` to the installed binaries, and adds the
-tile to the launcher. `RUSTUP_TOOLCHAIN=stable` is required because the
-checkout pins Rust 1.85.1 and the oink engine's Ink runtime needs a newer one.
+It copies the player into the Cobalt checkout as `apps/oink`, builds
+`target/kobo/KoboRoot.tgz`, and copies it to the reader's `.kobo` folder,
+checking the bytes. Eject, unplug, and hold the power button until the reader
+restarts.
 
-The build needs a C cross-compiler for ARM: `sudo apt-get install
-gcc-arm-linux-gnueabihf`, or zig on the PATH. Then plug the reader in, tap
-Connect on its screen, and run
-`players/kobo/scripts/install-package.sh KoboRoot.tgz`. Eject, and restart
-the reader. With the reader already
-on Wi-Fi, `RUSTUP_TOOLCHAIN=stable kobo deploy --device <address>` does the
-same without USB.
+The build needs a C cross-compiler for ARM, because the TLS stack and the
+bundled SQLite library contain C: `sudo apt-get install
+gcc-arm-linux-gnueabihf`, or zig on the PATH. It builds with Rust stable,
+because the Cobalt checkout pins 1.85.1 and the oink engine's Ink runtime
+needs a newer compiler.
+
+With a reader already on Wi-Fi, the same package goes across without USB:
+
+```sh
+RUSTUP_TOOLCHAIN=stable kobo deploy --device <address>
+```
 
 ## Add a bundle
 

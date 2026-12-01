@@ -426,9 +426,11 @@ a load, and a failed-write retry.
 
 ### M4: the owner's Kobo
 
-Status: blocked on the reader accepting the USB connection. The route is
-chosen: bundle Cobalt with the app and reinstall the package. The package is
-built and checked:
+Status: the package was built, copied to the Libra 2, and verified byte for
+byte on the drive; the reader was rebooted to install it. The route is
+automated now: `make kobo-install VOLUME=<mount>` builds and copies, and
+`install-package.sh` refuses a drive that is not really mounted. The package
+is reproducible: two builds produced the same SHA-256:
 `players/kobo/scripts/install-on-kobo.sh` copies the player into a Cobalt
 checkout as `apps/oink`, adds it to the package and to the launcher, and
 `kobo package` writes a `KoboRoot.tgz` that holds `bin/kobo-oink`. Copying
