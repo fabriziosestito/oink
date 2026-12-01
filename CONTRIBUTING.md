@@ -27,6 +27,28 @@ make lint    # clippy, with warnings as errors
 Run `make test` after engine changes. Run `make fmt` and `make lint` before you
 commit.
 
+## The Kobo player
+
+The Kobo player is its own crate and its own workspace, so the commands above
+do not reach it:
+
+```sh
+make kobo-demo      # pack the demo story into the player's asset
+make kobo-test      # validate every screen on a Clara BW
+make kobo-lint      # formatting and clippy for the player
+make kobo-sim       # run it in the Cobalt browser simulator
+make kobo-package   # build target/kobo/KoboRoot.tgz with Cobalt and the app
+make kobo-install VOLUME=/run/media/$USER/KOBOeReader
+```
+
+`make kobo-sim` needs the `kobo` command from a Cobalt checkout beside this
+repository, and a Cobalt checkout is needed for the last two as well. The
+reader installs the player inside Cobalt, because the runtime only admits
+signed Store packages or its own built-in applications; `make kobo-install`
+builds that package and copies it to the mounted reader. It needs an ARM C
+cross-compiler: `gcc-arm-linux-gnueabihf`, or zig on the PATH. See
+[Play on a Kobo](docs/kobo.md) for the full procedure.
+
 ## Run the player
 
 `make run` builds the `oink` command and runs `oink run examples/high-pass`.
