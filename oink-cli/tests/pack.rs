@@ -35,7 +35,7 @@ fn packs_the_demo_and_the_archive_loads() {
     let archive = oink_bundle::Archive::decode(&text).unwrap();
     assert_eq!(archive.title, "The High Pass");
     assert!(archive.images.contains_key("art/shrine.png"));
-    assert!(archive.images.contains_key("art/keeper.pgm"));
+    assert!(archive.images.contains_key("art/keeper.png"));
 
     let mut engine = archive.load(Some(7)).unwrap();
     let event = engine.start().unwrap();
