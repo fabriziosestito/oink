@@ -218,7 +218,7 @@ items:
   rusty_cleaver:
     name: Rusty Cleaver
     description: Heavy, and not clean.
-    image: art/cleaver.pgm
+    image: art/cleaver.png
     weight: 3
     tags: [weapon, tool]
     modifiers:
@@ -227,7 +227,7 @@ items:
   climbing_rope:
     name: Climbing Rope
     description: Coiled hemp, dry enough to trust.
-    image: art/rope.pgm
+    image: art/rope.png
     weight: 2
     tags: [tool]
     modifiers:
@@ -245,6 +245,7 @@ items:
   lantern:
     name: Lantern
     description: A brass lantern, still warm.
+    image: art/lantern.png
     weight: 1
     tags: [tool, light]
 

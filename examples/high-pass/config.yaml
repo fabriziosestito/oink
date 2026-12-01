@@ -20,10 +20,10 @@ ui:
   characters:
     keeper:
       name: The Shrine-Keeper
-      portrait: art/keeper.pgm
+      portrait: art/keeper.png
       moods:
         calm:
-          portrait: art/keeper-calm.pgm
+          portrait: art/keeper-calm.png
           style: dim
     oka:
       name: Oka
