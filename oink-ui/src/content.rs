@@ -154,6 +154,9 @@ pub struct Scene {
     /// The scene picture, from the `# image: <file>` tag, relative to the
     /// bundle directory.
     pub image: Option<String>,
+    /// The picture's description, from the `# alt: <text>` tag. A player
+    /// that cannot draw the picture shows this text instead.
+    pub alt: Option<String>,
     /// Prose paragraphs, each parsed into emphasis runs.
     pub paragraphs: Vec<Vec<Run>>,
     /// Checks made since the previous step.
@@ -174,6 +177,7 @@ impl Default for Scene {
             side: None,
             map: None,
             image: None,
+            alt: None,
             paragraphs: Vec::new(),
             checks: Vec::new(),
             choices: Vec::new(),
@@ -197,9 +201,7 @@ impl Scene {
                 // The device players show checks as text lines, so the dice
                 // mode of the scene is not read here yet.
                 dice: _,
-                // The device players have no protocol fallback yet, so the
-                // alt text of the picture is not read here yet.
-                alt: _,
+                alt,
                 text,
                 choices,
             } => Self {
@@ -210,6 +212,7 @@ impl Scene {
                 side: side.clone(),
                 map: map.clone(),
                 image: image.clone(),
+                alt: alt.clone(),
                 paragraphs: text
                     .iter()
                     .map(|paragraph| markup::parse(paragraph))
