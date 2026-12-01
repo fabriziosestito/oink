@@ -173,8 +173,11 @@ percentile pair uses the d10 art: the tens face from `00` to
 as generated half-block pixel art, one pixel per half cell, so it stays
 legible on every terminal, Alacritty included. A terminal without a
 graphics protocol, and `--images text`, keeps the generated art for every
-die. `--images halfblocks` redraws the photos as half blocks. Dropped dice
-wash out toward the paper gray, like the parentheses in the check line.
-The page draws no check line for those rolls. Passive checks have no dice,
+die. `--images halfblocks` redraws the photos as half blocks. A graphics
+protocol keeps the photo's transparency, and the terminal blends it over
+its own background; a dropped die fades to half opacity there. The half
+blocks flatten the photo onto the paper gray, and a dropped die washes
+out toward that gray, like the parentheses in the check line. The page
+draws no check line for those rolls. Passive checks have no dice,
 so they keep their text line in a tagged scene too. See the [scene
 tags](ink-api.md#scene-tags).

@@ -1,9 +1,10 @@
 //! The embedded dice face art: one real photo per die face, shipped inside
 //! the binary. The overlay draws the photo of the rolled face. A die kind
 //! whose photos are not in the manifest yet, or a face outside it, falls
-//! back to the generated half-block art. Transparent pixels sit on the
-//! paper gray of the overlay, and a dropped die washes out toward the same
-//! gray.
+//! back to the generated half-block art. A graphics protocol (Kitty, iTerm2,
+//! Sixel) blends the photo's transparency over the terminal background; the
+//! half blocks cannot keep it, so there the photo flattens onto the paper
+//! gray, and a dropped die washes out toward the same gray.
 
 use image::{DynamicImage, Rgb, RgbImage};
 use oink_core::oink_rulebook::{Die, RollKind};
@@ -134,10 +135,11 @@ fn units(face: u16) -> Option<&'static [u8]> {
     }
 }
 
-/// The face picture for the overlay, composited on the paper gray. A
-/// dropped die washes out toward the paper, like the lighter gray the
-/// generated art stamps dropped dice in. A broken file returns `None`, and
-/// the overlay draws its generated art instead.
+/// The face picture for the half blocks, composited on the paper gray:
+/// the half blocks carry RGB colors only, so the transparency cannot
+/// survive them. A dropped die washes out toward the paper, like the
+/// lighter gray the generated art stamps dropped dice in. A broken file
+/// returns `None`, and the overlay draws its generated art instead.
 pub fn picture(bytes: &[u8], kept: bool) -> Option<DynamicImage> {
     let source = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = source.dimensions();
@@ -154,6 +156,21 @@ pub fn picture(bytes: &[u8], kept: bool) -> Option<DynamicImage> {
         flat.put_pixel(x, y, Rgb(out));
     }
     Some(DynamicImage::ImageRgb8(flat))
+}
+
+/// The face picture with its transparency kept, for a graphics protocol
+/// that blends it over the terminal background: Kitty, iTerm2, and Sixel.
+/// A dropped die fades to half opacity, so it washes out toward whatever
+/// the terminal shows behind it. A broken file returns `None`, and the
+/// overlay draws its generated art instead.
+pub fn transparent(bytes: &[u8], kept: bool) -> Option<DynamicImage> {
+    let mut source = image::load_from_memory(bytes).ok()?.into_rgba8();
+    if !kept {
+        for (_, _, pixel) in source.enumerate_pixels_mut() {
+            pixel.0[3] = (f32::from(pixel.0[3]) * (1.0 - DROPPED_FADE)).round() as u8;
+        }
+    }
+    Some(DynamicImage::ImageRgba8(source))
 }
 
 /// A blend of two colors: `weight 0` keeps `from`, `weight 1` takes `to`.
@@ -239,6 +256,30 @@ mod tests {
     fn a_photo_composites_on_the_paper() {
         let kept = picture(face!("d6_3"), true).unwrap().into_rgb8();
         assert_eq!(kept.get_pixel(0, 0).0, [PAPER; 3], "corners sit on paper");
+    }
+
+    #[test]
+    fn a_transparent_photo_keeps_its_alpha() {
+        let kept = transparent(face!("d6_3"), true).unwrap().into_rgba8();
+        assert_eq!(kept.get_pixel(0, 0).0[3], 0, "corners stay transparent");
+
+        let opaque = kept
+            .enumerate_pixels()
+            .find(|(_, _, pixel)| pixel.0[3] == 255)
+            .map(|(x, y, _)| (x, y))
+            .expect("the die interior is opaque");
+
+        let dropped = transparent(face!("d6_3"), false).unwrap().into_rgba8();
+        assert_eq!(
+            dropped.get_pixel(0, 0).0[3],
+            0,
+            "transparent pixels stay transparent on a dropped die"
+        );
+        assert_eq!(
+            dropped.get_pixel(opaque.0, opaque.1).0[3],
+            128,
+            "an opaque pixel fades to half opacity"
+        );
     }
 
     #[test]
