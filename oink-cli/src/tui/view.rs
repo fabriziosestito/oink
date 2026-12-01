@@ -12,7 +12,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use crate::game::THE_END;
-use crate::picture::Picture;
+use crate::picture::{Art, Picture};
 use crate::wrap;
 
 use super::app::{App, Screen, Side, Status};
@@ -30,8 +30,8 @@ pub fn draw(
     app: &mut App,
     theme: &Theme,
     cover: Option<&mut Picture>,
-    portrait: Option<&mut Picture>,
-    image: Option<&mut Picture>,
+    portrait: Art,
+    image: Art,
     dice: &mut DiceArt,
 ) {
     let area = frame.area();
@@ -412,14 +412,17 @@ fn draw_page(
     body: Rect,
     app: &mut App,
     theme: &Theme,
-    portrait: Option<&mut Picture>,
-    image: Option<&mut Picture>,
+    portrait: Art,
+    image: Art,
 ) {
     let width = column.width as usize;
     let dialog = app.page.mode == "dialog";
     // A dialog portrait shares the row, so the prose wraps to the narrower
-    // text column. Otherwise it takes the whole width.
-    let prose_width = if dialog && portrait.is_some() {
+    // text column. Otherwise it takes the whole width. A portrait that is
+    // still loading already takes its column, so the prose does not reflow
+    // when it lands.
+    let has_portrait = !matches!(portrait, Art::Missing);
+    let prose_width = if dialog && has_portrait {
         let [_, text] =
             Layout::horizontal([Constraint::Percentage(33), Constraint::Min(1)]).areas(Rect {
                 height: 1,
@@ -446,8 +449,9 @@ fn draw_page(
         }
     }
     // The alt text takes the picture's place: the scene names its picture
-    // when no picture draws, in text mode or when the file failed.
-    if app.page.mode == "image" && image.is_none() {
+    // when no picture draws, in text mode or when the file failed. A picture
+    // that is still decoding keeps its room instead.
+    if app.page.mode == "image" && matches!(image, Art::Missing) {
         if let Some(alt) = &app.page.alt {
             let mut alt_lines = vec![Line::default()];
             for line in wrap::wrap_plain(&format!("[ {alt} ]"), width) {
@@ -496,27 +500,25 @@ fn draw_page(
     // A dialog portrait shares the prose area on the tagged side: the
     // picture in one column, the text in the rest. An image-layout picture
     // takes the top of the prose area, above the description.
-    let prose_area = if dialog {
-        if let Some(picture) = portrait {
-            match app.page.side {
-                Side::Left => {
-                    let [picture_area, text_area] =
-                        Layout::horizontal([Constraint::Percentage(33), Constraint::Min(1)])
-                            .areas(prose_area);
-                    picture.render(frame, picture_area);
-                    text_area
-                }
-                Side::Right => {
-                    let [text_area, picture_area] =
-                        Layout::horizontal([Constraint::Min(1), Constraint::Percentage(33)])
-                            .areas(prose_area);
-                    picture.render(frame, picture_area);
-                    text_area
-                }
+    let prose_area = if dialog && has_portrait {
+        let (picture_area, text_area) = match app.page.side {
+            Side::Left => {
+                let [picture_area, text_area] =
+                    Layout::horizontal([Constraint::Percentage(33), Constraint::Min(1)])
+                        .areas(prose_area);
+                (picture_area, text_area)
             }
-        } else {
-            prose_area
+            Side::Right => {
+                let [text_area, picture_area] =
+                    Layout::horizontal([Constraint::Min(1), Constraint::Percentage(33)])
+                        .areas(prose_area);
+                (picture_area, text_area)
+            }
+        };
+        if let Art::Ready(picture) = portrait {
+            picture.render(frame, picture_area);
         }
+        text_area
     } else {
         prose_area
     };
@@ -581,7 +583,7 @@ fn draw_item(
     column: Rect,
     app: &mut App,
     theme: &Theme,
-    image: Option<&mut Picture>,
+    image: Art,
 ) {
     let text_area = split_image(frame, column, image);
     let rows = text_area.height.saturating_sub(1) as usize;
@@ -612,18 +614,19 @@ fn draw_item(
 }
 
 /// Draw a scene or item picture at the top of `area` and return the text
-/// area below it. A small area keeps all the rows for the text.
-fn split_image(frame: &mut Frame, area: Rect, image: Option<&mut Picture>) -> Rect {
-    let Some(picture) = image else {
-        return area;
-    };
-    if area.height < 8 {
+/// area below it. A picture that is still loading keeps its rows, so the
+/// text does not jump when it lands. A small area keeps all the rows for
+/// the text.
+fn split_image(frame: &mut Frame, area: Rect, image: Art) -> Rect {
+    if matches!(image, Art::Missing) || area.height < 8 {
         return area;
     }
     let height = (area.height * 2 / 5).clamp(3, 14);
     let [picture_area, text_area] =
         Layout::vertical([Constraint::Length(height), Constraint::Min(1)]).areas(area);
-    picture.render(frame, picture_area);
+    if let Art::Ready(picture) = image {
+        picture.render(frame, picture_area);
+    }
     text_area
 }
 
@@ -643,15 +646,15 @@ mod tests {
     use ratatui::Terminal;
 
     fn render(app: &mut App, width: u16, height: u16) -> Buffer {
-        render_with(app, width, height, None, None)
+        render_with(app, width, height, Art::Missing, Art::Missing)
     }
 
     fn render_with(
         app: &mut App,
         width: u16,
         height: u16,
-        portrait: Option<&mut Picture>,
-        image: Option<&mut Picture>,
+        portrait: Art,
+        image: Art,
     ) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let theme = Theme::colored();
@@ -862,7 +865,7 @@ mod tests {
         app.update(Action::Confirm).unwrap();
         assert_eq!(app.page.mode, "image");
         let mut image = picture();
-        let buffer = render_with(&mut app, 40, 16, None, Some(&mut image));
+        let buffer = render_with(&mut app, 40, 16, Art::Missing, Art::Ready(&mut image));
         let rows = lines_of(&buffer);
         assert!(
             rows.iter().any(|r| r.contains("Two ways down.")),
@@ -888,7 +891,7 @@ mod tests {
         assert_eq!(app.page.mode, "image");
         // Text mode, or an unreadable picture file: no picture draws, and
         // the alt text takes its place as a dim bracketed line.
-        let buffer = render_with(&mut app, 40, 16, None, None);
+        let buffer = render_with(&mut app, 40, 16, Art::Missing, Art::Missing);
         let rows = lines_of(&buffer);
         assert!(
             rows.iter()
@@ -904,7 +907,7 @@ mod tests {
         app.update(Action::Confirm).unwrap();
         app.update(Action::Confirm).unwrap();
         app.page.alt = None;
-        let buffer = render_with(&mut app, 40, 16, None, None);
+        let buffer = render_with(&mut app, 40, 16, Art::Missing, Art::Missing);
         let rows = lines_of(&buffer);
         assert!(
             rows.iter().all(|r| !r.contains('[')),
@@ -919,12 +922,53 @@ mod tests {
         app.update(Action::Confirm).unwrap();
         app.update(Action::Confirm).unwrap();
         let mut image = picture();
-        let buffer = render_with(&mut app, 40, 16, None, Some(&mut image));
+        let buffer = render_with(&mut app, 40, 16, Art::Missing, Art::Ready(&mut image));
         let rows = lines_of(&buffer);
         assert!(
             rows.iter().all(|r| !r.contains("valley under")),
             "the alt text stays out while the picture draws: {rows:?}"
         );
+    }
+
+    #[test]
+    fn a_picture_still_loading_keeps_the_alt_text_out() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.page.mode, "image");
+        // The picture decodes on a worker thread: its rows stay reserved and
+        // the alt text stays out, so the page does not flicker when the
+        // picture lands.
+        let buffer = render_with(&mut app, 40, 16, Art::Missing, Art::Loading);
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter().all(|r| !r.contains("valley under")),
+            "the alt text waits while the picture loads: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("Two ways down.")),
+            "the description draws under the reserved rows: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_portrait_still_loading_already_wraps_the_prose() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.page.paragraphs =
+            vec![markup::parse("AAAAAAAAAA BBBBBBBBBB CCCCCCCCCC DDDDDDDDDD")];
+        // The prose wraps to the portrait column before the picture lands,
+        // so the text does not reflow when it does.
+        let buffer = render_with(&mut app, 40, 16, Art::Loading, Art::Missing);
+        let rows = lines_of(&buffer);
+        let line = rows
+            .iter()
+            .find(|row| row.contains("AAAAAAAAAA"))
+            .expect("the prose draws");
+        assert!(line.contains("BBBBBBBBBB"), "{line:?}");
+        assert!(!line.contains("CCCC"), "{line:?}");
     }
 
     #[test]
@@ -935,7 +979,7 @@ mod tests {
         assert_eq!(app.page.mode, "dialog");
         assert_eq!(app.page.side, Side::Right);
         let mut portrait = picture();
-        let buffer = render_with(&mut app, 40, 16, Some(&mut portrait), None);
+        let buffer = render_with(&mut app, 40, 16, Art::Ready(&mut portrait), Art::Missing);
         let rows = lines_of(&buffer);
         let prose = rows
             .iter()
@@ -960,7 +1004,7 @@ mod tests {
         // next word wraps instead of running under the portrait.
         app.page.paragraphs = vec![markup::parse("AAAAAAAAAA BBBBBBBBBB CCCCCCCCCC DDDDDDDDDD")];
         let mut portrait = picture();
-        let buffer = render_with(&mut app, 40, 16, Some(&mut portrait), None);
+        let buffer = render_with(&mut app, 40, 16, Art::Ready(&mut portrait), Art::Missing);
         let rows = lines_of(&buffer);
         let line = rows
             .iter()
@@ -982,7 +1026,7 @@ mod tests {
         assert_eq!(app.page.mode, "prose");
         // Even with a picture offered, the prose layout draws text only.
         let mut image = picture();
-        let buffer = render_with(&mut app, 40, 16, None, Some(&mut image));
+        let buffer = render_with(&mut app, 40, 16, Art::Missing, Art::Ready(&mut image));
         let drawn: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
         assert!(
             !drawn.contains('▀') && !drawn.contains('▄'),

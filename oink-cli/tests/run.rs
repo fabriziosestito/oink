@@ -77,14 +77,14 @@ fn the_cairn_cache_adds_a_stack_of_rations() {
 fn the_demo_images_load() {
     let example = example();
     for path in [
-        "art/cleaver.pgm",
-        "art/keeper.pgm",
-        "art/keeper-calm.pgm",
-        "art/lantern.pgm",
-        "art/pass.pgm",
-        "art/ravine.pgm",
-        "art/rope.pgm",
-        "art/shrine.pgm",
+        "art/cleaver.png",
+        "art/keeper.png",
+        "art/keeper-calm.png",
+        "art/lantern.png",
+        "art/pass.png",
+        "art/ravine.png",
+        "art/rope.png",
+        "art/shrine.png",
     ] {
         let image = image::open(example.join(path))
             .unwrap_or_else(|error| panic!("{path} does not load: {error}"));
