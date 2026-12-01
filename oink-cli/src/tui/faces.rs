@@ -33,11 +33,12 @@ macro_rules! face {
 /// rolls two d10s: die 0 carries the tens (`d10_00` to `d10_90`), die 1 the
 /// units (`d10_0` to `d10_9`). A kind or face missing from the manifest
 /// returns `None`, and the overlay keeps its generated art until the photos
-/// arrive. D4, D8, and D12 follow the d6 pattern once their photos land.
+/// arrive. The d12 borrows the d20 faces until its own photos land.
 pub fn bytes(kind: RollKind, die: Die, index: usize, face: u16) -> Option<&'static [u8]> {
     match (kind, die, index) {
         (RollKind::Sum, Die::D6, _) => d6(face),
         (RollKind::Sum, Die::D10, _) => d10_sum(face),
+        (RollKind::Sum, Die::D12, _) => d20(face),
         (RollKind::Sum, Die::D20, _) => d20(face),
         (RollKind::Percentile, _, 0) => tens(face),
         (RollKind::Percentile, _, 1) => units(face),
@@ -179,6 +180,10 @@ mod tests {
         for face in 1..=10 {
             bytes(RollKind::Sum, Die::D10, 0, face).expect("d10 face");
         }
+        // The d12 borrows the d20 faces for now.
+        for face in 1..=12 {
+            bytes(RollKind::Sum, Die::D12, 0, face).expect("d12 face");
+        }
         for face in 1..=20 {
             bytes(RollKind::Sum, Die::D20, 0, face).expect("d20 face");
         }
@@ -196,6 +201,7 @@ mod tests {
         for face in 1..=10 {
             image::load_from_memory(d10_sum(face).unwrap()).expect("d10 decodes");
         }
+        // The d12 maps onto the d20 files, already covered below.
         for face in 1..=20 {
             image::load_from_memory(d20(face).unwrap()).expect("d20 decodes");
         }
@@ -207,7 +213,7 @@ mod tests {
 
     #[test]
     fn dice_without_photos_stay_without_them() {
-        for die in [Die::D2, Die::D4, Die::D8, Die::D12] {
+        for die in [Die::D2, Die::D4, Die::D8] {
             for face in 1..=die.sides() {
                 assert!(bytes(RollKind::Sum, die, 0, face).is_none(), "{die:?}");
             }
