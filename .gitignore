@@ -2,3 +2,5 @@
 saves/
 .DS_Store
 .agents/skills/convert-gamebook/.venv/
+# The Kobo player is its own workspace with its own target directory.
+/players/kobo/target

@@ -1,0 +1,18 @@
+[package]
+name = "kobo-oink"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "oink for Kobo: play gamebook bundles on a Cobalt e-reader"
+publish = false
+
+# A player, not a library. Cobalt apps build with the Cobalt toolchain and are
+# not part of the oink workspace, which stays free of the SDK dependency.
+[workspace]
+
+[dependencies]
+kobo-sdk = { path = "../../../Cobalt/crates/kobo-sdk", features = ["text"] }
+kobo-ui = { path = "../../../Cobalt/crates/kobo-ui" }
+oink-core = { path = "../../oink-core" }
+oink-bundle = { path = "../../oink-bundle", default-features = false }
+oink-ui = { path = "../../oink-ui", default-features = false }
