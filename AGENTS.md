@@ -313,7 +313,8 @@ theme, and deployment.
       the behavior before the overlay. The real face photos ship embedded
       in the `oink-cli` binary (`oink-cli/assets/dice/`) and draw through
       the terminal's graphics protocol; the d6, d10, d20, and the
-      percentile pair have photos today, and adding a kind means adding
+      percentile pair have photos today (the d12 borrows the d20 art),
+      and adding a kind means adding
       files plus the manifest arm in `oink-cli/src/tui/faces.rs`. Dice
       without photos, a terminal without a graphics protocol, and
       `--images text` draw the generated terminal pixel art instead: the
