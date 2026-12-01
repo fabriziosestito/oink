@@ -139,8 +139,9 @@ oink/
 │       ├── config.yaml  # game title
 │       ├── rulebook.yaml # rulebook: characteristics, abilities, perks, checks
 │       └── story.ink    # the story
-└── assets/
-    └── logo.png         # mascot (hi-res in logo-hires.png), branding only
+├── assets/
+│   └── logo.png         # mascot (hi-res in logo-hires.png), branding only
+└── .agents/skills/      # project skills: simple-english, convert-gamebook
 ```
 
 ## Engine API (oink-core)
@@ -313,6 +314,9 @@ theme, and deployment.
       half blocks with no graphics protocol. `DiceRoll.die` names the die so
       players pick the right shape; transcript runs stay text-only.
 - [ ] Terminal player extras: a help overlay and a journal of past scenes.
+- [x] Gamebook conversion skill: `.agents/skills/convert-gamebook` turns a
+      PDF/EPUB gamebook into a bundle under a user ruleset and playtests it
+      with the CLI.
 - [x] Terminal player panels: the sheet, the map, the inventory, and the
       session log open with the `s`, `a`, `i`, and `l` keys, page with
       PgUp/PgDn and the wheel, and close with Backspace. The log feeds from

@@ -1,3 +1,4 @@
 /target
 saves/
 .DS_Store
+.agents/skills/convert-gamebook/.venv/
