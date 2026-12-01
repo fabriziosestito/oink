@@ -12,6 +12,12 @@ the input, and the files, and this crate describes screens.
 - A scene shows the sheet values, the scene picture, the prose with its
   emphasis, the check records, the numbered choices, and the pages of a long
   scene. When a picture cannot be shown, its `# alt:` text takes its place.
+- A dialog scene names its speaker and shows the portrait, with the mood's
+  own picture when the story gives one.
+- A scene tagged `# dice: overlay` shows each active check as a picture of
+  every die rolled, the total, and the outcome.
+- The inventory lists the carried items, and each row opens a page with the
+  item's picture, weight, tags, and description.
 - The Panels button opens the character sheet, the map, the inventory, the
   log, and the save slots.
 - The application saves on every scene it leaves, and it restores the last
@@ -95,9 +101,8 @@ See [docs/kobo.md](../../docs/kobo.md) for the user guide and
 - Cobalt apps read their own shelf, not a folder on the card. There is no
   `/oink` folder to copy into over USB. The push above is the supported way
   in, and it needs Wi-Fi.
-- The dice overlay is not drawn yet. Checks appear as text lines.
-- Portraits and item pictures are packed but not drawn: the scene picture is
-  the only picture on the page.
+- A `dialog` scene shows its portrait above the prose, not in a column beside
+  it: the runtime lays prose out at the full width of the page.
 - A callback has 250 ms. Loading a bundle parses YAML and the story inside
   one callback, which is measured at about 30 ms for the demo.
 

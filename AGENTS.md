@@ -390,6 +390,7 @@ theme, and deployment.
 - [x] Kobo scene pictures: the `# image:` picture is decoded with
       `kobo-image`, fitted above the prose, and replaced by the `# alt:` text
       when it cannot be shown.
-- [ ] Kobo portraits, item pictures, and the dice overlay: the speaker
-      portrait column and the generated dice art that the terminal player
-      draws.
+- [x] Kobo portraits, item pictures, and the dice overlay: a dialog draws
+      the speaker name and portrait, the inventory opens an item page with
+      its picture, and `# dice: overlay` shows generated die pictures with
+      the total and the outcome.

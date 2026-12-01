@@ -5,13 +5,13 @@
 //! the two players show the same tags, the same checks, and the same choices.
 //! This module adds the page as a number and a log of state changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use oink_bundle::Archive;
 use oink_core::data::GameData;
 use oink_core::oink_rulebook::{Character, Rulebook};
-use oink_core::{Engine, Event};
+use oink_core::{CheckRecord, Engine, Event};
 use oink_ui::config::UiConfig;
 use oink_ui::content::{self, Log, Scene};
 
@@ -34,6 +34,9 @@ pub struct Story {
     pub blocks: Vec<Block>,
     pub log: Log,
     pub page: usize,
+    /// The active checks whose dice the scene asks to show as pictures, in
+    /// roll order. Empty for a scene that keeps the text line.
+    pub dice_queue: VecDeque<CheckRecord>,
 }
 
 impl Story {
@@ -65,6 +68,7 @@ impl Story {
             blocks: Vec::new(),
             log: Log::new(oink_ui::LOG_ENTRIES),
             page: 0,
+            dice_queue: VecDeque::new(),
         };
         for warning in warnings {
             story.log.push(warning);
@@ -177,11 +181,101 @@ impl Story {
         lines
     }
 
+    /// The check whose dice the overlay is showing.
+    pub fn dice_check(&self) -> Option<&CheckRecord> {
+        self.dice_queue.front()
+    }
+
+    /// Take the shown check off the queue and say whether another follows.
+    pub fn next_dice(&mut self) -> bool {
+        self.dice_queue.pop_front();
+        !self.dice_queue.is_empty()
+    }
+
     /// The picture of the current scene, when a tag names one the archive
     /// carries.
     pub fn scene_image(&self) -> Option<&str> {
         let name = self.scene.image.as_deref()?;
         self.images.contains_key(name).then_some(name)
+    }
+
+    /// The speaker of a dialog scene, by the display name the `ui` block
+    /// gives the id.
+    pub fn speaker_name(&self) -> Option<&str> {
+        let id = self.scene.speaker.as_deref()?;
+        self.ui
+            .characters
+            .get(id)
+            .map(|character| character.name.as_str())
+    }
+
+    /// The portrait of a dialog scene.
+    ///
+    /// An explicit `# portrait:` tag wins, then the mood's own picture, then
+    /// the character's base portrait. A picture the archive does not carry is
+    /// not a portrait: the page then shows prose only.
+    pub fn portrait_image(&self) -> Option<&str> {
+        let id = self.scene.speaker.as_deref();
+        let explicit = self.scene.portrait.as_deref();
+        let mood = id
+            .and_then(|id| self.ui.characters.get(id))
+            .and_then(|character| {
+                self.scene
+                    .mood
+                    .as_deref()
+                    .and_then(|mood| character.moods.get(mood))
+            })
+            .and_then(|mood| mood.portrait.as_deref());
+        let base = id
+            .and_then(|id| self.ui.characters.get(id))
+            .and_then(|character| character.portrait.as_deref());
+        let name = explicit.or(mood).or(base)?;
+        self.images.contains_key(name).then_some(name)
+    }
+
+    /// The one picture that stands above the prose of this scene.
+    ///
+    /// A dialog names its speaker with a portrait; any other layout uses the
+    /// scene picture.
+    pub fn page_picture(&self) -> Option<&str> {
+        if self.scene.mode == "dialog" {
+            self.portrait_image()
+        } else {
+            self.scene_image()
+        }
+    }
+
+    /// The carried items, in the order the inventory lists them.
+    pub fn item_ids(&self) -> Vec<String> {
+        let mut items: Vec<(String, String)> = self
+            .engine
+            .character()
+            .item_stacks()
+            .filter_map(|(id, _count)| {
+                let definition = self.rulebook.items.get(id)?;
+                Some((definition.name.clone(), id.to_string()))
+            })
+            .collect();
+        items.sort();
+        items.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// One item's name, description, weight, tags, and picture.
+    pub fn item_detail(&self, id: &str) -> Option<ItemDetail> {
+        let definition = self.rulebook.items.get(id)?;
+        let count = self.engine.character().item_count(id);
+        Some(ItemDetail {
+            name: definition.name.clone(),
+            description: definition.description.clone(),
+            weight: definition.weight,
+            tags: definition.tags.clone(),
+            consumable: definition.consumable,
+            count,
+            image: definition
+                .image
+                .clone()
+                .filter(|name| self.images.contains_key(name)),
+        })
     }
 
     /// Plain choice text, for the rows.
@@ -211,6 +305,16 @@ impl Story {
     fn after(&mut self, event: Event) {
         let checks = self.engine.take_checks();
         self.scene = Scene::from_event(&event, checks);
+        // The overlay shows the rolls that have dice. A scene without the tag
+        // keeps its text lines, which is the behavior every other player has.
+        self.dice_queue.clear();
+        if self.scene.dice.as_deref() == Some("overlay") {
+            for check in &self.scene.checks {
+                if check.dice.is_some() {
+                    self.dice_queue.push_back(check.clone());
+                }
+            }
+        }
         self.blocks = scene_blocks(&self.scene);
         // The sheet values open the page, so the reader sees what the story
         // changed without leaving the prose. They are a block like any other,
@@ -218,6 +322,13 @@ impl Story {
         let header = self.header();
         if !header.is_empty() {
             self.blocks.insert(0, Block::plain(header));
+        }
+        // A dialog names its speaker above the prose, and the block carries
+        // the name so it is measured with everything else.
+        if self.scene.mode == "dialog" {
+            if let Some(name) = self.speaker_name().map(str::to_owned) {
+                self.blocks.insert(0, Block::plain(name));
+            }
         }
         self.page = 0;
         for change in self.engine.take_changes() {
@@ -241,6 +352,18 @@ fn scene_blocks(scene: &Scene) -> Vec<Block> {
         blocks.push(Block::plain(check.describe().replace('_', " ")));
     }
     blocks
+}
+
+/// What the item page shows about one carried item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDetail {
+    pub name: String,
+    pub description: Option<String>,
+    pub weight: u32,
+    pub tags: Vec<String>,
+    pub consumable: bool,
+    pub count: u32,
+    pub image: Option<String>,
 }
 
 /// One line of a fixed page, and whether it is a group heading.

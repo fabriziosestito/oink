@@ -6,7 +6,9 @@
 //! bottom. The other screens are list pages built from `oink-ui::content`,
 //! the same panels the terminal player shows.
 
-use kobo_sdk::{Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder};
+use kobo_sdk::{
+    Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, TilePicture,
+};
 
 use crate::pages::{self, Block};
 use crate::story::Story;
@@ -15,6 +17,9 @@ use crate::{App, Panel, View, DEMO_LABEL, SLOTS};
 impl App {
     /// Build the screen for the current state and hand it to the runtime.
     pub fn show(&mut self, context: &mut Context) {
+        if matches!(self.view, View::Dice) {
+            self.prepare_dice(context);
+        }
         self.prepare_picture(context);
         let screen = self.screen(context);
         context.set_screen(screen);
@@ -28,6 +33,8 @@ impl App {
             View::Panel(panel) => self.panel_screen(context, panel),
             View::Panels => self.panels_screen(),
             View::Menu => self.menu_screen(context),
+            View::Item(_) => self.item_screen(context),
+            View::Dice => self.dice_screen(context),
         }
     }
 
@@ -137,7 +144,7 @@ impl App {
         // are the rest of the scene's words, with the picture's room back.
         if page == 0 {
             if let Some(picture) = self.picture() {
-                builder = builder.picture(*picture, IMAGE_MM);
+                builder = builder.picture(*picture, picture_mm(metrics, picture));
             }
         }
         for block in pages.get(page).map(Vec::as_slice).unwrap_or(&[]) {
@@ -204,6 +211,9 @@ impl App {
                 .empty_state("No bundle is open.")
                 .build();
         };
+        if panel == Panel::Inventory {
+            return self.inventory_screen(story);
+        }
         let blocks = panel_blocks(story, panel);
         let headings: Vec<String> = panel_headings(story, panel);
         let pages = pages::paginate(context.metrics(), &blocks, true, 0, 0);
@@ -230,6 +240,133 @@ impl App {
                     u16::try_from(pages.len()).unwrap_or(u16::MAX),
                 );
         }
+        builder.build()
+    }
+
+    /// The dice of one check: one picture per die, then the total and the
+    /// outcome.
+    fn dice_screen(&self, context: &Context) -> Screen {
+        let Some(check) = self.story.as_ref().and_then(|story| story.dice_check()) else {
+            return ScreenBuilder::new("dice")
+                .top_bar("Check")
+                .empty_state("No check to show.")
+                .build();
+        };
+        let ability = ability_label(&check.ability);
+        let mut builder = ScreenBuilder::new("dice")
+            .top_bar(&ability)
+            .heading(&ability)
+            .reading(false);
+        for picture in &self.dice_pictures {
+            builder = builder.picture(*picture, 25);
+        }
+        if let Some(roll) = &check.dice {
+            let faces: Vec<String> = roll
+                .dice
+                .iter()
+                .zip(roll.kept.iter())
+                .map(|(face, kept)| {
+                    if *kept {
+                        face.to_string()
+                    } else {
+                        format!("{face} dropped")
+                    }
+                })
+                .collect();
+            builder = builder.text(format!("{} · total {}", faces.join(" + "), roll.total));
+        }
+        builder = builder
+            .text(format!(
+                "{} against {}: {}",
+                check.score,
+                check.target,
+                ability_outcome(&check.outcome)
+            ))
+            .primary_button("dice-next", "Continue");
+        let _ = context;
+        builder.build()
+    }
+
+    /// The inventory as rows, because a row opens the item's page.
+    fn inventory_screen(&self, story: &Story) -> Screen {
+        let ids = story.item_ids();
+        let mut rows: Vec<(String, String, String, RowLead)> = Vec::new();
+        for id in &ids {
+            let Some(item) = story.item_detail(id) else {
+                continue;
+            };
+            let mut summary = String::new();
+            if item.count > 1 {
+                summary.push_str(&format!("x{} ", item.count));
+            }
+            if item.weight > 0 {
+                summary.push_str(&format!("{} weight", item.weight));
+            }
+            rows.push((
+                format!("item.{id}"),
+                item.name,
+                summary.trim_end().to_owned(),
+                RowLead::Icon(Glyph::Note),
+            ));
+        }
+        let mut builder = ScreenBuilder::new("inventory")
+            .top_bar("Inventory")
+            .heading("Inventory")
+            .owns_back(true);
+        if rows.is_empty() {
+            builder = builder.empty_state("Nothing is carried.");
+        } else {
+            builder = builder.rows(rows);
+        }
+        builder.build()
+    }
+
+    /// One carried item, with its picture and what the rulebook says about it.
+    fn item_screen(&self, context: &Context) -> Screen {
+        let View::Item(id) = &self.view else {
+            return ScreenBuilder::new("item")
+                .top_bar("Item")
+                .empty_state("No item is open.")
+                .build();
+        };
+        let Some(story) = &self.story else {
+            return ScreenBuilder::new("item")
+                .top_bar("Item")
+                .empty_state("No bundle is open.")
+                .build();
+        };
+        let Some(item) = story.item_detail(id) else {
+            return ScreenBuilder::new("item")
+                .top_bar("Item")
+                .empty_state("That item is not in the rulebook.")
+                .build();
+        };
+        let mut builder = ScreenBuilder::new("item")
+            .top_bar(&item.name)
+            .heading(&item.name)
+            .owns_back(true);
+        if let Some(picture) = self.item_pictures.get(id) {
+            builder = builder.picture(*picture, picture_mm(context.metrics(), picture));
+        }
+        let mut facts = Vec::new();
+        if item.count > 1 {
+            facts.push(("Carried", item.count.to_string()));
+        }
+        if item.weight > 0 {
+            facts.push(("Weight", item.weight.to_string()));
+        }
+        facts.push((
+            "Consumable",
+            if item.consumable { "Yes" } else { "No" }.to_owned(),
+        ));
+        if !item.tags.is_empty() {
+            facts.push(("Tags", item.tags.join(", ")));
+        }
+        builder = builder.facts(facts);
+        if let Some(description) = &item.description {
+            builder = builder.text(description.clone());
+        }
+        let _ = context;
         builder.build()
     }
 
@@ -347,6 +484,23 @@ fn panel_headings(story: &Story, panel: Panel) -> Vec<String> {
 
 /// The tallest a scene picture may be, in whole millimetres.
 pub const IMAGE_MM: u16 = 50;
+/// The tallest an item picture may be, in tenths of a millimetre.
+pub const ITEM_TENTHS_MM: i32 = 400;
+
+/// How tall a prepared picture is on this panel, in whole millimetres.
+///
+/// The picture node is given a maximum height; the layout reserves that whole
+/// maximum even when the picture drawn inside it is smaller, which leaves a
+/// page with a band of white paper under the art and the first paragraph
+/// pushed to the next page. Handing over the picture's own height keeps the
+/// measurement and the drawing the same size.
+pub fn picture_mm(metrics: DisplayMetrics, picture: &TilePicture) -> u16 {
+    let width = metrics.width.max(1);
+    let tenths =
+        i64::from(picture.source.1) * i64::from(metrics.width_tenth_mm()) / i64::from(width);
+    let mm = (tenths / 10).clamp(1, i64::from(IMAGE_MM));
+    u16::try_from(mm).unwrap_or(IMAGE_MM)
+}
 /// The same height in tenths of a millimetre, for the metrics.
 pub const IMAGE_TENTHS_MM: i32 = IMAGE_MM as i32 * 10;
 
@@ -364,7 +518,7 @@ pub fn reading_pages(app: &App, metrics: DisplayMetrics, story: &Story) -> Vec<V
             first_page = block_height(
                 metrics,
                 &ScreenBuilder::new("measure")
-                    .picture(*picture, IMAGE_MM)
+                    .picture(*picture, picture_mm(metrics, picture))
                     .build(),
             );
         }
@@ -376,12 +530,49 @@ pub fn reading_pages(app: &App, metrics: DisplayMetrics, story: &Story) -> Vec<V
             }
         }
     }
-    let reserve = if rows.is_empty() {
-        0
-    } else {
-        block_height(metrics, &ScreenBuilder::new("measure").rows(rows).build())
+    let mut pages = pages::paginate(metrics, &blocks, true, first_page, 0);
+    if rows.is_empty() {
+        return pages;
+    }
+    // The choice rows sit under the last page only, so only the last page
+    // pays for them. Reserving their height on every page pushed prose off
+    // the first page and left a band of white paper under the picture.
+    let reserve = block_height(metrics, &ScreenBuilder::new("measure").rows(rows).build());
+    let Some(last) = pages.pop() else {
+        return pages;
     };
-    pages::paginate(metrics, &blocks, true, first_page, reserve)
+    let mut tail = pages::paginate(metrics, &last, true, 0, reserve);
+    if tail.is_empty() {
+        pages.push(last);
+    } else {
+        pages.append(&mut tail);
+    }
+    pages
+}
+
+/// A rulebook id as a label: `know_streetwise` reads as "Know Streetwise".
+pub fn ability_label(id: &str) -> String {
+    let mut label = String::with_capacity(id.len());
+    let mut capitalise = true;
+    for character in id.chars() {
+        if character == '_' || character == '-' {
+            label.push(' ');
+            capitalise = true;
+        } else if capitalise {
+            for upper in character.to_uppercase() {
+                label.push(upper);
+            }
+            capitalise = false;
+        } else {
+            label.push(character);
+        }
+    }
+    label
+}
+
+/// An outcome id as words.
+pub fn ability_outcome(id: &str) -> String {
+    id.replace('_', " ")
 }
 
 /// What a fixed page shows, in one line.
