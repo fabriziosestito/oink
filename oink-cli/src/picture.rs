@@ -139,7 +139,6 @@ mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
-    use ratatui_image::FontSize;
 
     #[test]
     fn a_picture_draws_into_a_test_terminal() {
@@ -164,7 +163,9 @@ mod tests {
     fn the_graphics_protocols_blend_alpha_and_the_half_blocks_do_not() {
         assert!(!Painter::probe(Images::Text).blends_alpha());
         assert!(!Painter::halfblocks().blends_alpha());
-        let mut picker = Picker::from_fontsize(FontSize::new(10, 20));
+        // The picker for a terminal that answered the probe with Kitty: the
+        // same shape, a protocol that blends.
+        let mut picker = Picker::halfblocks();
         picker.set_protocol_type(ProtocolType::Kitty);
         let painter = Painter {
             picker,
