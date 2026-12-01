@@ -120,6 +120,12 @@ impl Painter {
         self.graphics
     }
 
+    /// Whether the terminal blends a picture's transparency over its own
+    /// background: the graphics protocols do, the half blocks do not.
+    pub fn blends_alpha(&self) -> bool {
+        self.picker.protocol_type() != ProtocolType::Halfblocks
+    }
+
     /// Prepare `picture` for drawing.
     pub fn view(&self, picture: DynamicImage) -> Picture {
         Picture {
@@ -133,6 +139,7 @@ mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui_image::FontSize;
 
     #[test]
     fn a_picture_draws_into_a_test_terminal() {
@@ -151,5 +158,18 @@ mod tests {
     fn the_text_choice_never_draws_and_halfblocks_always_draws() {
         assert!(!Painter::probe(Images::Text).graphics());
         assert!(Painter::halfblocks().graphics());
+    }
+
+    #[test]
+    fn the_graphics_protocols_blend_alpha_and_the_half_blocks_do_not() {
+        assert!(!Painter::probe(Images::Text).blends_alpha());
+        assert!(!Painter::halfblocks().blends_alpha());
+        let mut picker = Picker::from_fontsize(FontSize::new(10, 20));
+        picker.set_protocol_type(ProtocolType::Kitty);
+        let painter = Painter {
+            picker,
+            graphics: true,
+        };
+        assert!(painter.blends_alpha());
     }
 }

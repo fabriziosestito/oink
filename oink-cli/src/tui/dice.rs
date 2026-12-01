@@ -4,12 +4,14 @@
 //! protocol (`faces`); everything else draws as Unicode half blocks, one
 //! art pixel per half cell, so every terminal, Alacritty included, shows
 //! the same crisp pixel art without a graphics protocol. Dropped dice
-//! stamp in a lighter gray, like the parentheses in the check line, and
-//! their photos wash out toward the same gray.
+//! stamp in a lighter gray, like the parentheses in the check line. A
+//! graphics protocol keeps the photo's transparency and the terminal
+//! blends it over its own background; the half blocks flatten the photo
+//! onto the paper gray, and a dropped die washes out toward that gray.
 
 use std::collections::HashMap;
 
-use image::{Rgb, RgbImage};
+use image::{DynamicImage, Rgb, RgbImage};
 use oink_core::oink_rulebook::{DiceRoll, Die, RollKind};
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -153,9 +155,15 @@ impl DiceArt {
                 kept,
             };
             if !self.photos.contains_key(&key) {
-                let art = faces::bytes(roll.kind, roll.die, index, face)
-                    .and_then(|bytes| faces::picture(bytes, kept))
-                    .map(|picture| self.painter.view(picture));
+                let art = photo_image(
+                    roll.kind,
+                    roll.die,
+                    index,
+                    face,
+                    kept,
+                    self.painter.blends_alpha(),
+                )
+                .map(|picture| self.painter.view(picture));
                 if let Some(picture) = art {
                     self.photos.insert(key, picture);
                 }
@@ -178,6 +186,24 @@ impl DiceArt {
             .or_insert_with(|| die_image(roll.die, &number, kept));
         Some(DieArt::Generated(entry))
     }
+}
+
+/// The composited photo of one face: transparency kept for the graphics
+/// protocols that blend it over the terminal background, flattened onto
+/// the paper gray for the half blocks. A broken file returns `None`, and
+/// the overlay draws its generated art instead.
+fn photo_image(
+    kind: RollKind,
+    die: Die,
+    index: usize,
+    face: u16,
+    kept: bool,
+    blends_alpha: bool,
+) -> Option<DynamicImage> {
+    faces::bytes(kind, die, index, face).and_then(|bytes| match blends_alpha {
+        true => faces::transparent(bytes, kept),
+        false => faces::picture(bytes, kept),
+    })
 }
 
 /// The areas of the dice of `roll`, laid out in centered rows that fit
@@ -498,5 +524,26 @@ mod tests {
         let rolled = roll(Die::D6, vec![3], vec![true]);
         assert!(matches!(art.image(&rolled, 0), Some(DieArt::Generated(_))));
         assert!(art.photos.is_empty(), "text mode requests no photo");
+    }
+
+    #[test]
+    fn a_graphics_protocol_keeps_the_photo_transparent_and_the_half_blocks_flatten_it() {
+        let kept = photo_image(RollKind::Sum, Die::D6, 0, 3, true, true)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(
+            kept.get_pixel(0, 0).0[3],
+            0,
+            "corners stay transparent on a graphics protocol"
+        );
+
+        let flat = photo_image(RollKind::Sum, Die::D6, 0, 3, true, false)
+            .unwrap()
+            .into_rgb8();
+        assert_eq!(
+            flat.get_pixel(0, 0).0,
+            [PAPER; 3],
+            "the half blocks flatten the photo onto the paper"
+        );
     }
 }
