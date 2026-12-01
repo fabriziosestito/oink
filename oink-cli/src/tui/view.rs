@@ -11,9 +11,9 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
-use crate::game::THE_END;
 use crate::picture::{Art, Picture};
 use crate::wrap;
+use oink_bundle::THE_END;
 
 use super::app::{App, Screen, Side, Status};
 use super::dice::{self, DiceArt};

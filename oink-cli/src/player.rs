@@ -11,11 +11,10 @@ use oink_core::oink_rulebook::StateChange;
 use oink_core::{CheckRecord, Choice, Event};
 use ratatui::crossterm::terminal;
 
-use crate::bundle::Bundle;
-use crate::game::{self, THE_END};
 use crate::picture::Images;
 use crate::tui;
 use crate::wrap::wrap_plain;
+use oink_bundle::{game, Bundle, THE_END};
 
 const PROMPT: &str = "> ";
 const MIN_WIDTH: usize = 20;
@@ -215,7 +214,7 @@ fn pick_from_lines(count: usize, out: &mut dyn Write) -> Result<Option<usize>, B
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bundle::Story;
+    use oink_bundle::Story;
     use std::path::PathBuf;
 
     const RULEBOOK: &str = "

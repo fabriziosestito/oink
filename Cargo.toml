@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["oink-core", "oink-rulebook", "oink-cli", "oink-ui"]
+members = ["oink-core", "oink-rulebook", "oink-bundle", "oink-cli", "oink-ui"]
 # oink-m5paper is built separately with the espup toolchain (see Makefile)
 
 [workspace.package]
@@ -8,8 +8,11 @@ edition = "2021"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-bladeink = "2"
-bladeink-compiler = "2"
+base64 = "0.22"
+# Pinned exactly: 2.1.0 moved StoryError to a different module, so a fresh
+# resolve breaks oink-core. Move both lines together with that import.
+bladeink = "=2.0.0"
+bladeink-compiler = "=2.0.0"
 embedded-graphics = "0.8"
 profont = "0.7"
 serde = { version = "1", features = ["derive"] }
