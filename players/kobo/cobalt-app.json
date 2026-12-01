@@ -1,0 +1,11 @@
+{
+  "id": "oink",
+  "display_name": "oink",
+  "short_label": "oink",
+  "summary": "Play gamebook bundles on your reader.",
+  "page_description": "oink plays Ink gamebooks with dice checks, a character sheet, an inventory, and saves. The demo story is built in. Add your own bundles from the computer with one command.",
+  "version": "0.1.0",
+  "release_notes": "First version: the demo story, bundles from the app shelf, choices, checks, panels, and save slots.",
+  "glyph": "book",
+  "capabilities": []
+}
