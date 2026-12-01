@@ -123,8 +123,13 @@ The demo plays without any transfer. For your own game:
   scene.
 - A scene with a picture shows it above the prose, fitted to the page. When
   the picture is missing, its alt text shows in brackets instead.
+- A dialog scene names the speaker and shows the portrait above the prose.
+- A scene tagged `# dice: overlay` shows each active check on its own page: a
+  picture of every die, the total, and the outcome. Tap Continue for the next
+  check.
 - Tap Panels for the character sheet, the map, the inventory, the log, and
-  the save slots.
+  the save slots. The inventory lists the items carried, and a tap on one
+  opens its page with the picture, the weight, and the tags.
 - The page arrows and the physical page-turn buttons move through a long
   scene. The choices appear on the last page of the scene.
 - Back leaves a panel, then the story, then the application.

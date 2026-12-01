@@ -1,0 +1,182 @@
+//! Dice pictures for the check overlay: one grey shape per rolled die with
+//! the face stamped in the middle.
+//!
+//! The runtime takes grey bytes and dithers nothing, so this module draws at
+//! the size it is handed: a shape outline, a light fill, and a 3 by 5 digit
+//! font scaled up. Paper is white, ink is black, and the fill is a mid grey so
+//! the number stays the darkest thing on the tile.
+
+use oink_core::oink_rulebook::model::Die;
+use std::f32::consts::FRAC_1_SQRT_2;
+
+/// How many pixels of black outline a shape has.
+const OUTLINE: i32 = 3;
+/// The grey of a die face.
+const FILL: u8 = 200;
+
+/// One die as a square picture of grey bytes, row major.
+///
+/// `face` is the rolled number, already clamped to the die's sides. The shape
+/// follows the die: a circle for a coin, a square for a cube, a diamond for a
+/// four, eight, or ten sided die, and a hexagon for a twelve or twenty sided
+/// one. A percentile roll is a square like any other, because the number it
+/// carries is the tens and the units together.
+pub fn die_picture(face: u16, die: Die, size: u32) -> Vec<u8> {
+    let size = size.max(32);
+    let mut grey = vec![255u8; (size * size) as usize];
+    let centre = size as f32 / 2.0;
+    let radius = centre - 2.0;
+    let shape = Shape::of(die);
+    for y in 0..size {
+        for x in 0..size {
+            let depth = shape.depth(x as f32 + 0.5 - centre, y as f32 + 0.5 - centre, radius);
+            if depth < 0.0 {
+                continue;
+            }
+            let value = if depth <= OUTLINE as f32 { 0 } else { FILL };
+            grey[(y * size + x) as usize] = value;
+        }
+    }
+    draw_number(&mut grey, size, face);
+    grey
+}
+
+/// The outline of a die.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Shape {
+    Circle,
+    Square,
+    Diamond,
+    Hexagon,
+}
+
+impl Shape {
+    const fn of(die: Die) -> Self {
+        match die {
+            Die::D2 => Self::Circle,
+            Die::D6 | Die::Percentile => Self::Square,
+            Die::D4 | Die::D8 | Die::D10 => Self::Diamond,
+            Die::D12 | Die::D20 => Self::Hexagon,
+        }
+    }
+
+    /// How far inside the outline a point sits, in pixels. Positive inside,
+    /// zero on the line, negative outside.
+    fn depth(self, dx: f32, dy: f32, radius: f32) -> f32 {
+        // The half height of a regular flat topped hexagon of this radius.
+        let half = radius * 0.866_025_4;
+        match self {
+            Self::Circle => radius - (dx * dx + dy * dy).sqrt(),
+            Self::Square => (radius - dx.abs()).min(radius - dy.abs()),
+            // The L1 distance is the diamond's depth times the square root of
+            // two, which is how far one pixel of it moves the outline.
+            Self::Diamond => (radius - (dx.abs() + dy.abs())) * FRAC_1_SQRT_2,
+            Self::Hexagon => {
+                let side = (half - (dx.abs() * 0.866_025_4 + dy.abs() * 0.5)) * 1.154_700_5;
+                (radius - dx.abs()).min(half - dy.abs()).min(side)
+            }
+        }
+    }
+}
+
+/// The 3 by 5 digits, one bit per pixel, most significant bit on the left.
+const DIGITS: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111],
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b111, 0b001, 0b111, 0b100, 0b111],
+    [0b111, 0b001, 0b111, 0b001, 0b111],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b111, 0b001, 0b111],
+    [0b111, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b010, 0b010, 0b010],
+    [0b111, 0b101, 0b111, 0b101, 0b111],
+    [0b111, 0b101, 0b111, 0b001, 0b111],
+];
+
+/// Stamp `face` in the middle of the picture, in black.
+fn draw_number(grey: &mut [u8], size: u32, face: u16) {
+    let text = face.to_string();
+    let digits = text.len() as u32;
+    // Big enough to read on a panel held at arm's length, and small enough
+    // that two digits stay inside the shape.
+    let scale = (size / 8).max(2);
+    let gap = scale;
+    let width = digits * 3 * scale + (digits - 1) * gap;
+    let height = 5 * scale;
+    let left = (size.saturating_sub(width)) / 2;
+    let top = (size.saturating_sub(height)) / 2;
+    for (index, character) in text.chars().enumerate() {
+        let Some(digit) = character.to_digit(10) else {
+            continue;
+        };
+        let pattern = DIGITS[digit as usize];
+        let origin = left + (index as u32) * (3 * scale + gap);
+        for (row, bits) in pattern.iter().enumerate() {
+            for column in 0..3u32 {
+                if bits & (0b100 >> column) == 0 {
+                    continue;
+                }
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let x = origin + column * scale + dx;
+                        let y = top + (row as u32) * scale + dy;
+                        if x < size && y < size {
+                            grey[(y * size + x) as usize] = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn darkest(grey: &[u8]) -> u8 {
+        grey.iter().copied().min().unwrap_or(255)
+    }
+
+    #[test]
+    fn a_die_picture_is_the_size_asked_for() {
+        let grey = die_picture(4, Die::D6, 96);
+        assert_eq!(grey.len(), 96 * 96);
+        assert_eq!(darkest(&grey), 0, "there is ink on it");
+        assert!(grey.contains(&255), "paper stays white");
+        assert!(grey.contains(&FILL), "the face is filled");
+    }
+
+    #[test]
+    fn a_small_request_is_lifted_to_a_visible_size() {
+        let grey = die_picture(1, Die::D2, 8);
+        assert_eq!(grey.len(), 32 * 32);
+    }
+
+    #[test]
+    fn every_die_kind_draws() {
+        for die in [
+            Die::D2,
+            Die::D4,
+            Die::D6,
+            Die::D8,
+            Die::D10,
+            Die::D12,
+            Die::D20,
+            Die::Percentile,
+        ] {
+            let grey = die_picture(die.sides(), die, 64);
+            assert_eq!(grey.len(), 64 * 64, "{die:?}");
+            assert!(grey.contains(&0), "{die:?} has ink");
+        }
+    }
+
+    #[test]
+    fn twenty_is_two_digits() {
+        let grey = die_picture(20, Die::D20, 96);
+        assert!(grey.contains(&0));
+        let one = die_picture(1, Die::D20, 96);
+        let ink = |picture: &[u8]| picture.iter().filter(|pixel| **pixel == 0).count();
+        assert!(ink(&grey) > ink(&one), "two digits use more ink than one");
+    }
+}

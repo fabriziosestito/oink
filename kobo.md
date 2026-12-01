@@ -43,10 +43,10 @@ What is not done, and why:
    `rustup target add armv7-unknown-linux-musleabihf`.
 2. M4 needs the reader: `kobo setup`, `make kobo-device DEVICE=<address>`,
    then `players/kobo/scripts/push.sh bundle.oink <address>`.
-3. Scene pictures are drawn: `# image:` is decoded with `kobo-image` and
-   fitted above the prose, and the `# alt:` text takes its place when the
-   picture is missing. Portraits and the dice overlay are parsed but not
-   drawn.
+3. Every picture the plan named is drawn: the `# image:` scene picture with
+   the `# alt:` fallback, the dialog portrait with the speaker name, the item
+   picture on its own page, and the dice overlay with one generated picture
+   per rolled die.
 
 Changed files (git status at handover):
 
@@ -398,11 +398,16 @@ builds.
 
 ### M3: the full reading loop
 
-Status: done, except the dice overlay. Item 4 is done for the scene picture:
+Status: done, dice overlay included. Item 4 is done for the scene picture:
 the picture is decoded once per bundle with `kobo-image`, fitted to the prose
 width, drawn on the first page of the scene only, and measured with
 `kobo_ui::paginate_tagged_below` so its room is taken off the first page
-alone. The `# alt:` text is the fallback when the picture is missing. Opening the demo and decoding a picture both measure well
+alone. The `# alt:` text is the fallback when the picture is missing.
+The dice overlay draws one generated picture per rolled die (a tiny shape and
+digit renderer in `dice_art.rs`), the total, the outcome, and a Continue
+button that walks the queue. A dialog scene appends the speaker name as a
+block and its portrait as the page picture. The inventory is a row list, and
+a row opens an item page with the picture, weight, tags, and description. Opening the demo and decoding a picture both measure well
 inside the 250 ms callback deadline, and tests assert it. Note that this is
 post-rebase: upstream main moved the demo art from `.pgm` to `.png` and added
 the `# alt:` tag, which this player uses.

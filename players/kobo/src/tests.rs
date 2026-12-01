@@ -373,3 +373,118 @@ fn a_scene_picture_is_decoded_and_drawn() {
         "decoding {name} and drawing the page took {elapsed:?}"
     );
 }
+
+/// Walk the demo, taking the first choice, until `done` is true.
+fn story_until(done: impl Fn(&crate::story::Story) -> bool) -> crate::story::Story {
+    let archive =
+        oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
+    let mut story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
+    for _ in 0..250 {
+        if done(&story) {
+            return story;
+        }
+        if story.choose(0).is_err() {
+            break;
+        }
+    }
+    panic!("the demo never reached the state the test needs");
+}
+
+fn screen_from(commands: &[Command]) -> Screen {
+    commands
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::SetScreen(screen) => Some(screen.clone()),
+            _ => None,
+        })
+        .expect("a screen was set")
+}
+
+#[test]
+fn the_dice_overlay_shows_the_rolled_dice() {
+    let story = story_until(|story| story.dice_check().is_some());
+    let faces = story
+        .dice_check()
+        .and_then(|check| check.dice.as_ref())
+        .map(|roll| roll.dice.clone())
+        .expect("a roll");
+    let app = App {
+        view: crate::View::Dice,
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let screen = screen_from(&runner.start());
+    let issues = screen.validate(&CLARA_BW_METRICS);
+    assert!(issues.is_empty(), "the dice screen fits: {issues:?}");
+    let debug = format!("{screen:?}");
+    let pictures = debug.matches("handle: PictureHandle").count();
+    assert_eq!(pictures, faces.len(), "one picture per rolled die: {debug}");
+    assert!(
+        debug.contains("total"),
+        "the total is on the dice screen: {debug}"
+    );
+    assert!(debug.contains("Continue"), "there is a way on: {debug}");
+
+    // Continue walks the queue and lands back on the page.
+    let commands = runner.action(kobo_sdk::action_id("dice-next"));
+    let screen = screen_from(&commands);
+    let issues = screen.validate(&CLARA_BW_METRICS);
+    assert!(issues.is_empty(), "the next screen fits: {issues:?}");
+}
+
+#[test]
+fn a_dialog_shows_the_speaker_and_the_portrait() {
+    let story =
+        story_until(|story| story.scene.mode == "dialog" && story.portrait_image().is_some());
+    let speaker = story.speaker_name().expect("a speaker").to_owned();
+    let app = App {
+        view: crate::View::Reading,
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let screen = screen_from(&runner.start());
+    let issues = screen.validate(&CLARA_BW_METRICS);
+    assert!(issues.is_empty(), "the dialog page fits: {issues:?}");
+    let debug = format!("{screen:?}");
+    assert!(
+        debug.contains("PictureHandle"),
+        "the portrait is drawn: {debug}"
+    );
+    assert!(debug.contains(&speaker), "the speaker is named: {debug}");
+}
+
+#[test]
+fn an_item_page_shows_its_picture() {
+    let story = story_until(|story| {
+        story.item_ids().iter().any(|id| {
+            story
+                .item_detail(id)
+                .is_some_and(|item| item.image.is_some())
+        })
+    });
+    let id = story
+        .item_ids()
+        .into_iter()
+        .find(|id| {
+            story
+                .item_detail(id)
+                .is_some_and(|item| item.image.is_some())
+        })
+        .expect("an item with a picture");
+    let app = App {
+        view: crate::View::Item(id),
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let screen = screen_from(&runner.start());
+    let issues = screen.validate(&CLARA_BW_METRICS);
+    assert!(issues.is_empty(), "the item page fits: {issues:?}");
+    assert!(
+        format!("{screen:?}").contains("PictureHandle"),
+        "the item picture is drawn: {screen:?}"
+    );
+}

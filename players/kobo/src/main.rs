@@ -5,6 +5,7 @@
 //! draws the scene. The runtime owns the panel, the input, and the files, so
 //! nothing here opens a path or a socket.
 
+mod dice_art;
 mod pages;
 mod story;
 mod view;
@@ -34,7 +35,7 @@ const LAST: &str = "last.bundle";
 const AUTO: &str = "save.auto";
 
 /// The screen the application is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
     Library,
     Loading,
@@ -43,6 +44,10 @@ pub enum View {
     /// The list of fixed pages.
     Panels,
     Menu,
+    /// One item of the inventory, with its picture.
+    Item(String),
+    /// The dice of one check, as pictures.
+    Dice,
 }
 
 /// The fixed pages, as the `ui` block of `config.yaml` names them.
@@ -106,6 +111,10 @@ pub struct App {
     pub panel_page: usize,
     /// Decoded scene pictures, by archive path.
     pub pictures: std::collections::BTreeMap<String, TilePicture>,
+    /// The dice pictures of the check on show.
+    pub dice_pictures: Vec<TilePicture>,
+    /// Decoded item pictures, by item id.
+    pub item_pictures: std::collections::BTreeMap<String, TilePicture>,
     /// The next picture handle to hand out.
     next_picture: u32,
     download: Option<ShelfDownload>,
@@ -129,6 +138,8 @@ impl Default for App {
             panel: Panel::Sheet,
             panel_page: 0,
             pictures: std::collections::BTreeMap::new(),
+            dice_pictures: Vec::new(),
+            item_pictures: std::collections::BTreeMap::new(),
             next_picture: 1,
             download: None,
             retry: None,
@@ -168,6 +179,8 @@ impl App {
 
     fn start_story(&mut self, context: &mut Context, archive: Archive, source: &str) {
         self.pictures.clear();
+        self.item_pictures.clear();
+        self.dice_pictures.clear();
         match Story::open(archive, source, self.seed) {
             Ok(mut story) => {
                 if let Some(save) = self.pending_save.take() {
@@ -178,11 +191,16 @@ impl App {
                         self.notice = Some((BannerLevel::Error, error));
                     }
                 }
+                let dice = story.dice_check().is_some();
                 self.story = Some(story);
                 self.view = View::Reading;
                 self.retry = None;
                 self.progress = None;
                 context.store().save(LAST, source.to_owned());
+                if dice {
+                    self.open_dice(context);
+                    return;
+                }
             }
             Err(error) => self.fail(context, error),
         }
@@ -203,11 +221,16 @@ impl App {
     /// when the scene first asks for it and kept for the scenes that repeat
     /// it. The handle lives until another bundle opens.
     pub fn prepare_picture(&mut self, context: &mut Context) {
+        if let View::Item(id) = &self.view {
+            let id = id.clone();
+            self.prepare_item_picture(context, &id);
+            return;
+        }
         if !matches!(self.view, View::Reading) {
             return;
         }
         let Some(story) = &self.story else { return };
-        let Some(name) = story.scene_image() else {
+        let Some(name) = story.page_picture() else {
             return;
         };
         if self.pictures.contains_key(name) {
@@ -246,21 +269,117 @@ impl App {
         }
     }
 
-    /// The picture of the current scene, when one is ready.
+    /// The picture that stands above the prose, when one is ready.
     pub fn picture(&self) -> Option<&TilePicture> {
         let story = self.story.as_ref()?;
-        let name = story.scene_image()?;
+        let name = story.page_picture()?;
         self.pictures.get(name)
+    }
+
+    /// Decode and hand over the picture of the item on its own page.
+    fn prepare_item_picture(&mut self, context: &mut Context, id: &str) {
+        if self.item_pictures.contains_key(id) {
+            return;
+        }
+        let Some(story) = &self.story else { return };
+        let Some(item) = story.item_detail(id) else {
+            return;
+        };
+        let Some(name) = item.image else { return };
+        let Some(bytes) = story.images.get(&name) else {
+            return;
+        };
+        let metrics = context.metrics();
+        let width = u32::try_from(metrics.readable_width().max(1)).unwrap_or(1);
+        let height = u32::try_from(metrics.tenth_mm(view::ITEM_TENTHS_MM).max(1)).unwrap_or(1);
+        let prepared = kobo_image::decode(bytes).and_then(|picture| {
+            picture
+                .prepare(width, height, kobo_image::FitMode::Contain)
+                .map(|fitted| (fitted.width(), fitted.height(), fitted.into_grey()))
+        });
+        match prepared {
+            Ok((width, height, grey)) => {
+                let handle = PictureHandle(self.next_picture);
+                self.next_picture = self.next_picture.saturating_add(1);
+                if let Some(tile) = context.put_picture(handle, width, height, grey) {
+                    self.item_pictures.insert(id.to_owned(), tile);
+                }
+            }
+            Err(error) => {
+                self.notice = Some((
+                    BannerLevel::Error,
+                    format!("the picture {name} does not decode: {error}"),
+                ));
+            }
+        }
     }
 
     fn choose(&mut self, context: &mut Context, index: usize) {
         let Some(story) = &mut self.story else { return };
-        if let Err(error) = story.choose(index) {
-            self.notice = Some((BannerLevel::Error, error));
-        } else {
-            self.notice = None;
+        match story.choose(index) {
+            Ok(()) => {
+                self.notice = None;
+                if story.dice_check().is_some() {
+                    self.open_dice(context);
+                    return;
+                }
+            }
+            Err(error) => self.notice = Some((BannerLevel::Error, error)),
         }
         self.show(context);
+    }
+
+    // ---- the dice overlay -------------------------------------------------
+
+    /// Show the dice of the first check the scene queued.
+    fn open_dice(&mut self, context: &mut Context) {
+        self.prepare_dice(context);
+        self.view = View::Dice;
+        self.show(context);
+    }
+
+    /// Hand over one picture per rolled die.
+    fn prepare_dice(&mut self, context: &mut Context) {
+        if !self.dice_pictures.is_empty() {
+            return;
+        }
+        let Some(check) = self.story.as_ref().and_then(|story| story.dice_check()) else {
+            return;
+        };
+        let Some(roll) = &check.dice else { return };
+        let size = u32::try_from(context.metrics().tenth_mm(250).max(32)).unwrap_or(200);
+        for face in &roll.dice {
+            let grey = dice_art::die_picture(*face, roll.die, size);
+            let handle = PictureHandle(self.next_picture);
+            self.next_picture = self.next_picture.saturating_add(1);
+            if let Some(tile) = context.put_picture(handle, size, size, grey) {
+                self.dice_pictures.push(tile);
+            }
+        }
+    }
+
+    /// Drop the dice pictures of the check just left.
+    fn drop_dice_pictures(&mut self, context: &mut Context) {
+        for picture in self.dice_pictures.drain(..) {
+            context.drop_picture(picture.handle);
+        }
+    }
+
+    /// Leave the shown check, and close the overlay when none is left.
+    fn next_dice(&mut self, context: &mut Context) {
+        let more = self
+            .story
+            .as_mut()
+            .map(|story| story.next_dice())
+            .unwrap_or(false);
+        self.drop_dice_pictures(context);
+        if more {
+            self.prepare_dice(context);
+            self.show(context);
+        } else {
+            self.view = View::Reading;
+            self.show(context);
+        }
     }
 
     fn turn(&mut self, context: &mut Context, forward: bool) {
@@ -284,6 +403,13 @@ impl App {
         view::reading_pages(self, metrics, story).len().max(1)
     }
 
+    /// Open one item of the inventory.
+    fn open_item(&mut self, context: &mut Context, id: &str) {
+        self.notice = None;
+        self.view = View::Item(id.to_owned());
+        self.show(context);
+    }
+
     fn open_panel(&mut self, context: &mut Context, panel: Panel) {
         self.panel = panel;
         self.panel_page = 0;
@@ -298,6 +424,15 @@ impl App {
                 self.notice = None;
                 self.view = View::Library;
                 context.shelf().list();
+                self.show(context);
+            }
+            View::Dice => {
+                // The overlay is skipped: the check is still in the log.
+                self.next_dice(context);
+            }
+            View::Item(_) => {
+                self.notice = None;
+                self.view = View::Panel(Panel::Inventory);
                 self.show(context);
             }
             View::Panel(_) | View::Panels | View::Menu => {
@@ -428,6 +563,23 @@ impl KoboApp for App {
         if action == action_id("library-back") {
             self.library_page = self.library_page.saturating_sub(1);
             self.show(context);
+            return;
+        }
+        if action == action_id("dice-next") {
+            self.next_dice(context);
+            return;
+        }
+        let ids = self
+            .story
+            .as_ref()
+            .map(|story| story.item_ids())
+            .unwrap_or_default();
+        if let Some(id) = ids
+            .iter()
+            .find(|id| action == action_id(&format!("item.{id}")))
+        {
+            let id = id.clone();
+            self.open_item(context, &id);
             return;
         }
         if action == action_id("panels") {
