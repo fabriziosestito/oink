@@ -5,6 +5,7 @@
 //! the two players show the same tags, the same checks, and the same choices.
 //! This module adds the page as a number and a log of state changes.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use oink_bundle::Archive;
@@ -24,6 +25,8 @@ pub struct Story {
     pub title: String,
     /// The shelf name this bundle came from, or `demo`.
     pub source: String,
+    /// The pictures the archive carries, by bundle-relative path.
+    pub images: BTreeMap<String, Vec<u8>>,
     pub engine: Engine,
     pub rulebook: Rc<Rulebook>,
     pub ui: UiConfig,
@@ -35,7 +38,7 @@ pub struct Story {
 
 impl Story {
     /// Build the engine from a decoded envelope and start the story.
-    pub fn open(archive: &Archive, source: &str, seed: Option<u64>) -> Result<Self, String> {
+    pub fn open(archive: Archive, source: &str, seed: Option<u64>) -> Result<Self, String> {
         let data = GameData::from_yaml(&archive.config, &archive.rulebook)
             .map_err(|error| format!("the rulebook does not load: {error}"))?;
         let rulebook = Rc::clone(&data.rulebook);
@@ -54,6 +57,7 @@ impl Story {
         let mut story = Self {
             title,
             source: source.to_owned(),
+            images: archive.images,
             engine,
             rulebook,
             ui,
@@ -173,6 +177,13 @@ impl Story {
         lines
     }
 
+    /// The picture of the current scene, when a tag names one the archive
+    /// carries.
+    pub fn scene_image(&self) -> Option<&str> {
+        let name = self.scene.image.as_deref()?;
+        self.images.contains_key(name).then_some(name)
+    }
+
     /// Plain choice text, for the rows.
     pub fn choice_texts(&self) -> Vec<String> {
         self.scene
@@ -278,7 +289,7 @@ mod tests {
 
     #[test]
     fn the_demo_opens_on_a_scene_with_choices() {
-        let story = Story::open(&demo(), "demo", Some(7)).expect("the demo starts");
+        let story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         assert_eq!(story.title, "The High Pass");
         assert!(!story.blocks.is_empty(), "the first scene has prose");
         assert!(
@@ -290,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_choice_moves_the_scene_and_the_log_records_changes() {
-        let mut story = Story::open(&demo(), "demo", Some(7)).expect("the demo starts");
+        let mut story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         let first = story.blocks[0].text.clone();
         story.choose(0).expect("the first choice works");
         assert_ne!(story.blocks[0].text, first);
@@ -299,7 +310,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_restores_the_same_scene() {
-        let mut story = Story::open(&demo(), "demo", Some(7)).expect("the demo starts");
+        let mut story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         story.choose(0).expect("the first choice works");
         let text = story.blocks[0].text.clone();
         let snapshot = story.snapshot().expect("the game saves");
@@ -310,7 +321,7 @@ mod tests {
 
     #[test]
     fn the_panels_have_lines() {
-        let story = Story::open(&demo(), "demo", Some(7)).expect("the demo starts");
+        let story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         assert!(!story.sheet_lines().is_empty());
         assert!(
             story.sheet_lines().iter().any(|line| line.heading),
@@ -322,7 +333,7 @@ mod tests {
 
     #[test]
     fn the_sheet_values_open_the_page_and_the_bar_has_all_the_buttons() {
-        let story = Story::open(&demo(), "demo", Some(7)).expect("the demo starts");
+        let story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         // The demo config puts its values on the bottom bar and leaves the
         // buttons out on purpose.
         assert!(story.header().contains("Focus"), "{}", story.header());

@@ -135,7 +135,9 @@ a bundle arrives as one `.oink` archive on the application's shelf,
 `oink-bundle` decodes it, and the engine loads the
 precompiled story. The scene page paginates with the SDK's own prose measure,
 so the last paragraph of a page never falls off the panel; the choices are
-rows under the last page. The fixed pages come from `oink-ui::content`, the
+rows under the last page. A scene picture is decoded with `kobo-image`,
+fitted to the prose width, and handed to the runtime once per bundle. When
+the picture is missing, the `# alt:` text is the first block of the page. The fixed pages come from `oink-ui::content`, the
 same panels the terminal player shows. The crate is outside the workspace,
 because it needs the Cobalt checkout and its toolchain, and it is
 AGPL-3.0-only, because `kobo-sdk` is.

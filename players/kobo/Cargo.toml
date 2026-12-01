@@ -13,6 +13,7 @@ publish = false
 [dependencies]
 kobo-sdk = { path = "../../../Cobalt/crates/kobo-sdk", features = ["text"] }
 kobo-ui = { path = "../../../Cobalt/crates/kobo-ui" }
+kobo-image = { path = "../../../Cobalt/crates/kobo-image" }
 oink-core = { path = "../../oink-core" }
 oink-bundle = { path = "../../oink-bundle", default-features = false }
 oink-ui = { path = "../../oink-ui", default-features = false }

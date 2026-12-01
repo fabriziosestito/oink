@@ -9,8 +9,9 @@ the input, and the files, and this crate describes screens.
 - The demo story, The High Pass, is built into the binary and plays offline.
 - A bundle arrives as one `.oink` file on the application's shelf, and the
   library lists what is there.
-- A scene shows the sheet values, the prose with its emphasis, the check
-  records, the numbered choices, and the pages of a long scene.
+- A scene shows the sheet values, the scene picture, the prose with its
+  emphasis, the check records, the numbered choices, and the pages of a long
+  scene. When a picture cannot be shown, its `# alt:` text takes its place.
 - The Panels button opens the character sheet, the map, the inventory, the
   log, and the save slots.
 - The application saves on every scene it leaves, and it restores the last
@@ -94,8 +95,9 @@ See [docs/kobo.md](../../docs/kobo.md) for the user guide and
 - Cobalt apps read their own shelf, not a folder on the card. There is no
   `/oink` folder to copy into over USB. The push above is the supported way
   in, and it needs Wi-Fi.
-- Pictures in a scene are packed but not drawn yet. The scene shows its text.
 - The dice overlay is not drawn yet. Checks appear as text lines.
+- Portraits and item pictures are packed but not drawn: the scene picture is
+  the only picture on the page.
 - A callback has 250 ms. Loading a bundle parses YAML and the story inside
   one callback, which is measured at about 30 ms for the demo.
 

@@ -6,7 +6,9 @@
 //! pages and then maps every paginated piece back to the blocks it came from.
 //! That keeps the emphasis of a paragraph that the paginator split.
 
-use kobo_sdk::{DisplayMetrics, ParagraphPresentation, ProseArea, RichTextSpan, TextPresentation};
+use kobo_sdk::{
+    DisplayMetrics, ParagraphPresentation, ProseArea, QuoteRole, RichTextSpan, TextPresentation,
+};
 use kobo_ui::Face;
 use oink_core::markup::Run;
 
@@ -89,50 +91,61 @@ pub fn area(metrics: DisplayMetrics, nav_bar: bool, reserve: i32) -> ProseArea {
 
 /// Paginate the blocks into pages of blocks.
 ///
-/// A paragraph that does not fit is split by the paginator. The pieces come
-/// back as separate blocks, with the emphasis spans of each piece rebased on
-/// its own text.
+/// `first_page` is room taken off the first page only, for something drawn
+/// once above the prose, such as the scene picture. `reserve` is room taken
+/// off every page, for the choice rows under the last one.
+///
+/// The paginator carries each block's index through the break, so a split
+/// paragraph keeps its emphasis without searching the text for itself.
 pub fn paginate(
     metrics: DisplayMetrics,
     blocks: &[Block],
     nav_bar: bool,
+    first_page: i32,
     reserve: i32,
 ) -> Vec<Vec<Block>> {
     if blocks.is_empty() {
         return Vec::new();
     }
-    let mut flat = String::new();
-    let mut offsets = Vec::with_capacity(blocks.len());
-    for (index, block) in blocks.iter().enumerate() {
-        if index > 0 {
-            flat.push_str("\n\n");
-        }
-        offsets.push(flat.len());
-        flat.push_str(&block.text);
-    }
-    let pages = kobo_ui::paginate(&flat, area(metrics, nav_bar, reserve));
-    let mut cursor = 0;
+    let paragraphs: Vec<(u32, u8, QuoteRole, &str)> = blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| {
+            (
+                u32::try_from(index).unwrap_or(u32::MAX),
+                0,
+                QuoteRole::Body,
+                block.text.as_str(),
+            )
+        })
+        .collect();
+    let pages = kobo_ui::paginate_tagged_below(
+        &paragraphs,
+        &metrics,
+        area(metrics, nav_bar, reserve),
+        first_page,
+    );
+    // A paragraph split across a page break arrives as several pieces, so the
+    // search for a piece starts where the previous piece of that block ended.
+    let mut cursors: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
     let mut out = Vec::with_capacity(pages.len());
     for page in pages {
         let mut pieces = Vec::with_capacity(page.len());
-        for paragraph in page {
-            // The paginator trims and normalises whitespace, so the piece is
-            // found forward from the last one rather than assumed to start
-            // at a fixed offset. A miss costs the emphasis, not the text.
-            let found = flat[cursor..]
-                .find(paragraph.as_str())
-                .map(|at| cursor + at);
-            match found {
-                Some(start) => {
-                    let end = start + paragraph.len();
-                    cursor = end;
-                    pieces.push(Block {
-                        text: paragraph,
-                        spans: spans_within(blocks, &offsets, start, end),
-                    });
-                }
-                None => pieces.push(Block::plain(paragraph)),
-            }
+        for (index, _depth, _role, text) in page {
+            let Some(block) = blocks.get(usize::try_from(index).unwrap_or(usize::MAX)) else {
+                continue;
+            };
+            let from = cursors.get(&index).copied().unwrap_or(0);
+            let start = block.text[from..]
+                .find(text.as_str())
+                .map(|at| from + at)
+                .unwrap_or(from);
+            let end = start + text.len();
+            cursors.insert(index, end.min(block.text.len()));
+            pieces.push(Block {
+                spans: rebase(&block.spans, start, end),
+                text,
+            });
         }
         if !pieces.is_empty() {
             out.push(pieces);
@@ -141,35 +154,21 @@ pub fn paginate(
     out
 }
 
-/// Every span of the source blocks that falls inside `start..end`, moved to
-/// the range of a page piece.
-fn spans_within(
-    blocks: &[Block],
-    offsets: &[usize],
-    start: usize,
-    end: usize,
-) -> Vec<RichTextSpan> {
-    let mut spans = Vec::new();
-    for (block, offset) in blocks.iter().zip(offsets) {
-        let block_end = offset + block.text.len();
-        if block_end <= start || *offset >= end {
-            continue;
-        }
-        for span in &block.spans {
-            let span_start = offset + span.start;
-            let span_end = offset + span.end;
-            let clipped_start = span_start.max(start);
-            let clipped_end = span_end.min(end);
-            if clipped_start < clipped_end {
-                spans.push(RichTextSpan {
-                    start: clipped_start - start,
-                    end: clipped_end - start,
-                    presentation: span.presentation,
-                });
-            }
+/// The spans of one block that fall inside `start..end`, moved to a piece.
+fn rebase(spans: &[RichTextSpan], start: usize, end: usize) -> Vec<RichTextSpan> {
+    let mut out = Vec::new();
+    for span in spans {
+        let clipped_start = span.start.max(start);
+        let clipped_end = span.end.min(end);
+        if clipped_start < clipped_end {
+            out.push(RichTextSpan {
+                start: clipped_start - start,
+                end: clipped_end - start,
+                presentation: span.presentation,
+            });
         }
     }
-    spans
+    out
 }
 
 #[cfg(test)]
@@ -238,7 +237,7 @@ mod tests {
                 ..TextPresentation::default()
             },
         });
-        let pages = paginate(CLARA_BW_METRICS, &[block.clone()], true, 0);
+        let pages = paginate(CLARA_BW_METRICS, &[block.clone()], true, 0, 0);
         assert!(pages.len() > 1, "the paragraph must not fit one page");
         let mut seen = false;
         for page in &pages {
@@ -260,7 +259,7 @@ mod tests {
             Block::plain("The first paragraph."),
             Block::plain("The second paragraph."),
         ];
-        let pages = paginate(CLARA_BW_METRICS, &blocks, true, 0);
+        let pages = paginate(CLARA_BW_METRICS, &blocks, true, 0, 0);
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].len(), 2);
     }

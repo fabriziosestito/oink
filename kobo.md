@@ -43,9 +43,10 @@ What is not done, and why:
    `rustup target add armv7-unknown-linux-musleabihf`.
 2. M4 needs the reader: `kobo setup`, `make kobo-device DEVICE=<address>`,
    then `players/kobo/scripts/push.sh bundle.oink <address>`.
-3. Scene pictures, portraits, and the dice overlay are packed and parsed but
-   not drawn. The demo art is `.pgm`, and the SDK decodes PNG and JPEG, so
-   this needs a converter step or a `.pgm` decoder first.
+3. Scene pictures are drawn: `# image:` is decoded with `kobo-image` and
+   fitted above the prose, and the `# alt:` text takes its place when the
+   picture is missing. Portraits and the dice overlay are parsed but not
+   drawn.
 
 Changed files (git status at handover):
 
@@ -397,9 +398,14 @@ builds.
 
 ### M3: the full reading loop
 
-Status: done, except item 4: pictures and the dice overlay are not drawn.
-Opening the demo measures well inside the 250 ms callback deadline, and a
-test asserts it.
+Status: done, except the dice overlay. Item 4 is done for the scene picture:
+the picture is decoded once per bundle with `kobo-image`, fitted to the prose
+width, drawn on the first page of the scene only, and measured with
+`kobo_ui::paginate_tagged_below` so its room is taken off the first page
+alone. The `# alt:` text is the fallback when the picture is missing. Opening the demo and decoding a picture both measure well
+inside the 250 ms callback deadline, and tests assert it. Note that this is
+post-rebase: upstream main moved the demo art from `.pgm` to `.png` and added
+the `# alt:` tag, which this player uses.
 
 1. Scenes, pagination, choices, checks, notices, emphasis markup.
 2. The two bars from `oink-ui::config`, the panels, the map screen.

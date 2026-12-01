@@ -387,5 +387,9 @@ theme, and deployment.
       the sheet, map, inventory and log panels, autosave and three slots.
       It builds and plays in the simulator. The device build needs an ARM C
       compiler, and the run on a reader is not done yet.
-- [ ] Kobo pictures and the dice overlay: scene pictures, portraits, and the
-      generated dice art that the terminal player draws.
+- [x] Kobo scene pictures: the `# image:` picture is decoded with
+      `kobo-image`, fitted above the prose, and replaced by the `# alt:` text
+      when it cannot be shown.
+- [ ] Kobo portraits, item pictures, and the dice overlay: the speaker
+      portrait column and the generated dice art that the terminal player
+      draws.

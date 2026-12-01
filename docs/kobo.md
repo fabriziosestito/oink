@@ -119,7 +119,10 @@ The demo plays without any transfer. For your own game:
 
 ## Controls
 
-- Tap a numbered choice to take it.
+- Tap a numbered choice to take it. The choices appear on the last page of a
+  scene.
+- A scene with a picture shows it above the prose, fitted to the page. When
+  the picture is missing, its alt text shows in brackets instead.
 - Tap Panels for the character sheet, the map, the inventory, the log, and
   the save slots.
 - The page arrows and the physical page-turn buttons move through a long
