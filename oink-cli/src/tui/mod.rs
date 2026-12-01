@@ -4,6 +4,7 @@
 
 mod app;
 mod dice;
+mod faces;
 mod text;
 mod theme;
 mod view;
@@ -92,7 +93,7 @@ fn play(
         true => cover_image.map(|picture| painter.view(picture)),
         false => None,
     };
-    let mut dice_art = DiceArt::new();
+    let mut dice_art = DiceArt::new(painter.clone());
     let saves = Saves::beside(&bundle.dir, crate::saves::SAVE_SLOTS);
     let presentation = Presentation {
         top_bar: ui.top_bar,
