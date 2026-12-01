@@ -69,17 +69,26 @@ cargo build --release --target armv7-unknown-linux-musleabihf
 
 ## Install and play
 
-Cobalt must be on the reader. The browser installer at
-<https://bandarlabs.github.io/Cobalt/install/> writes it, and the terminal
-installer also turns on SSH, which the push below needs.
+A Cobalt app cannot be side-loaded: the runtime checks a signature that a
+local build does not have. The player therefore ships inside Cobalt itself.
 
 ```sh
-kobo setup                      # once, over USB; turns on SSH
-kobo build --device             # or the cargo command above
-kobo deploy --device <address>  # installs this application over Wi-Fi
+players/kobo/scripts/install-on-kobo.sh ../Cobalt
+rustup target add armv7-unknown-linux-musleabihf
+cd ../Cobalt
+RUSTUP_TOOLCHAIN=stable cargo run -p kobo-cli -- package --out KoboRoot.tgz
 ```
 
-Then open oink from the NickelMenu entry.
+The script copies this crate to `apps/oink` in the Cobalt checkout, adds it to
+the workspace, adds `bin/kobo-oink` to the installed binaries, and adds the
+tile to the launcher. `RUSTUP_TOOLCHAIN=stable` is required because the
+checkout pins Rust 1.85.1 and the oink engine's Ink runtime needs a newer one.
+
+The build needs a C cross-compiler for ARM: `sudo apt-get install
+gcc-arm-linux-gnueabihf`, or zig on the PATH. Then copy `KoboRoot.tgz` to
+`.kobo` on the reader over USB, eject, and restart. With the reader already
+on Wi-Fi, `RUSTUP_TOOLCHAIN=stable kobo deploy --device <address>` does the
+same without USB.
 
 ## Add a bundle
 
