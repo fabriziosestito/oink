@@ -426,7 +426,9 @@ a load, and a failed-write retry.
 
 ### M4: the owner's Kobo
 
-Status: blocked on the reader itself. The route is now known and built:
+Status: blocked on the reader accepting the USB connection. The route is
+chosen: bundle Cobalt with the app and reinstall the package. The package is
+built and checked:
 `players/kobo/scripts/install-on-kobo.sh` copies the player into a Cobalt
 checkout as `apps/oink`, adds it to the package and to the launcher, and
 `kobo package` writes a `KoboRoot.tgz` that holds `bin/kobo-oink`. Copying

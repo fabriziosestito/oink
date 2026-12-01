@@ -84,6 +84,12 @@ application only through the Store or as part of the runtime's own build,
 because it checks a signature that a build on this computer does not have.
 The player therefore goes onto the reader inside Cobalt itself.
 
+This installs a runtime built on this computer, so it replaces the Cobalt
+that is already on the reader. The reader's books, settings, and application
+data stay where they are; the runtime binaries and the launcher's list of
+built-in applications are replaced. Undo it by installing the published
+Cobalt again.
+
 One script does the checkout work for you:
 
 ```sh
