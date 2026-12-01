@@ -137,10 +137,27 @@ precompiled story. The scene page paginates with the SDK's own prose measure,
 so the last paragraph of a page never falls off the panel; the choices are
 rows under the last page. A scene picture is decoded with `kobo-image`,
 fitted to the prose width, and handed to the runtime once per bundle. When
-the picture is missing, the `# alt:` text is the first block of the page. The fixed pages come from `oink-ui::content`, the
-same panels the terminal player shows. The crate is outside the workspace,
-because it needs the Cobalt checkout and its toolchain, and it is
-AGPL-3.0-only, because `kobo-sdk` is.
+the picture is missing, the `# alt:` text is the first block of the page. The
+fixed pages come from `oink-ui::content`, the same panels the terminal player
+shows, and the inventory opens an item page with its picture. A dialog names
+its speaker above the prose and shows the portrait there, because the runtime
+lays prose out at the full page width and has no column beside it. A scene
+tagged `# dice: overlay` shows each active check as a generated picture per
+die, drawn as greys by `players/kobo/src/dice_art.rs`.
+
+Four Cobalt rules shape that code, and they are worth knowing before changing
+it. Screens are descriptions: the runtime measures, lays out, and refreshes,
+so nothing in the player draws. A lifecycle callback must return within
+250 ms, so bundle decoding and story loading happen in one step and a test
+asserts the demo fits. Files are brokered: an application reads its own store
+and shelf, never a directory or a socket, which is why a bundle is one archive
+on the shelf and saves are store keys (`save.1` to `save.3`, `save.auto`, and
+`last.bundle`). And the runtime only admits signed Store packages or
+applications built into it, so the player reaches a reader inside a locally
+built Cobalt package rather than as a file of its own.
+
+The crate is outside the workspace, because it needs the Cobalt checkout and
+its toolchain, and it is AGPL-3.0-only, because `kobo-sdk` is.
 
 ## Fixed definitions and live state
 

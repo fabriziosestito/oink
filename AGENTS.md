@@ -387,6 +387,9 @@ theme, and deployment.
       the sheet, map, inventory and log panels, autosave and three slots.
       It plays in the simulator and on a Libra 2 running firmware 4.38.23852,
       installed inside the Cobalt package by `make kobo-install`.
+- [ ] Kobo Store publication: a pull request to BandarLabs/Cobalt, so the
+      player installs from the reader's Store instead of inside a locally
+      built runtime package.
 - [x] Kobo scene pictures: the `# image:` picture is decoded with
       `kobo-image`, fitted above the prose, and replaced by the `# alt:` text
       when it cannot be shown.
