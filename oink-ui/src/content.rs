@@ -12,6 +12,7 @@ use oink_core::{CheckRecord, Event};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::config::{Stat, StatKind};
+use crate::reader;
 
 /// The number of inventory items on one page. A fixed player default.
 pub const ITEMS_PER_PAGE: usize = 8;
@@ -242,11 +243,15 @@ impl Scene {
         }
     }
 
-    /// The full page flow: prose, checks, then numbered choices.
+    /// The full page flow: prose, compact passive results, then numbered
+    /// choices.
     ///
     /// Blocks are separated by one blank line. A paragraph with no text adds
-    /// nothing. The column count is clamped to at least one.
-    pub fn lines(&self, columns: usize) -> Vec<Line> {
+    /// nothing. The column count is clamped to at least one. Only passive
+    /// checks reach the flow, as one compact line each with the ability name
+    /// resolved from the rulebook: active checks belong to the dice overlay
+    /// or to the debug diagnostics, never to the shared reader flow.
+    pub fn lines(&self, rulebook: &Rulebook, columns: usize) -> Vec<Line> {
         let columns = columns.max(1);
         let mut lines = Vec::new();
         for paragraph in &self.paragraphs {
@@ -261,14 +266,21 @@ impl Scene {
             }
             lines.extend(wrapped);
         }
-        if !self.checks.is_empty() {
+        let passive: Vec<&CheckRecord> = self
+            .checks
+            .iter()
+            .filter(|check| check.dice.is_none())
+            .collect();
+        if !passive.is_empty() {
             if !lines.is_empty() {
                 lines.push(Line::blank());
             }
-            for check in &self.checks {
-                // The record uses underscores for Ink outcome names.
-                let text = check.describe().replace('_', " ");
-                lines.extend(wrap_text(&text, columns, Tone::Dim));
+            for check in passive {
+                lines.extend(wrap_text(
+                    &reader::passive_result(check, rulebook),
+                    columns,
+                    Tone::Dim,
+                ));
             }
         }
         if !self.choices.is_empty() {
@@ -658,8 +670,8 @@ impl Pager {
     }
 
     /// A pager over a scene at the given text size.
-    pub fn from_scene(scene: &Scene, columns: usize, rows: usize) -> Self {
-        Self::new(scene.lines(columns), rows)
+    pub fn from_scene(scene: &Scene, rulebook: &Rulebook, columns: usize, rows: usize) -> Self {
+        Self::new(scene.lines(rulebook, columns), rows)
     }
 
     pub fn lines(&self) -> &[Line] {
@@ -967,8 +979,26 @@ fn push<S: Copy + PartialEq>(line: &mut Vec<(String, S)>, text: &str, style: S) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oink_core::oink_rulebook::Breakdown;
+    use oink_core::oink_rulebook::{Breakdown, DiceRoll, Die, RollKind};
     use oink_core::Choice;
+
+    const FLOW_RULEBOOK: &str = r#"
+characteristics:
+  intellect: { name: Intellect, min: 1, max: 14, default: 5 }
+abilities:
+  logic: { name: Logic, characteristic: intellect }
+"#;
+
+    fn flow_rulebook() -> Rulebook {
+        Rulebook::load(FLOW_RULEBOOK)
+            .expect("rulebook loads")
+            .rulebook
+    }
+
+    /// The shared reader flow of a scene at `columns` cells wide.
+    fn flow(scene: &Scene, columns: usize) -> Vec<Line> {
+        scene.lines(&flow_rulebook(), columns)
+    }
 
     fn scene_with(paragraphs: &[&str], checks: Vec<CheckRecord>, choices: &[&str]) -> Scene {
         Scene::from_event(
@@ -1070,7 +1100,7 @@ mod tests {
         assert!(scene.paragraphs[0][1].emphasis.bold);
         assert_eq!(scene.choices[0][1].text, "it");
         assert!(scene.choices[0][1].emphasis.italic);
-        let lines = scene.lines(40);
+        let lines = flow(&scene, 40);
         assert_eq!(lines[0].text(), "A bold line.");
         assert_eq!(lines[2].text(), "1. Take it");
     }
@@ -1078,12 +1108,12 @@ mod tests {
     #[test]
     fn blocks_are_separated_by_blank_lines() {
         let scene = scene_with(&["First.", "Second."], vec![check("success")], &["Go"]);
-        let lines = scene.lines(40);
+        let lines = flow(&scene, 40);
         assert_eq!(lines[0].text(), "First.");
         assert!(lines[1].is_blank());
         assert_eq!(lines[2].text(), "Second.");
         assert!(lines[3].is_blank());
-        assert!(lines[4].text().starts_with("* logic sense:"));
+        assert_eq!(lines[4].text(), "Logic check: success (9 vs 8)");
         let choice_line = lines
             .iter()
             .position(|line| line.text().starts_with("1. "))
@@ -1096,10 +1126,10 @@ mod tests {
     #[test]
     fn checks_come_before_choices_and_use_plain_outcomes() {
         let scene = scene_with(&["A scene."], vec![check("critical_success")], &["Go"]);
-        let lines = scene.lines(80);
+        let lines = flow(&scene, 80);
         let check_line = lines
             .iter()
-            .position(|line| line.text().contains("logic sense"))
+            .position(|line| line.text().contains("Logic check"))
             .expect("check line");
         let choice_line = lines
             .iter()
@@ -1110,13 +1140,44 @@ mod tests {
     }
 
     #[test]
+    fn only_passive_checks_reach_the_shared_flow() {
+        let mut active = check("success");
+        active.dice = Some(DiceRoll {
+            kind: RollKind::Sum,
+            die: Die::D6,
+            dice: vec![3, 4],
+            kept: vec![true, true],
+            total: 7,
+        });
+        let scene = scene_with(&["A scene."], vec![active], &["Go"]);
+        let lines = flow(&scene, 80);
+        assert!(
+            lines.iter().all(|line| !line.text().contains("Logic")),
+            "an active check is overlay or diagnostic material: {lines:?}"
+        );
+
+        let scene = scene_with(&["A scene."], vec![check("pass")], &["Go"]);
+        let lines = flow(&scene, 80);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.text() == "Logic check: passed (9 vs 8)"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().all(|line| !line.text().contains("sense")),
+            "no modifier breakdown reaches the reader flow: {lines:?}"
+        );
+    }
+
+    #[test]
     fn choices_wrap_with_a_hanging_indent() {
         let scene = scene_with(
             &[],
             Vec::new(),
             &["A choice that needs more than one line to fit"],
         );
-        let lines = scene.lines(20);
+        let lines = flow(&scene, 20);
         assert_eq!(lines[0].text(), "1. A choice that");
         assert_eq!(lines[1].text(), "   needs more than");
         assert_eq!(lines[1].spans[0].text, "   ");
@@ -1127,7 +1188,7 @@ mod tests {
     #[test]
     fn long_words_split_into_rows() {
         let scene = scene_with(&[&"a".repeat(12)], Vec::new(), &[]);
-        let lines = scene.lines(5);
+        let lines = flow(&scene, 5);
         assert_eq!(
             lines.iter().map(Line::text).collect::<Vec<_>>(),
             vec!["aaaaa", "aaaaa", "aa"]
@@ -1137,7 +1198,7 @@ mod tests {
     #[test]
     fn wide_characters_count_as_two_cells() {
         let scene = scene_with(&["界 界"], Vec::new(), &[]);
-        let lines = scene.lines(4);
+        let lines = flow(&scene, 4);
         assert_eq!(
             lines.iter().map(Line::text).collect::<Vec<_>>(),
             vec!["界", "界"]
@@ -1147,15 +1208,15 @@ mod tests {
     #[test]
     fn empty_lines_are_skipped_and_blank_scene_has_no_lines() {
         let scene = scene_with(&[], Vec::new(), &[]);
-        assert!(scene.lines(40).is_empty());
+        assert!(flow(&scene, 40).is_empty());
         let scene = scene_with(&[""], Vec::new(), &[]);
-        assert!(scene.lines(40).is_empty());
+        assert!(flow(&scene, 40).is_empty());
     }
 
     #[test]
     fn a_whitespace_only_paragraph_leaves_one_blank_line() {
         let scene = scene_with(&["First.", "   ", "Second."], Vec::new(), &[]);
-        let lines = scene.lines(40);
+        let lines = flow(&scene, 40);
         assert_eq!(
             lines.iter().map(Line::text).collect::<Vec<_>>(),
             ["First.", "", "Second."]
@@ -1208,7 +1269,8 @@ mod tests {
 
     #[test]
     fn an_empty_scene_has_one_empty_page() {
-        let pager = Pager::from_scene(&Scene::default(), 40, 10);
+        let rulebook = flow_rulebook();
+        let pager = Pager::from_scene(&Scene::default(), &rulebook, 40, 10);
         assert_eq!(pager.pages(), 1);
         assert!(pager.current().is_empty());
     }
