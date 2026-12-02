@@ -19,6 +19,12 @@ starting_character:
   resources: { health: 8 }
 "#;
 
+fn rulebook() -> oink_core::oink_rulebook::Rulebook {
+    oink_core::oink_rulebook::Rulebook::load(RULEBOOK)
+        .expect("rulebook loads")
+        .rulebook
+}
+
 #[test]
 fn the_empty_reader_draws_the_three_zones() {
     let metrics = Metrics::new(320, 240, 28, 36);
@@ -86,7 +92,7 @@ fn the_center_page_draws_and_turns() {
         },
         Vec::new(),
     );
-    let mut pager = Pager::from_scene(&scene, size.columns, size.rows);
+    let mut pager = Pager::from_scene(&scene, &rulebook(), size.columns, size.rows);
     assert!(pager.pages() > 1);
 
     let theme = Theme::default();
@@ -131,7 +137,7 @@ fn the_bars_show_the_sheet_values_and_the_buttons() {
     assert_eq!(state.focus(), Focus::Bar);
 
     let size = page_size(metrics);
-    let pager = Pager::from_scene(&Scene::default(), size.columns, size.rows);
+    let pager = Pager::from_scene(&Scene::default(), &rulebook, size.columns, size.rows);
     let top = ReaderBar {
         values: header,
         buttons: Vec::new(),
@@ -234,7 +240,7 @@ fn the_reader_reports_its_touch_targets() {
         values: Header::default(),
         buttons: BarButton::ALL.to_vec(),
     };
-    let pager = Pager::from_scene(&scene, size.columns, size.rows);
+    let pager = Pager::from_scene(&scene, &rulebook(), size.columns, size.rows);
     let mut framebuffer = support::Framebuffer::<320, 240>::new();
     let areas = draw_reader(
         &mut framebuffer,
@@ -351,7 +357,7 @@ fn the_bottom_bar_shows_its_values() {
     let metrics = Metrics::new(320, 240, 28, 36);
     let theme = Theme::default();
     let size = page_size(metrics);
-    let pager = Pager::from_scene(&Scene::default(), size.columns, size.rows);
+    let pager = Pager::from_scene(&Scene::default(), &rulebook, size.columns, size.rows);
     let top = ReaderBar::default();
     let bottom = ReaderBar {
         values,
@@ -378,7 +384,7 @@ fn each_bar_draws_only_its_configured_buttons() {
     let metrics = Metrics::new(320, 240, 28, 36);
     let theme = Theme::default();
     let size = page_size(metrics);
-    let pager = Pager::from_scene(&Scene::default(), size.columns, size.rows);
+    let pager = Pager::from_scene(&Scene::default(), &rulebook(), size.columns, size.rows);
     let top = ReaderBar {
         values: Header::default(),
         buttons: vec![BarButton::Menu],

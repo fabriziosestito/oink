@@ -11,6 +11,7 @@
 
 pub mod config;
 pub mod content;
+pub mod reader;
 
 #[cfg(feature = "render")]
 pub mod input;
@@ -37,6 +38,7 @@ pub use input::{Action, BarButton, Effect, Focus, Key, UiState};
 pub use layout::{DirtyZones, Zones};
 #[cfg(feature = "render")]
 pub use metrics::{FontSize, Metrics};
+pub use reader::{diagnostic, notice, outcome_word, passive_result, NoticeKind, ReaderNotice};
 #[cfg(feature = "render")]
 pub use render::{
     draw_empty, draw_page, draw_panel, draw_reader, page_size, HitAreas, PageSize, ReaderBar,
