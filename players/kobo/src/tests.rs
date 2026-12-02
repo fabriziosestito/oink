@@ -5,15 +5,22 @@
 //! failure here, not something to notice on a reader.
 
 use kobo_sdk::prelude::*;
-use kobo_sdk::{action_id, Screen, StoreResult, CLARA_BW_METRICS};
+use kobo_sdk::{action_id, PictureHandle, Screen, StoreResult, CLARA_BW_METRICS};
 
 use crate::App;
 
 struct Harness {
     runner: AppRunner<App>,
     last: Option<Screen>,
-    saves: Vec<String>,
+    /// Every save the application wrote, as key and value.
+    saves: Vec<(String, String)>,
+    /// The saves still waiting for the runtime's acknowledgement.
+    pending_saves: Vec<String>,
     loads: Vec<String>,
+    /// Every shelf file the application asked to read.
+    shelves: Vec<String>,
+    /// Every picture handle the application released.
+    drops: Vec<PictureHandle>,
 }
 
 impl Harness {
@@ -24,7 +31,10 @@ impl Harness {
             runner,
             last: None,
             saves: Vec::new(),
+            pending_saves: Vec::new(),
             loads: Vec::new(),
+            shelves: Vec::new(),
+            drops: Vec::new(),
         };
         harness.absorb(commands);
         harness
@@ -34,8 +44,14 @@ impl Harness {
         for command in commands {
             match command {
                 Command::SetScreen(screen) => self.last = Some(screen),
-                Command::Store(StoreRequest::Save { key, .. }) => self.saves.push(key),
+                Command::Store(StoreRequest::Save { key, value }) => {
+                    self.pending_saves.push(key.clone());
+                    self.saves
+                        .push((key, String::from_utf8(value).unwrap_or_default()));
+                }
                 Command::Store(StoreRequest::Load { key }) => self.loads.push(key),
+                Command::Store(StoreRequest::ShelfRead { name, .. }) => self.shelves.push(name),
+                Command::DropPicture(handle) => self.drops.push(handle),
                 _ => {}
             }
         }
@@ -53,7 +69,7 @@ impl Harness {
     }
 
     /// Answer the requests a first run makes, in the order they were made:
-    /// an empty shelf, then no last bundle, then no autosave.
+    /// an empty shelf, then no autosave.
     fn fresh(&mut self) {
         self.shelf(Vec::new());
         let loads = std::mem::take(&mut self.loads);
@@ -64,19 +80,74 @@ impl Harness {
 
     /// Answer every save the application asked for.
     fn answer_saves(&mut self) {
-        for key in std::mem::take(&mut self.saves) {
+        for key in std::mem::take(&mut self.pending_saves) {
             let commands = self.runner.store_result(StoreResult::Saved { key });
             self.absorb(commands);
         }
     }
 
     fn answer_load(&mut self, key: &str, value: Option<&str>) {
+        // The runtime answers store requests in order, so settle any earlier
+        // save first and this load reaches `on_load`.
+        self.answer_saves();
         self.loads.retain(|load| load != key);
         let commands = self.runner.store_result(StoreResult::Loaded {
             key: key.to_owned(),
             value: value.map(|text| text.as_bytes().to_vec()),
         });
         self.absorb(commands);
+    }
+
+    /// The last value written under a key.
+    fn saved(&self, key: &str) -> Option<&str> {
+        self.saves
+            .iter()
+            .rev()
+            .find(|(saved, _)| saved == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The last save record written under a key.
+    fn saved_record(&self, key: &str) -> crate::SaveRecord {
+        let text = self
+            .saved(key)
+            .unwrap_or_else(|| panic!("no save at {key}"));
+        crate::SaveRecord::decode(text.as_bytes())
+            .unwrap_or_else(|error| panic!("{key} is not a save record: {error}"))
+    }
+
+    /// Serve one shelf file and let the application finish the download.
+    fn open_shelf(&mut self, name: &str, text: &str) {
+        self.shelf(vec![(
+            name.to_owned(),
+            u32::try_from(text.len()).unwrap_or(u32::MAX),
+        )]);
+        self.action("open.0");
+        self.finish_download(name, text);
+    }
+
+    fn finish_download(&mut self, name: &str, text: &str) {
+        // Settle earlier saves so the shelf answers reach `on_shelf`.
+        self.answer_saves();
+        // The runtime sends a shelf file in chunks of at most
+        // `MAX_SHELF_CHUNK`, so the harness does too.
+        let bytes = text.as_bytes();
+        let size = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        let mut offset = 0usize;
+        loop {
+            let end = (offset + kobo_sdk::MAX_SHELF_CHUNK).min(bytes.len());
+            let commands = self.runner.store_result(StoreResult::ShelfRead {
+                name: name.to_owned(),
+                offset: u32::try_from(offset).unwrap_or(u32::MAX),
+                bytes: bytes[offset..end].to_vec(),
+                size,
+            });
+            self.absorb(commands);
+            if end >= bytes.len() {
+                break;
+            }
+            offset = end;
+        }
     }
 
     fn screen(&self) -> &Screen {
@@ -159,12 +230,63 @@ fn a_slot_saves_and_loads() {
     harness.action("menu");
     harness.check("the menu");
     // The screen names each row with its slot number, so slot 1 is `save.1`.
+    let before = harness.saves.len();
     harness.action("save.1");
-    assert_eq!(harness.saves, vec!["save.1".to_owned()]);
+    let wrote: Vec<&str> = harness.saves[before..]
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert_eq!(wrote, vec!["save.1"]);
     harness.answer_saves();
     harness.check("the menu after a save");
     harness.action("load.1");
     assert!(harness.loads.iter().any(|key| key == "save.1"));
+}
+
+#[test]
+fn a_save_record_names_its_bundle() {
+    let mut harness = Harness::new();
+    harness.open_demo();
+    harness.action("menu");
+    harness.action("save.1");
+    let record = harness.saved_record("save.1");
+    assert_eq!(record.source, "demo");
+    assert!(!record.snapshot.is_empty());
+}
+
+#[test]
+fn a_save_record_checks_its_version_and_bundle() {
+    let record = crate::SaveRecord::new("demo", "{}");
+    let text = record.encode().expect("the record writes");
+    assert_eq!(
+        crate::SaveRecord::decode(text.as_bytes()).expect("the record reads"),
+        record
+    );
+    assert!(crate::SaveRecord::decode(b"not a save").is_err());
+
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    value["version"] = serde_json::json!(99);
+    assert!(crate::SaveRecord::decode(value.to_string().as_bytes()).is_err());
+
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    value["source"] = serde_json::json!("");
+    assert!(crate::SaveRecord::decode(value.to_string().as_bytes()).is_err());
+}
+
+#[test]
+fn a_malformed_slot_reports_it_and_keeps_the_bundle() {
+    let mut harness = Harness::new();
+    harness.open_demo();
+    harness.action("menu");
+    harness.action("load.1");
+    harness.answer_load("save.1", Some("not a save"));
+    harness.check("the menu after a bad save");
+    assert!(
+        format!("{:?}", harness.screen()).contains("does not load"),
+        "the notice is on the menu screen: {:?}",
+        harness.screen()
+    );
+    assert_eq!(harness.runner.app().story.as_ref().unwrap().source, "demo");
 }
 
 #[test]
@@ -189,15 +311,26 @@ fn background_saves_the_autosave() {
     let commands = harness.runner.suspend();
     harness.absorb(commands);
     assert!(
-        harness.saves.iter().any(|key| key == "save.auto"),
+        harness.saves.iter().any(|(key, _)| key == "save.auto"),
         "{:?}",
         harness.saves
     );
+    // The autosave carries the bundle, so a separate last-bundle key would
+    // be a second source of truth that can disagree with it.
     assert!(
-        harness.saves.iter().any(|key| key == "last.bundle"),
+        !harness.saves.iter().any(|(key, _)| key == "last.bundle"),
         "{:?}",
         harness.saves
     );
+}
+
+#[test]
+fn the_autosave_holds_its_bundle() {
+    let mut harness = Harness::new();
+    harness.open_demo();
+    let record = harness.saved_record("save.auto");
+    assert_eq!(record.source, "demo");
+    assert!(!record.snapshot.is_empty());
 }
 
 #[test]
@@ -231,19 +364,66 @@ fn a_broken_archive_reports_that_it_will_not_open() {
 
 #[test]
 fn the_autosave_restores_the_last_bundle() {
-    // The start-up path from the runtime's point of view: the store says the
-    // last bundle was the demo, and then hands over an autosave.
+    // The start-up path from the runtime's point of view: the store hands
+    // over one autosave record that names its bundle and its snapshot.
     let archive =
         oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
     let story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
     let snapshot = story.snapshot().expect("the demo saves");
+    let record = crate::SaveRecord::new("demo", snapshot)
+        .encode()
+        .expect("the record writes");
 
     let mut harness = Harness::new();
     harness.shelf(Vec::new());
-    harness.answer_load("last.bundle", Some("demo"));
-    harness.check("the reading screen from a remembered bundle");
-    harness.answer_load("save.auto", Some(&snapshot));
+    harness.answer_load("save.auto", Some(&record));
     harness.check("the reading screen restored from the autosave");
+    assert_eq!(harness.runner.app().story.as_ref().unwrap().source, "demo");
+}
+
+#[test]
+fn a_slot_reopens_its_own_bundle() {
+    let demo_text = include_str!("../assets/high-pass.oink");
+    let mut harness = Harness::new();
+    harness.open_demo();
+    harness.action("menu");
+    harness.action("save.1");
+    harness.answer_saves();
+    let demo_save = harness.saved("save.1").expect("the demo save").to_owned();
+
+    // The same archive under another shelf name is another bundle source.
+    harness.open_shelf("other.oink", demo_text);
+    assert_eq!(
+        harness.runner.app().story.as_ref().unwrap().source,
+        "other.oink"
+    );
+    harness.action("menu");
+    harness.action("save.2");
+    harness.answer_saves();
+    let other_save = harness.saved("save.2").expect("the shelf save").to_owned();
+
+    // Slot 1 belongs to the demo, so loading it opens the demo first.
+    harness.action("menu");
+    harness.action("load.1");
+    harness.answer_load("save.1", Some(&demo_save));
+    harness.check("the demo restored from its slot");
+    assert_eq!(harness.runner.app().story.as_ref().unwrap().source, "demo");
+
+    // Slot 2 belongs to the shelf bundle, so loading it reads that file.
+    harness.action("menu");
+    harness.action("load.2");
+    harness.answer_load("save.2", Some(&other_save));
+    assert!(
+        harness.shelves.iter().any(|name| name == "other.oink"),
+        "the shelf bundle is read: {:?}",
+        harness.shelves
+    );
+    harness.finish_download("other.oink", demo_text);
+    harness.check("the shelf bundle restored from its slot");
+    assert_eq!(
+        harness.runner.app().story.as_ref().unwrap().source,
+        "other.oink"
+    );
 }
 
 #[test]
@@ -270,12 +450,17 @@ fn each_slot_action_writes_its_own_slot() {
         let mut harness = Harness::new();
         harness.open_demo();
         harness.action("menu");
+        let before = harness.saves.len();
         harness.action(&format!("save.{slot}"));
+        let wrote: Vec<&str> = harness.saves[before..]
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect();
         assert_eq!(
-            harness.saves,
+            wrote,
             vec![format!("save.{slot}")],
             "save.{slot} wrote {:?}",
-            harness.saves
+            &harness.saves[before..]
         );
     }
 }
@@ -432,6 +617,214 @@ fn the_dice_overlay_shows_the_rolled_dice() {
     let screen = screen_from(&commands);
     let issues = screen.validate(&CLARA_BW_METRICS);
     assert!(issues.is_empty(), "the next screen fits: {issues:?}");
+}
+
+#[test]
+fn opening_another_bundle_releases_the_pictures_of_the_old_one() {
+    let app = image_scene();
+    let mut runner = AppRunner::new(app);
+    let commands = runner.start();
+    let handle = commands
+        .iter()
+        .find_map(|command| match command {
+            Command::PutPicture { handle, .. } => Some(*handle),
+            _ => None,
+        })
+        .expect("the picture is handed over");
+    assert!(
+        runner
+            .app()
+            .pictures
+            .values()
+            .any(|picture| picture.handle == handle),
+        "the picture is cached under its handle"
+    );
+
+    let commands = runner.action(action_id("open-demo"));
+    assert!(
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::DropPicture(dropped) if *dropped == handle)),
+        "the old picture is released: {commands:?}"
+    );
+    assert!(runner.app().pictures.is_empty());
+}
+
+#[test]
+fn an_ending_turns_pages_in_both_directions() {
+    let archive =
+        oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
+    let mut story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
+    story.scene.ending = true;
+    story.blocks = (0..80)
+        .map(|n| crate::pages::Block::plain(format!("Ending {n}. {}", "word ".repeat(30))))
+        .collect();
+    let app = App {
+        view: crate::View::Reading,
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let commands = runner.start();
+    let screen = screen_from(&commands);
+    assert!(
+        screen.validate(&CLARA_BW_METRICS).is_empty(),
+        "the first ending page fits: {:?}",
+        screen.validate(&CLARA_BW_METRICS)
+    );
+    let total =
+        crate::view::ending_pages(CLARA_BW_METRICS, runner.app().story.as_ref().unwrap()).len();
+    assert!(total > 1, "the ending spans pages");
+    assert!(
+        format!("{screen:?}").contains("page_turns: Some"),
+        "the ending offers a page turn: {screen:?}"
+    );
+
+    // The page count the navigation uses includes the house ending line and
+    // the ending reservation, so the last page is reachable.
+    let mut screen = screen;
+    for _ in 1..total {
+        let commands = runner.action(action_id("page-next"));
+        screen = screen_from(&commands);
+        assert!(
+            screen.validate(&CLARA_BW_METRICS).is_empty(),
+            "an ending page fits: {:?}",
+            screen.validate(&CLARA_BW_METRICS)
+        );
+    }
+    assert_eq!(runner.app().story.as_ref().unwrap().page, total - 1);
+
+    // The last page keeps its controls, so a touch-only reader can go back.
+    runner.action(action_id("page-next"));
+    assert_eq!(runner.app().story.as_ref().unwrap().page, total - 1);
+    let debug = format!("{screen:?}");
+    assert!(
+        debug.contains("page_turns: Some"),
+        "the last page keeps its turns: {debug}"
+    );
+    assert!(
+        debug.contains(&format!("position: Some(({total}, {total}))")),
+        "the last page says it is the last page: {debug}"
+    );
+
+    let commands = runner.action(action_id("page-back"));
+    screen_from(&commands);
+    assert_eq!(runner.app().story.as_ref().unwrap().page, total - 2);
+}
+
+/// A demo archive whose rulebook carries many extra items, so the inventory
+/// needs more than one page.
+fn crowded_archive() -> oink_bundle::Archive {
+    let mut archive =
+        oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
+    let extra: String = (0..30)
+        .map(|n| format!("  extra_{n}:\n    name: Extra {n}\n    weight: 1\n"))
+        .collect();
+    let carried: Vec<String> = (0..30).map(|n| format!("extra_{n}")).collect();
+    archive.rulebook = archive
+        .rulebook
+        .replacen("items:\n", &format!("items:\n{extra}"), 1);
+    archive.rulebook = archive.rulebook.replacen(
+        "  inventory: [rusty_cleaver, cigarette]",
+        &format!(
+            "  inventory: [rusty_cleaver, cigarette, {}]",
+            carried.join(", ")
+        ),
+        1,
+    );
+    archive
+}
+
+#[test]
+fn a_long_inventory_turns_pages_and_opens_a_later_item() {
+    let story = crate::story::Story::open(crowded_archive(), "demo", Some(7)).expect("opens");
+    let app = App {
+        view: crate::View::Panel(crate::Panel::Inventory),
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let commands = runner.start();
+    let screen = screen_from(&commands);
+    assert!(
+        screen.validate(&CLARA_BW_METRICS).is_empty(),
+        "the inventory fits: {:?}",
+        screen.validate(&CLARA_BW_METRICS)
+    );
+
+    let pages =
+        crate::view::inventory_pages(&runner.context(), runner.app().story.as_ref().unwrap());
+    assert!(pages.len() > 1, "the inventory spans pages");
+    assert!(
+        format!("{screen:?}").contains("page_turns: Some"),
+        "the inventory offers page turns: {screen:?}"
+    );
+
+    // Walk to the last page and open its first item.
+    for _ in 1..pages.len() {
+        let commands = runner.action(action_id("panel-next"));
+        let screen = screen_from(&commands);
+        assert!(
+            screen.validate(&CLARA_BW_METRICS).is_empty(),
+            "an inventory page fits: {:?}",
+            screen.validate(&CLARA_BW_METRICS)
+        );
+    }
+    let index = *pages.last().unwrap().first().unwrap();
+    let action = crate::view::inventory_rows(runner.app().story.as_ref().unwrap())[index]
+        .0
+        .clone();
+    let commands = runner.action(action_id(&action));
+    let screen = screen_from(&commands);
+    assert!(
+        matches!(runner.app().view, crate::View::Item(_)),
+        "a later item opens: {screen:?}"
+    );
+}
+
+#[test]
+fn the_largest_dice_pool_fits_the_overlay() {
+    // The rulebook allows ten dice in a pool. Ten vertical picture blocks put
+    // the total and Continue off a Clara panel; one measured grid keeps them.
+    let mut story = story_until(|story| story.dice_check().is_some());
+    let mut check = story.dice_check().cloned().expect("a check");
+    let roll = check.dice.as_mut().expect("a roll");
+    roll.dice = vec![1, 2, 3, 4, 5, 6, 1, 2, 3, 4];
+    roll.kept = vec![true; 10];
+    roll.total = 31;
+    story.dice_queue.clear();
+    story.dice_queue.push_back(check);
+
+    let app = App {
+        view: crate::View::Dice,
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let mut screen = screen_from(&runner.start());
+    for page in 0..3 {
+        let issues = screen.validate(&CLARA_BW_METRICS);
+        assert!(issues.is_empty(), "dice page {page} fits: {issues:?}");
+        let debug = format!("{screen:?}");
+        let pictures = debug.matches("handle: PictureHandle").count();
+        let expected = [4, 4, 2][page];
+        assert_eq!(pictures, expected, "dice page {page}: {debug}");
+        assert!(
+            debug.contains("total 31"),
+            "the total is on screen: {debug}"
+        );
+        assert!(debug.contains("Continue"), "there is a way on: {debug}");
+        if page < 2 {
+            let commands = runner.action(action_id("dice-page-next"));
+            screen = screen_from(&commands);
+        }
+    }
+    // The overlay still closes with Continue from a later page.
+    let commands = runner.action(action_id("dice-next"));
+    assert!(
+        !format!("{:?}", screen_from(&commands)).contains("total 31"),
+        "Continue leaves the overlay"
+    );
 }
 
 #[test]

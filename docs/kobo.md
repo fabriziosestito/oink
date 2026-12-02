@@ -159,23 +159,25 @@ The demo plays without any transfer. For your own game:
   the picture is missing, its alt text shows in brackets instead.
 - A dialog scene names the speaker and shows the portrait above the prose.
 - A scene tagged `# dice: overlay` shows each active check on its own page: a
-  picture of every die, the total, and the outcome. Tap Continue for the next
-  check.
+  picture of every die, the total, and the outcome. A large pool pages with
+  the page arrows. Tap Continue for the next check.
 - Tap Panels for the character sheet, the map, the inventory, the log, and
   the save slots. The inventory lists the items carried, and a tap on one
   opens its page with the picture, the weight, and the tags.
 - The page arrows and the physical page-turn buttons move through a long
-  scene. The choices appear on the last page of the scene.
+  scene or a long inventory. The choices appear on the last page of the
+  scene.
 - Back leaves a panel, then the story, then the application.
 
 ## Saves
 
 The player saves to one autosave slot every time you leave the application or
-put the reader to sleep. It restores that autosave, and the last game you
-opened, the next time it starts.
+put the reader to sleep. The autosave keeps the game it belongs to, so the
+player reopens that game and restores its place together.
 
 Three numbered slots hold manual saves. Open Panels, then Save and load, and
-choose a slot.
+choose a slot. A slot also keeps the game it belongs to. Loading a slot for
+another game opens that game first.
 
 ## Why there is no /oink folder
 

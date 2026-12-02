@@ -34,6 +34,9 @@ pub struct Story {
     pub blocks: Vec<Block>,
     pub log: Log,
     pub page: usize,
+    /// The active map of the fixed map page. It stays until a scene names
+    /// another map.
+    pub active_map: Option<String>,
     /// The active checks whose dice the scene asks to show as pictures, in
     /// roll order. Empty for a scene that keeps the text line.
     pub dice_queue: VecDeque<CheckRecord>,
@@ -56,7 +59,12 @@ impl Story {
         if let Some(seed) = seed {
             engine.set_seed(seed);
         }
-        let ui = UiConfig::from_config(&archive.config).unwrap_or_default();
+        // A bad `ui` block must fail the same way in every player, not open
+        // with the defaults and different controls.
+        let ui = UiConfig::from_config(&archive.config)
+            .map_err(|error| format!("the ui block does not load: {error}"))?;
+        ui.validate(&rulebook)
+            .map_err(|error| format!("the ui block is not valid: {error}"))?;
         let mut story = Self {
             title,
             source: source.to_owned(),
@@ -68,6 +76,7 @@ impl Story {
             blocks: Vec::new(),
             log: Log::new(oink_ui::LOG_ENTRIES),
             page: 0,
+            active_map: None,
             dice_queue: VecDeque::new(),
         };
         for warning in warnings {
@@ -123,23 +132,37 @@ impl Story {
         content::Header::new(&self.rulebook, &character, &stats).text()
     }
 
-    /// The buttons of the fixed pages.
+    /// The buttons of the fixed pages, from both visible bars in display
+    /// order.
     ///
     /// An empty configured list means the author left the buttons out, which
     /// a keyboard player can do. On a touch panel that would leave the sheet,
     /// the map, the inventory, and the log unreachable, so the full set is
-    /// the fallback. A hidden bar stays hidden.
+    /// the fallback. A hidden bar stays hidden, and a button listed on both
+    /// bars appears once.
     pub fn buttons(&self) -> Vec<String> {
-        if self.ui.bottom_bar.hidden {
+        let bars: Vec<&oink_ui::BarConfig> = [&self.ui.top_bar, &self.ui.bottom_bar]
+            .into_iter()
+            .filter(|bar| !bar.hidden)
+            .collect();
+        if bars.is_empty() {
             return Vec::new();
         }
-        if self.ui.bottom_bar.buttons.is_empty() {
+        let mut buttons: Vec<String> = Vec::new();
+        for bar in bars {
+            for name in &bar.buttons {
+                if !buttons.contains(name) {
+                    buttons.push(name.clone());
+                }
+            }
+        }
+        if buttons.is_empty() {
             return oink_ui::BarConfig::BUTTONS
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect();
         }
-        self.ui.bottom_bar.buttons.clone()
+        buttons
     }
 
     /// The character sheet as text lines and headings.
@@ -162,7 +185,7 @@ impl Story {
 
     /// The configured maps, with the active one marked.
     pub fn map_lines(&self) -> Vec<PanelLine> {
-        let active = self.scene.map.as_deref();
+        let active = self.active_map.as_deref();
         let mut lines = Vec::new();
         for (id, map) in &self.ui.maps {
             let mark = if Some(id.as_str()) == active {
@@ -211,25 +234,24 @@ impl Story {
 
     /// The portrait of a dialog scene.
     ///
-    /// An explicit `# portrait:` tag wins, then the mood's own picture, then
-    /// the character's base portrait. A picture the archive does not carry is
-    /// not a portrait: the page then shows prose only.
+    /// The `# portrait:` tag names a character, not a file. That character
+    /// wins over the speaker, then its mood picture, then its base portrait.
+    /// A picture the archive does not carry is not a portrait: the page then
+    /// shows prose only.
     pub fn portrait_image(&self) -> Option<&str> {
-        let id = self.scene.speaker.as_deref();
-        let explicit = self.scene.portrait.as_deref();
-        let mood = id
-            .and_then(|id| self.ui.characters.get(id))
-            .and_then(|character| {
-                self.scene
-                    .mood
-                    .as_deref()
-                    .and_then(|mood| character.moods.get(mood))
-            })
+        let id = self
+            .scene
+            .portrait
+            .as_deref()
+            .or(self.scene.speaker.as_deref())?;
+        let character = self.ui.characters.get(id)?;
+        let mood = self
+            .scene
+            .mood
+            .as_deref()
+            .and_then(|mood| character.moods.get(mood))
             .and_then(|mood| mood.portrait.as_deref());
-        let base = id
-            .and_then(|id| self.ui.characters.get(id))
-            .and_then(|character| character.portrait.as_deref());
-        let name = explicit.or(mood).or(base)?;
+        let name = mood.or(character.portrait.as_deref())?;
         self.images.contains_key(name).then_some(name)
     }
 
@@ -307,15 +329,12 @@ impl Story {
         self.scene = Scene::from_event(&event, checks);
         // The overlay shows the rolls that have dice. A scene without the tag
         // keeps its text lines, which is the behavior every other player has.
-        self.dice_queue.clear();
-        if self.scene.dice.as_deref() == Some("overlay") {
-            for check in &self.scene.checks {
-                if check.dice.is_some() {
-                    self.dice_queue.push_back(check.clone());
-                }
-            }
-        }
+        self.dice_queue = dice_queue_for(&self.scene);
         self.blocks = scene_blocks(&self.scene);
+        // The active map persists until a later scene names another one.
+        if let Some(map) = &self.scene.map {
+            self.active_map = Some(map.clone());
+        }
         // The sheet values open the page, so the reader sees what the story
         // changed without leaving the prose. They are a block like any other,
         // so the paginator measures them and nothing runs off the bottom.
@@ -338,6 +357,22 @@ impl Story {
             self.log.push(THE_END_LINE);
         }
     }
+}
+
+/// The checks whose dice the overlay shows, in roll order.
+///
+/// An ending scene carries its `# dice:` tag like any other, so a check that
+/// ends the story reaches the overlay too.
+fn dice_queue_for(scene: &Scene) -> VecDeque<CheckRecord> {
+    let mut queue = VecDeque::new();
+    if scene.dice.as_deref() == Some("overlay") {
+        for check in &scene.checks {
+            if check.dice.is_some() {
+                queue.push_back(check.clone());
+            }
+        }
+    }
+    queue
 }
 
 /// The scene as prose blocks: paragraphs first, then the check records.
@@ -463,5 +498,160 @@ mod tests {
         assert_eq!(story.buttons().len(), 5);
         let first = &story.blocks[0].text;
         assert!(first.contains("Focus"), "{first}");
+    }
+
+    /// A demo archive with another `config.yaml`.
+    fn with_config(config: &str) -> Archive {
+        let mut archive = demo();
+        archive.config = config.to_owned();
+        archive
+    }
+
+    /// A demo story whose `ui` block is `ui`.
+    fn with_ui(ui: &str) -> Story {
+        let config = format!("title: The High Pass\n{ui}");
+        Story::open(with_config(&config), "demo", Some(7)).expect("the demo starts")
+    }
+
+    #[test]
+    fn a_bad_ui_block_fails_to_open() {
+        let config = "title: The High Pass\nui:\n  top_bar:\n    buttons: [bogus]\n";
+        let Err(error) = Story::open(with_config(config), "demo", Some(7)) else {
+            panic!("a bad ui block must not open");
+        };
+        assert!(error.contains("ui"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_stat_reference_fails_to_open() {
+        let config = "title: The High Pass\nui:\n  top_bar:\n    stats:\n      - { type: resource, name: nope }\n";
+        let Err(error) = Story::open(with_config(config), "demo", Some(7)) else {
+            panic!("an unknown stat reference must not open");
+        };
+        assert!(error.contains("nope"), "{error}");
+    }
+
+    #[test]
+    fn the_buttons_come_from_both_visible_bars() {
+        let story = with_ui(
+            "ui:\n  top_bar:\n    buttons: [sheet, map]\n  bottom_bar:\n    buttons: [map, inventory]\n",
+        );
+        assert_eq!(story.buttons(), vec!["sheet", "map", "inventory"]);
+    }
+
+    #[test]
+    fn a_hidden_bar_contributes_no_buttons() {
+        let story = with_ui(
+            "ui:\n  top_bar:\n    buttons: [sheet, map]\n  bottom_bar:\n    hidden: true\n",
+        );
+        assert_eq!(story.buttons(), vec!["sheet", "map"]);
+
+        let story =
+            with_ui("ui:\n  top_bar:\n    hidden: true\n  bottom_bar:\n    buttons: [log]\n");
+        assert_eq!(story.buttons(), vec!["log"]);
+    }
+
+    #[test]
+    fn no_configured_buttons_fall_back_to_the_full_set() {
+        let story = with_ui("ui:\n  top_bar:\n    buttons: []\n  bottom_bar:\n    buttons: []\n");
+        assert_eq!(story.buttons(), oink_ui::BarConfig::BUTTONS);
+    }
+
+    #[test]
+    fn two_hidden_bars_leave_no_buttons() {
+        let story = with_ui("ui:\n  top_bar:\n    hidden: true\n  bottom_bar:\n    hidden: true\n");
+        assert!(story.buttons().is_empty());
+    }
+
+    #[test]
+    fn the_active_map_stays_until_another_scene_names_one() {
+        let mut story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
+        let mut mapped = false;
+        for _ in 0..250 {
+            if story.scene.map.as_deref() == Some("ravine") {
+                mapped = true;
+                break;
+            }
+            if story.choose(0).is_err() {
+                break;
+            }
+        }
+        assert!(mapped, "the demo names a map");
+        assert_eq!(story.active_map.as_deref(), Some("ravine"));
+
+        let mut moved = false;
+        for _ in 0..50 {
+            if story.choose(0).is_err() {
+                break;
+            }
+            if story.scene.map.is_none() {
+                moved = true;
+                break;
+            }
+        }
+        assert!(moved, "a later scene leaves the tag out");
+        assert_eq!(story.active_map.as_deref(), Some("ravine"));
+        assert!(story.map_lines()[0].text.contains("The Ravine"));
+    }
+
+    #[test]
+    fn a_portrait_override_names_a_character() {
+        let mut story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
+        story.scene.speaker = Some("oka".to_owned());
+        story.scene.portrait = Some("keeper".to_owned());
+
+        story.scene.mood = Some("calm".to_owned());
+        assert_eq!(story.portrait_image(), Some("art/keeper-calm.png"));
+
+        story.scene.mood = None;
+        assert_eq!(story.portrait_image(), Some("art/keeper.png"));
+
+        // A character without a portrait does not turn its id into a file.
+        story.scene.portrait = Some("oka".to_owned());
+        assert_eq!(story.portrait_image(), None);
+    }
+
+    fn check_with_dice() -> CheckRecord {
+        use oink_core::oink_rulebook::{Breakdown, DiceRoll, Die, RollKind};
+        CheckRecord {
+            ability: "logic".to_owned(),
+            difficulty: 8,
+            outcome: "success".to_owned(),
+            pool: "standard".to_owned(),
+            score: 9,
+            target: 7,
+            margin: 2,
+            degrees: 1,
+            dice: Some(DiceRoll {
+                kind: RollKind::Sum,
+                die: Die::D6,
+                dice: vec![3, 4],
+                kept: vec![true, true],
+                total: 7,
+            }),
+            breakdown: Breakdown::default(),
+        }
+    }
+
+    #[test]
+    fn an_ending_check_enters_the_dice_queue() {
+        let scene = Scene {
+            ending: true,
+            dice: Some("overlay".to_owned()),
+            checks: vec![check_with_dice()],
+            ..Scene::default()
+        };
+        let queue = dice_queue_for(&scene);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].ability, "logic");
+    }
+
+    #[test]
+    fn a_scene_without_the_tag_keeps_its_checks_as_text() {
+        let scene = Scene {
+            checks: vec![check_with_dice()],
+            ..Scene::default()
+        };
+        assert!(dice_queue_for(&scene).is_empty());
     }
 }

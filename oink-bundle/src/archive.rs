@@ -22,8 +22,12 @@ pub const FORMAT: &str = "oink-bundle";
 /// The envelope version this crate writes and accepts.
 pub const VERSION: u64 = 1;
 /// Content limit in bytes, before base64. The Cobalt shelf download
-/// limit is 32 MiB and base64 adds one third, so 24 MiB stays inside it.
+/// limit is 32 MiB and base64 adds one third, so 24 MiB stays inside it
+/// even after escaping. The serialized envelope is checked against
+/// [`MAX_ARCHIVE`] as well, because escaping can push it over.
 pub const MAX_CONTENT: usize = 24 * 1024 * 1024;
+/// Serialized envelope limit in bytes: the Cobalt shelf download limit.
+pub const MAX_ARCHIVE: usize = 32 * 1024 * 1024;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -53,6 +57,8 @@ pub enum ArchiveError {
     UnsafePath(String),
     /// The content exceeds [`MAX_CONTENT`].
     TooLarge { bytes: usize, limit: usize },
+    /// The serialized envelope exceeds [`MAX_ARCHIVE`].
+    ArchiveTooLarge { bytes: usize, limit: usize },
     /// The envelope is not a valid `oink-bundle` of a known version.
     Invalid(String),
 }
@@ -71,6 +77,10 @@ impl fmt::Display for ArchiveError {
             ArchiveError::TooLarge { bytes, limit } => write!(
                 f,
                 "the bundle content is {bytes} bytes, over the {limit} byte limit"
+            ),
+            ArchiveError::ArchiveTooLarge { bytes, limit } => write!(
+                f,
+                "the archive is {bytes} bytes, over the {limit} byte download limit"
             ),
             ArchiveError::Invalid(error) => write!(f, "invalid archive: {error}"),
         }
@@ -116,13 +126,16 @@ impl Archive {
         root.insert("rulebook".into(), Value::String(self.rulebook.clone()));
         root.insert("story_json".into(), Value::String(self.story_json.clone()));
         root.insert("images".into(), Value::Object(images));
-        serde_json::to_string(&Value::Object(root))
-            .map_err(|error| ArchiveError::Invalid(error.to_string()))
+        let text = serde_json::to_string(&Value::Object(root))
+            .map_err(|error| ArchiveError::Invalid(error.to_string()))?;
+        check_archive_size(&text)?;
+        Ok(text)
     }
 
     /// Read and validate an envelope. Checks the format and version,
     /// the required fields, every picture path, and the content limit.
     pub fn decode(text: &str) -> Result<Self, ArchiveError> {
+        check_archive_size(text)?;
         let root: Value = serde_json::from_str(text)
             .map_err(|error| ArchiveError::Invalid(format!("not JSON: {error}")))?;
         let field = |name: &str| -> Result<String, ArchiveError> {
@@ -193,20 +206,41 @@ fn check_image_path(name: &str) -> Result<(), ArchiveError> {
     Ok(())
 }
 
+/// Reject an envelope over the serialized download limit.
+fn check_archive_size(text: &str) -> Result<(), ArchiveError> {
+    if text.len() > MAX_ARCHIVE {
+        return Err(ArchiveError::ArchiveTooLarge {
+            bytes: text.len(),
+            limit: MAX_ARCHIVE,
+        });
+    }
+    Ok(())
+}
+
 /// Collect `# image: <path>` tag values from story text. Works on Ink
-/// source and on compiled JSON, where the tag sits inside a string.
+/// source and on compiled JSON, where the tag sits inside a string. Every
+/// tag goes through the engine's own tag rules, so the key may be in any
+/// case, the spacing is free, and the path may contain spaces.
 #[cfg(any(feature = "fs", test))]
 fn scan_story_images(text: &str, out: &mut std::collections::BTreeSet<String>) {
-    const TAG: &str = "# image: ";
-    let mut rest = text;
-    while let Some(at) = rest.find(TAG) {
-        rest = &rest[at + TAG.len()..];
-        let path: String = rest
-            .chars()
-            .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\\')
-            .collect();
-        if !path.is_empty() {
-            out.insert(path);
+    use oink_core::tags::image_from_tags;
+    for line in text.lines() {
+        let mut rest = line;
+        while let Some(at) = rest.find('#') {
+            let after = &rest[at + 1..];
+            // A tag in compiled JSON ends with its string; in Ink source it
+            // runs to the end of the line.
+            let end = after.find('"').unwrap_or(after.len());
+            let tag = after[..end].trim();
+            if let Some(path) = image_from_tags(&[tag.to_owned()]) {
+                out.insert(path);
+            }
+            let next = &after[end..];
+            if next.is_empty() {
+                break;
+            }
+            // Step over the closing quote so the next search moves on.
+            rest = &next[1..];
         }
     }
 }
@@ -383,6 +417,55 @@ mod tests {
         assert_eq!(
             out,
             BTreeSet::from(["art/pass.pgm".to_owned(), "art/shrine.png".to_owned()])
+        );
+    }
+
+    #[test]
+    fn image_tags_follow_the_engine_rules() {
+        // The engine accepts any case and any spacing, and keeps the whole
+        // trimmed value, so a path with a space survives the scan.
+        let mut out = BTreeSet::new();
+        scan_story_images(
+            "# IMAGE: art/door.png\n  #   image:   art/my gate.png  \nText.\n",
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            BTreeSet::from(["art/door.png".to_owned(), "art/my gate.png".to_owned()])
+        );
+
+        let mut out = BTreeSet::new();
+        scan_story_images(
+            r##"{"tags":["# IMAGE: art/door.png","#image: art/my gate.png"]}"##,
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            BTreeSet::from(["art/door.png".to_owned(), "art/my gate.png".to_owned()])
+        );
+    }
+
+    #[test]
+    fn refuses_an_envelope_over_the_download_limit() {
+        // Raw content stays at the content limit, but base64 and the
+        // envelope fields push the serialized form past the download limit.
+        let mut packed = archive();
+        packed.title = String::new();
+        packed.config = String::new();
+        packed.rulebook = String::new();
+        packed.story_json = String::new();
+        packed.images = BTreeMap::from([("art/big.png".to_owned(), vec![1u8; MAX_CONTENT])]);
+        let error = packed.encode().unwrap_err();
+        assert!(
+            matches!(error, ArchiveError::ArchiveTooLarge { limit, .. } if limit == MAX_ARCHIVE),
+            "{error}"
+        );
+
+        let text = "x".repeat(MAX_ARCHIVE + 1);
+        let error = Archive::decode(&text).unwrap_err();
+        assert!(
+            matches!(error, ArchiveError::ArchiveTooLarge { limit, .. } if limit == MAX_ARCHIVE),
+            "{error}"
         );
     }
 

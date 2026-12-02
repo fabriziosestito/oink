@@ -390,16 +390,21 @@ let mut engine = archive.load(Some(7))?;
 
 `Archive::pack` needs the `fs` feature and compiles `story.ink` on the host.
 It collects `cover.png`, every `image:` and `portrait:` path in the two YAML
-documents, and every `# image:` tag in the story. A missing referenced
-picture is an error. Picture paths must stay inside the bundle.
+documents, and every `# image:` tag in the story. The story tags go through
+the engine's own tag rules, so the key may be in any case, the spacing is
+free, and the path may contain spaces. A missing referenced picture is an
+error. Picture paths must stay inside the bundle.
 `Archive::decode` checks the format, the version, the picture paths, and the
-content limit, and reports `ArchiveError`. The limit is 24 MiB of content
-before base64, because the Cobalt shelf download stops at 32 MiB.
+content limit, and reports `ArchiveError`. There are two limits: the raw
+content must stay at or under 24 MiB before base64, and the serialized
+envelope must stay at or under 32 MiB, the Cobalt shelf download limit.
+Base64 and JSON escaping can push a bundle from inside the first limit past
+the second, so both are checked.
 
 `oink pack BUNDLE_DIR [-o FILE]` writes the envelope and prints its size, its
-picture count, and its path. It defaults to `<bundle name>.oink` beside the
-bundle directory. See the [Kobo guide](../kobo.md) for the transfer to a
-reader.
+picture count, and its path. The printed size is the raw content size. It
+defaults to `<bundle name>.oink` beside the bundle directory. See the
+[Kobo guide](../kobo.md) for the transfer to a reader.
 
 The `fs` feature is off for a device player: `cargo check -p oink-bundle
 --no-default-features` compiles the bytes-only path.

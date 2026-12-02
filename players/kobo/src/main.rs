@@ -14,10 +14,11 @@ use std::process::ExitCode;
 
 use kobo_sdk::prelude::*;
 use kobo_sdk::{
-    action_id, BannerLevel, Context, DisplayMetrics, PictureHandle, ShelfDownload, ShelfProgress,
-    StoreError, StoreResult, TilePicture,
+    action_id, BannerLevel, Context, PictureHandle, ShelfDownload, ShelfProgress, StoreError,
+    StoreResult, TilePicture,
 };
 use oink_bundle::Archive;
+use serde::{Deserialize, Serialize};
 
 use story::Story;
 
@@ -29,10 +30,56 @@ pub const SLOTS: usize = 3;
 const DEMO: &str = include_str!("../assets/high-pass.oink");
 /// The shelf name that means "the demo".
 const DEMO_SOURCE: &str = "demo";
-/// The store key that remembers the last bundle opened.
-const LAST: &str = "last.bundle";
 /// The store key of the autosave.
 const AUTO: &str = "save.auto";
+/// The version of the save record this build writes and reads.
+const SAVE_VERSION: u32 = 1;
+
+/// One save: an engine snapshot and the bundle that wrote it.
+///
+/// A snapshot only restores into the story and rulebook that wrote it, so the
+/// bundle source travels with it in the same store value. One record per key
+/// means a save can never reach another bundle, even when the reader opens a
+/// different one between the write and the read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveRecord {
+    version: u32,
+    source: String,
+    snapshot: String,
+}
+
+impl SaveRecord {
+    /// A record of the current format.
+    pub fn new(source: impl Into<String>, snapshot: impl Into<String>) -> Self {
+        Self {
+            version: SAVE_VERSION,
+            source: source.into(),
+            snapshot: snapshot.into(),
+        }
+    }
+
+    /// The record as one store value.
+    pub fn encode(&self) -> Result<String, String> {
+        serde_json::to_string(self).map_err(|error| format!("the save does not write: {error}"))
+    }
+
+    /// Read a record back, with the format version checked.
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(bytes).map_err(|_| "the save is not text".to_owned())?;
+        let record: Self = serde_json::from_str(text)
+            .map_err(|error| format!("the save is not valid: {error}"))?;
+        if record.version != SAVE_VERSION {
+            return Err(format!(
+                "the save has version {} and this player reads {SAVE_VERSION}",
+                record.version
+            ));
+        }
+        if record.source.is_empty() {
+            return Err("the save names no bundle".to_owned());
+        }
+        Ok(record)
+    }
+}
 
 /// The screen the application is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,8 +150,8 @@ pub struct App {
     /// The bundle name being downloaded.
     pub downloading: String,
     pub story: Option<Story>,
-    /// An autosave that arrived before its bundle finished loading.
-    pub pending_save: Option<String>,
+    /// A save that arrived before its bundle finished loading.
+    pub pending_save: Option<SaveRecord>,
     pub notice: Option<(BannerLevel, String)>,
     pub menu_note: Option<String>,
     pub panel: Panel,
@@ -113,6 +160,8 @@ pub struct App {
     pub pictures: std::collections::BTreeMap<String, TilePicture>,
     /// The dice pictures of the check on show.
     pub dice_pictures: Vec<TilePicture>,
+    /// The page of the dice overlay on show.
+    pub dice_page: usize,
     /// Decoded item pictures, by item id.
     pub item_pictures: std::collections::BTreeMap<String, TilePicture>,
     /// The next picture handle to hand out.
@@ -139,6 +188,7 @@ impl Default for App {
             panel_page: 0,
             pictures: std::collections::BTreeMap::new(),
             dice_pictures: Vec::new(),
+            dice_page: 0,
             item_pictures: std::collections::BTreeMap::new(),
             next_picture: 1,
             download: None,
@@ -178,17 +228,29 @@ impl App {
     }
 
     fn start_story(&mut self, context: &mut Context, archive: Archive, source: &str) {
-        self.pictures.clear();
-        self.item_pictures.clear();
-        self.dice_pictures.clear();
+        // The pictures of the bundle being replaced belong to the runtime
+        // until it is told to release them. Dropping the cache without that
+        // call leaks every handle and uploads each picture again.
+        self.release_pictures(context);
         match Story::open(archive, source, self.seed) {
             Ok(mut story) => {
                 if let Some(save) = self.pending_save.take() {
-                    // A save that will not restore is not a reason to refuse
+                    // A save only restores into the bundle that wrote it. A
+                    // save that will not restore is not a reason to refuse
                     // the story: the reader gets a notice and the opening
                     // scene.
-                    if let Err(error) = story.restore(&save) {
-                        self.notice = Some((BannerLevel::Error, error));
+                    if save.source == story.source {
+                        if let Err(error) = story.restore(&save.snapshot) {
+                            self.notice = Some((BannerLevel::Error, error));
+                        }
+                    } else {
+                        self.notice = Some((
+                            BannerLevel::Error,
+                            format!(
+                                "the save belongs to {} and this bundle is {}",
+                                save.source, story.source
+                            ),
+                        ));
                     }
                 }
                 let dice = story.dice_check().is_some();
@@ -196,7 +258,9 @@ impl App {
                 self.view = View::Reading;
                 self.retry = None;
                 self.progress = None;
-                context.store().save(LAST, source.to_owned());
+                // Remember this bundle and the scene it opened on as one
+                // record, so a restart never picks up another bundle's save.
+                self.autosave(context);
                 if dice {
                     self.open_dice(context);
                     return;
@@ -333,6 +397,7 @@ impl App {
 
     /// Show the dice of the first check the scene queued.
     fn open_dice(&mut self, context: &mut Context) {
+        self.dice_page = 0;
         self.prepare_dice(context);
         self.view = View::Dice;
         self.show(context);
@@ -365,6 +430,20 @@ impl App {
         }
     }
 
+    /// Release every picture this application handed to the runtime.
+    ///
+    /// Called before another bundle opens, so the handles of the pictures the
+    /// old bundle uploaded are not lost with the caches that held them.
+    fn release_pictures(&mut self, context: &mut Context) {
+        for (_, picture) in std::mem::take(&mut self.pictures) {
+            context.drop_picture(picture.handle);
+        }
+        for (_, picture) in std::mem::take(&mut self.item_pictures) {
+            context.drop_picture(picture.handle);
+        }
+        self.drop_dice_pictures(context);
+    }
+
     /// Leave the shown check, and close the overlay when none is left.
     fn next_dice(&mut self, context: &mut Context) {
         let more = self
@@ -374,6 +453,7 @@ impl App {
             .unwrap_or(false);
         self.drop_dice_pictures(context);
         if more {
+            self.dice_page = 0;
             self.prepare_dice(context);
             self.show(context);
         } else {
@@ -383,24 +463,33 @@ impl App {
     }
 
     fn turn(&mut self, context: &mut Context, forward: bool) {
-        let metrics = context.metrics();
         let pages = self
             .story
             .as_ref()
-            .map_or(1, |story| self.pages_of(metrics, story));
+            .map_or(1, |story| self.pages_of(context, story));
         if let Some(story) = &mut self.story {
             story.turn(forward, pages);
         }
         self.show(context);
     }
 
-    /// The page count of the current reading screen.
-    fn pages_of(&self, metrics: DisplayMetrics, story: &Story) -> usize {
-        if let View::Panel(panel) = self.view {
-            let blocks = view::panel_blocks(story, panel);
-            return pages::paginate(metrics, &blocks, true, 0, 0).len().max(1);
+    /// The page count of the current screen.
+    fn pages_of(&self, context: &Context, story: &Story) -> usize {
+        if story.ended() {
+            return view::ending_pages(context.metrics(), story).len().max(1);
         }
-        view::reading_pages(self, metrics, story).len().max(1)
+        if let View::Panel(panel) = self.view {
+            if panel == Panel::Inventory {
+                return view::inventory_pages(context, story).len().max(1);
+            }
+            let blocks = view::panel_blocks(story, panel);
+            return pages::paginate(context.metrics(), &blocks, true, 0, 0)
+                .len()
+                .max(1);
+        }
+        view::reading_pages(self, context.metrics(), story)
+            .len()
+            .max(1)
     }
 
     /// Open one item of the inventory.
@@ -455,7 +544,15 @@ impl App {
 
     fn save_slot(&mut self, context: &mut Context, slot: usize) {
         let Some(story) = &self.story else { return };
-        match story.snapshot() {
+        let record = match story.snapshot() {
+            Ok(snapshot) => SaveRecord::new(story.source.clone(), snapshot),
+            Err(error) => {
+                self.notice = Some((BannerLevel::Error, error));
+                self.show(context);
+                return;
+            }
+        };
+        match record.encode() {
             Ok(text) => context.store().save(slot_key(slot), text),
             Err(error) => {
                 self.notice = Some((BannerLevel::Error, error));
@@ -466,10 +563,13 @@ impl App {
 
     fn autosave(&mut self, context: &mut Context) {
         let Some(story) = &self.story else { return };
-        if let Ok(text) = story.snapshot() {
+        let Ok(snapshot) = story.snapshot() else {
+            return;
+        };
+        let record = SaveRecord::new(story.source.clone(), snapshot);
+        if let Ok(text) = record.encode() {
             context.store().save(AUTO, text);
         }
-        context.store().save(LAST, story.source.clone());
     }
 
     fn restore_slot(&mut self, context: &mut Context, slot: usize) {
@@ -495,11 +595,11 @@ fn slot_in(action: ActionId, prefix: &str) -> Option<usize> {
 
 impl KoboApp for App {
     fn on_start(&mut self, context: &mut Context) {
-        // The library comes from the shelf, and the last bundle from the
-        // store. Both answers arrive as events, so the first screen is drawn
+        // The library comes from the shelf, and the autosave names the last
+        // bundle. Both answers arrive as events, so the first screen is drawn
         // before either is known.
         context.shelf().list();
-        context.store().load(LAST);
+        context.store().load(AUTO);
         self.show(context);
     }
 
@@ -521,11 +621,15 @@ impl KoboApp for App {
             return;
         }
         if action == action_id("open-demo") {
+            // A bundle the reader picks replaces any save still waiting for
+            // its own bundle.
+            self.pending_save = None;
             self.open_demo(context);
             return;
         }
         if let Some(index) = index_in(action, "open.", self.library.len()) {
             let name = self.library[index].0.clone();
+            self.pending_save = None;
             self.open_shelf(context, &name);
             return;
         }
@@ -567,6 +671,16 @@ impl KoboApp for App {
         }
         if action == action_id("dice-next") {
             self.next_dice(context);
+            return;
+        }
+        if action == action_id("dice-page-next") {
+            self.dice_page += 1;
+            self.show(context);
+            return;
+        }
+        if action == action_id("dice-page-back") {
+            self.dice_page = self.dice_page.saturating_sub(1);
+            self.show(context);
             return;
         }
         let ids = self
@@ -706,46 +820,55 @@ impl KoboApp for App {
             }
             return;
         };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
         match key {
-            LAST => {
-                // Know whether there is an autosave before the bundle is
-                // ready, so a slow shelf read does not lose it.
-                context.store().load(AUTO);
-                if text == DEMO_SOURCE {
-                    self.open_demo(context);
-                } else {
-                    self.open_shelf(context, &text);
-                }
-            }
-            AUTO => {
-                if self.story.is_some() {
-                    if let Some(story) = &mut self.story {
-                        if let Err(error) = story.restore(&text) {
-                            self.notice = Some((BannerLevel::Error, error));
-                        }
+            AUTO => match SaveRecord::decode(&bytes) {
+                Ok(record) => {
+                    // The record names its bundle, so the snapshot and the
+                    // story it restores always belong together.
+                    self.pending_save = Some(record.clone());
+                    if record.source == DEMO_SOURCE {
+                        self.open_demo(context);
+                    } else {
+                        self.open_shelf(context, &record.source);
                     }
-                    self.view = View::Reading;
-                    self.show(context);
-                } else {
-                    self.pending_save = Some(text);
                 }
-            }
-            slot if slot.starts_with("save.") => match &mut self.story {
-                Some(story) => {
-                    match story.restore(&text) {
-                        Ok(()) => {
-                            self.notice = None;
-                            self.menu_note = None;
-                            self.view = View::Reading;
-                        }
-                        Err(error) => self.notice = Some((BannerLevel::Error, error)),
-                    }
+                Err(error) => {
+                    self.notice = Some((
+                        BannerLevel::Error,
+                        format!("the autosave does not load: {error}"),
+                    ));
                     self.show(context);
                 }
-                None => {
-                    self.pending_save = Some(text);
-                    self.open_demo(context);
+            },
+            slot if slot.starts_with("save.") => match SaveRecord::decode(&bytes) {
+                Ok(record) => match &mut self.story {
+                    Some(story) if story.source == record.source => {
+                        match story.restore(&record.snapshot) {
+                            Ok(()) => {
+                                self.notice = None;
+                                self.menu_note = None;
+                                self.view = View::Reading;
+                            }
+                            Err(error) => self.notice = Some((BannerLevel::Error, error)),
+                        }
+                        self.show(context);
+                    }
+                    // The slot belongs to another bundle: open that bundle
+                    // and let the matching source restore the snapshot.
+                    _ => {
+                        self.pending_save = Some(record.clone());
+                        if record.source == DEMO_SOURCE {
+                            self.open_demo(context);
+                        } else {
+                            self.open_shelf(context, &record.source);
+                        }
+                    }
+                },
+                Err(error) => {
+                    self.notice =
+                        Some((BannerLevel::Error, format!("{key} does not load: {error}")));
+                    self.view = View::Menu;
+                    self.show(context);
                 }
             },
             _ => {}

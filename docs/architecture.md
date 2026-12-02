@@ -46,10 +46,11 @@ the default `fs` feature when they touch files. The bytes-only path always
 builds: `game::load_parts` takes the two YAML strings and the story, and
 `Archive` packs or reads one versioned JSON envelope, the `.oink` archive.
 The envelope carries the YAML documents, the story compiled to JSON, and
-every referenced picture as base64, under a 24 MiB content limit. A player
-with brokered file access, like the planned Kobo app, downloads one envelope
-and calls `Archive::decode` and `Archive::load`; it never reads a directory
-and never runs the Ink compiler.
+every referenced picture as base64. The raw content stays under a 24 MiB
+limit, and the serialized envelope stays under the 32 MiB shelf download
+limit. A player with brokered file access, like the Kobo app, downloads one
+envelope and calls `Archive::decode` and `Archive::load`; it never reads a
+directory and never runs the Ink compiler.
 
 `oink-cli` is the first player. It builds the `oink` command. The `run`
 subcommand reads a game bundle from disk through `oink-bundle` and plays it

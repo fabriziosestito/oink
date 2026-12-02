@@ -37,7 +37,7 @@ KOBO_OINK_BUNDLE
 test \"\$(wc -c < \"\$partial\")\" = '${bytes}'
 set -- \$(sha256sum \"\$partial\"); test \"\$1\" = '${digest}'
 chmod 600 \"\$partial\"
-mv -f \"\$partial\" \"$final\"
+mv -f \"\$partial\" \"\$final\"
 sync
 ls -1 \"\$root\""
 

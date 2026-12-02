@@ -7,7 +7,7 @@
 //! the same panels the terminal player shows.
 
 use kobo_sdk::{
-    Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, TilePicture,
+    Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, TilePicture, TileShape,
 };
 
 use crate::pages::{self, Block};
@@ -175,15 +175,7 @@ impl App {
 
     fn ending_screen(&self, context: &Context, story: &Story) -> Screen {
         let metrics = context.metrics();
-        let reserve = block_height(
-            metrics,
-            &ScreenBuilder::new("measure")
-                .primary_button("to-library", "Back to the library")
-                .build(),
-        );
-        let mut blocks = story.blocks.clone();
-        blocks.push(Block::plain(crate::story::THE_END_LINE));
-        let pages = pages::paginate(metrics, &blocks, true, 0, reserve);
+        let pages = ending_pages(metrics, story);
         let page = story.page.min(pages.len().saturating_sub(1));
         // The runtime draws Back, so the ending has no button of its own with
         // the same meaning.
@@ -195,7 +187,9 @@ impl App {
         for block in pages.get(page).map(Vec::as_slice).unwrap_or(&[]) {
             builder = builder.rich_text(&block.text, block.spans.clone(), Block::presentation());
         }
-        if page + 1 < pages.len() {
+        // Keep the page controls on the last page too: a touch-only reader
+        // must be able to read earlier ending text again.
+        if pages.len() > 1 {
             builder = builder.page_turns("page-back", "page-next").page_position(
                 u16::try_from(page + 1).unwrap_or(u16::MAX),
                 u16::try_from(pages.len()).unwrap_or(u16::MAX),
@@ -212,7 +206,7 @@ impl App {
                 .build();
         };
         if panel == Panel::Inventory {
-            return self.inventory_screen(story);
+            return self.inventory_screen(context, story);
         }
         let blocks = panel_blocks(story, panel);
         let headings: Vec<String> = panel_headings(story, panel);
@@ -243,8 +237,12 @@ impl App {
         builder.build()
     }
 
-    /// The dice of one check: one picture per die, then the total and the
-    /// outcome.
+    /// The dice of one check: a grid of one picture per die, then the total
+    /// and the outcome.
+    ///
+    /// A measured grid keeps the largest supported pool of ten dice and the
+    /// result on one screen. A vertical run of picture blocks did not: ten of
+    /// them put the total and the Continue control off a Clara panel.
     fn dice_screen(&self, context: &Context) -> Screen {
         let Some(check) = self.story.as_ref().and_then(|story| story.dice_check()) else {
             return ScreenBuilder::new("dice")
@@ -257,8 +255,53 @@ impl App {
             .top_bar(&ability)
             .heading(&ability)
             .reading(false);
-        for picture in &self.dice_pictures {
-            builder = builder.picture(*picture, 25);
+        let faces: Vec<String> = check
+            .dice
+            .as_ref()
+            .map(|roll| {
+                roll.dice
+                    .iter()
+                    .zip(roll.kept.iter())
+                    .map(|(face, kept)| {
+                        if *kept {
+                            face.to_string()
+                        } else {
+                            format!("{face} dropped")
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // A grid of ten dice is taller than a Clara panel, so the overlay
+        // pages the roll. Four dice fit the panel with the total and the
+        // Continue control; the last page holds the rest.
+        let total_pages = self.dice_pictures.len().div_ceil(DICE_PER_PAGE).max(1);
+        let page = self.dice_page.min(total_pages - 1);
+        let start = page * DICE_PER_PAGE;
+        let end = (start + DICE_PER_PAGE).min(self.dice_pictures.len());
+        let tiles: Vec<(String, String, Glyph, Option<TilePicture>)> = self.dice_pictures
+            [start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, picture)| {
+                let index = start + offset;
+                let label = faces
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Die {}", index + 1));
+                (format!("die.{index}"), label, Glyph::Dice, Some(*picture))
+            })
+            .collect();
+        if !tiles.is_empty() {
+            builder = builder.picture_tiles(TileShape::Card, tiles);
+        }
+        if total_pages > 1 {
+            builder = builder
+                .page_turns("dice-page-back", "dice-page-next")
+                .page_position(
+                    u16::try_from(page + 1).unwrap_or(u16::MAX),
+                    u16::try_from(total_pages).unwrap_or(u16::MAX),
+                );
         }
         if let Some(roll) = &check.dice {
             let faces: Vec<String> = roll
@@ -288,27 +331,23 @@ impl App {
     }
 
     /// The inventory as rows, because a row opens the item's page.
-    fn inventory_screen(&self, story: &Story) -> Screen {
-        let ids = story.item_ids();
-        let mut rows: Vec<(String, String, String, RowLead)> = Vec::new();
-        for id in &ids {
-            let Some(item) = story.item_detail(id) else {
-                continue;
-            };
-            let mut summary = String::new();
-            if item.count > 1 {
-                summary.push_str(&format!("x{} ", item.count));
-            }
-            if item.weight > 0 {
-                summary.push_str(&format!("{} weight", item.weight));
-            }
-            rows.push((
-                format!("item.{id}"),
-                item.name,
-                summary.trim_end().to_owned(),
-                RowLead::Icon(Glyph::Note),
-            ));
-        }
+    ///
+    /// The rows are paginated like the library, because the runtime stops
+    /// drawing rows at the bottom of the panel and an item past that point
+    /// could never be opened.
+    fn inventory_screen(&self, context: &Context, story: &Story) -> Screen {
+        let rows = inventory_rows(story);
+        let pages = inventory_pages(context, story);
+        let page = self.panel_page.min(pages.len().saturating_sub(1));
+        let shown: Vec<(String, String, String, RowLead)> = pages
+            .get(page)
+            .map(|indices| {
+                indices
+                    .iter()
+                    .filter_map(|index| rows.get(*index).cloned())
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut builder = ScreenBuilder::new("inventory")
             .top_bar("Inventory")
             .heading("Inventory")
@@ -316,7 +355,15 @@ impl App {
         if rows.is_empty() {
             builder = builder.empty_state("Nothing is carried.");
         } else {
-            builder = builder.rows(rows);
+            builder = builder.rows(shown);
+        }
+        if pages.len() > 1 {
+            builder = builder
+                .page_turns("panel-back", "panel-next")
+                .page_position(
+                    u16::try_from(page + 1).unwrap_or(u16::MAX),
+                    u16::try_from(pages.len()).unwrap_or(u16::MAX),
+                );
         }
         builder.build()
     }
@@ -484,6 +531,11 @@ fn panel_headings(story: &Story, panel: Panel) -> Vec<String> {
 
 /// The tallest a scene picture may be, in whole millimetres.
 pub const IMAGE_MM: u16 = 50;
+/// How many dice the overlay shows on one page.
+///
+/// Ten dice in one grid is taller than a Clara panel, so the overlay pages
+/// the roll. Four dice fit the panel with the total and the Continue control.
+pub const DICE_PER_PAGE: usize = 4;
 /// The tallest an item picture may be, in tenths of a millimetre.
 pub const ITEM_TENTHS_MM: i32 = 400;
 
@@ -541,13 +593,71 @@ pub fn reading_pages(app: &App, metrics: DisplayMetrics, story: &Story) -> Vec<V
     let Some(last) = pages.pop() else {
         return pages;
     };
-    let mut tail = pages::paginate(metrics, &last, true, 0, reserve);
+    // When the initial pagination produced one page, that page is also the
+    // first page, so the reflow must keep the picture's room. Without it the
+    // page draws the picture, the prose, and the choices over each other.
+    let picture_room = if pages.is_empty() { first_page } else { 0 };
+    let mut tail = pages::paginate(metrics, &last, true, picture_room, reserve);
     if tail.is_empty() {
         pages.push(last);
     } else {
         pages.append(&mut tail);
     }
     pages
+}
+
+/// The ending pages.
+///
+/// One function builds them, so the page count the app keeps and the page it
+/// draws can never disagree.
+///
+/// The runtime draws the Back control, but the reservation is measured here
+/// with the same button, so the counted pages match the drawn pages.
+pub fn ending_pages(metrics: DisplayMetrics, story: &Story) -> Vec<Vec<Block>> {
+    let reserve = block_height(
+        metrics,
+        &ScreenBuilder::new("measure")
+            .primary_button("to-library", "Back to the library")
+            .build(),
+    );
+    let mut blocks = story.blocks.clone();
+    blocks.push(Block::plain(crate::story::THE_END_LINE));
+    pages::paginate(metrics, &blocks, true, 0, reserve)
+}
+
+/// The inventory rows.
+pub fn inventory_rows(story: &Story) -> Vec<(String, String, String, RowLead)> {
+    let ids = story.item_ids();
+    let mut rows: Vec<(String, String, String, RowLead)> = Vec::new();
+    for id in &ids {
+        let Some(item) = story.item_detail(id) else {
+            continue;
+        };
+        let mut summary = String::new();
+        if item.count > 1 {
+            summary.push_str(&format!("x{} ", item.count));
+        }
+        if item.weight > 0 {
+            summary.push_str(&format!("{} weight", item.weight));
+        }
+        rows.push((
+            format!("item.{id}"),
+            item.name,
+            summary.trim_end().to_owned(),
+            RowLead::Icon(Glyph::Note),
+        ));
+    }
+    rows
+}
+
+/// The pages of the inventory rows, as indices into [`inventory_rows`].
+pub fn inventory_pages(context: &Context, story: &Story) -> Vec<Vec<usize>> {
+    let rows = inventory_rows(story);
+    let pairs: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|(_, title, summary, _)| (title.as_str(), summary.as_str()))
+        .collect();
+    context.paginate_rows(&pairs, true)
 }
 
 /// A rulebook id as a label: `know_streetwise` reads as "Know Streetwise".
@@ -654,6 +764,8 @@ pub fn panel_action(name: &str) -> Option<Panel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kobo_sdk::{PictureHandle, ScreenBuilder, TilePicture, CLARA_BW_METRICS};
+    use oink_bundle::Archive;
 
     #[test]
     fn a_shelf_name_loses_its_suffix() {
@@ -667,5 +779,91 @@ mod tests {
         assert_eq!(panel_action("sheet"), Some(Panel::Sheet));
         assert_eq!(panel_action("menu"), None);
         assert_eq!(Panel::Inventory.label(), "Inventory");
+    }
+
+    /// The longest plain text whose block fits in `room` pixels.
+    fn text_fitting(metrics: DisplayMetrics, room: i32) -> String {
+        let mut words = 1;
+        loop {
+            let text = "word ".repeat(words);
+            let height = block_height(
+                metrics,
+                &ScreenBuilder::new("measure")
+                    .rich_text(&text, Vec::new(), Block::presentation())
+                    .build(),
+            );
+            if height > room {
+                return "word ".repeat(words - 1);
+            }
+            words += 1;
+        }
+    }
+
+    #[test]
+    fn a_reflowed_first_page_keeps_the_picture_room() {
+        // A scene whose picture and prose just fit before the choices are
+        // added. When the choices take their room, the prose must move to a
+        // second page instead of drawing over the picture's space.
+        let metrics = CLARA_BW_METRICS;
+        let picture = TilePicture::new(PictureHandle(1), 600, 400);
+        let picture_mm = picture_mm(metrics, &picture);
+        let picture_room = block_height(
+            metrics,
+            &ScreenBuilder::new("measure")
+                .picture(picture, picture_mm)
+                .build(),
+        );
+        let room = pages::area(metrics, true, 0).height;
+        let text = text_fitting(metrics, room - picture_room);
+        assert!(!text.is_empty(), "the test text has words");
+
+        let mut story = crate::story::Story::open(
+            Archive::decode(include_str!("../assets/high-pass.oink")).expect("the demo archive"),
+            "demo",
+            Some(7),
+        )
+        .expect("the demo opens");
+        story.scene.mode = "prose".to_owned();
+        story.scene.image = Some("art/pass.png".to_owned());
+        story.blocks = vec![Block::plain(text.clone())];
+        story.scene.choices = vec![vec![oink_core::markup::Run {
+            text: "Take the pass".to_owned(),
+            emphasis: oink_core::markup::Emphasis::default(),
+        }]];
+
+        let mut app = App {
+            story: Some(story),
+            ..App::default()
+        };
+        app.pictures.insert("art/pass.png".to_owned(), picture);
+
+        let pages = reading_pages(&app, metrics, app.story.as_ref().unwrap());
+        assert_eq!(pages.len(), 2, "the choices push the prose to a new page");
+
+        let first = &pages[0];
+        let first_room = room - picture_room;
+        let first_height = block_height(
+            metrics,
+            &ScreenBuilder::new("measure")
+                .rich_text(
+                    &first[0].text,
+                    first[0].spans.clone(),
+                    Block::presentation(),
+                )
+                .build(),
+        );
+        assert!(
+            first_height <= first_room,
+            "the first page runs {first_height} pixels into {first_room}"
+        );
+
+        // A page break can fall between two words, so compare the visible
+        // characters and not the boundary whitespace.
+        let paginated: String = pages
+            .iter()
+            .flat_map(|page| page.iter().map(|block| block.text.as_str()))
+            .collect::<String>();
+        let letters = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
+        assert_eq!(letters(&paginated), letters(&text), "no prose is lost");
     }
 }
