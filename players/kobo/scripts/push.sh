@@ -15,30 +15,55 @@ set -eu
 file=${1:?usage: push.sh FILE.oink ADDRESS}
 address=${2:?usage: push.sh FILE.oink ADDRESS}
 
-test -f "$file" || { echo "no such file: $file" >&2; exit 1; }
+test -s "$file" || { echo "not a readable, non-empty file: $file" >&2; exit 1; }
 
 name=$(basename "$file")
 bytes=$(wc -c < "$file" | tr -d ' ')
 digest=$(sha256sum "$file" | cut -d' ' -f1)
-payload=$(base64 < "$file")
 
-# The remote script writes one temporary file, checks what it wrote, and
-# renames it. A name that already exists is replaced: a bundle is pushed by
-# an owner who means it, and the version is in the file they just packed.
-remote="set -eu
 root=/mnt/onboard/.adds/cobalt/data/oink
+partial="$root/.${name}.$$.writing"
+
+# One command line has a size limit (128 KiB for a single argument on Linux),
+# and a bundle can be much larger than that. The base64 text is therefore
+# sent in bounded chunks, decoded on the reader and appended to one temporary
+# file. The first chunk creates the shelf directory and the file.
+#
+# The remote script for one chunk ends with the append, so a failure stops the
+# push and leaves only the hidden temporary file behind.
+first=1
+base64 < "$file" \
+    | tr -d '\n' \
+    | { fold -w 60000; echo; } \
+    | while IFS= read -r chunk; do
+        # `fold` writes no final newline, so the echo above ends the last
+        # line and can also leave an empty one.
+        [ -n "$chunk" ] || continue
+        if [ "$first" = 1 ]; then
+            first=0
+            kobo shell --device "$address" "set -eu
+root='$root'
+partial='$partial'
 mkdir -p \"\$root\"
-partial=\"\$root/.${name}.\$\$.writing\"
+printf '%s' '$chunk' | base64 -d > \"\$partial\""
+        else
+            kobo shell --device "$address" "set -eu
+root='$root'
+partial='$partial'
+printf '%s' '$chunk' | base64 -d >> \"\$partial\""
+        fi
+    done
+
+# Check what arrived, then rename it into place. A name that already exists is
+# replaced: a bundle is pushed by an owner who means it, and the version is in
+# the file they just packed.
+kobo shell --device "$address" "set -eu
+root='$root'
+partial='$partial'
 final=\"\$root/${name}\"
-trap 'rm -f \"\$partial\"' EXIT HUP INT TERM
-base64 -d > \"\$partial\" <<'KOBO_OINK_BUNDLE'
-${payload}
-KOBO_OINK_BUNDLE
-test \"\$(wc -c < \"\$partial\")\" = '${bytes}'
-set -- \$(sha256sum \"\$partial\"); test \"\$1\" = '${digest}'
+test \"\$(wc -c < \"\$partial\")\" = '$bytes'
+set -- \$(sha256sum \"\$partial\"); test \"\$1\" = '$digest'
 chmod 600 \"\$partial\"
 mv -f \"\$partial\" \"\$final\"
 sync
 ls -1 \"\$root\""
-
-kobo shell --device "$address" "$remote"

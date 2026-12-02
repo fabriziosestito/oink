@@ -45,15 +45,18 @@ const SAVE_VERSION: u32 = 1;
 pub struct SaveRecord {
     version: u32,
     source: String,
+    /// The fingerprint of the story and rulebook that wrote the snapshot.
+    fingerprint: u64,
     snapshot: String,
 }
 
 impl SaveRecord {
     /// A record of the current format.
-    pub fn new(source: impl Into<String>, snapshot: impl Into<String>) -> Self {
+    pub fn new(source: impl Into<String>, fingerprint: u64, snapshot: impl Into<String>) -> Self {
         Self {
             version: SAVE_VERSION,
             source: source.into(),
+            fingerprint,
             snapshot: snapshot.into(),
         }
     }
@@ -239,17 +242,22 @@ impl App {
                     // save that will not restore is not a reason to refuse
                     // the story: the reader gets a notice and the opening
                     // scene.
-                    if save.source == story.source {
+                    if save.source == story.source && save.fingerprint == story.fingerprint {
                         if let Err(error) = story.restore(&save.snapshot) {
                             self.notice = Some((BannerLevel::Error, error));
                         }
-                    } else {
+                    } else if save.source != story.source {
                         self.notice = Some((
                             BannerLevel::Error,
                             format!(
                                 "the save belongs to {} and this bundle is {}",
                                 save.source, story.source
                             ),
+                        ));
+                    } else {
+                        self.notice = Some((
+                            BannerLevel::Error,
+                            "the save belongs to another version of this bundle".to_owned(),
                         ));
                     }
                 }
@@ -487,9 +495,7 @@ impl App {
                 .len()
                 .max(1);
         }
-        view::reading_pages(self, context.metrics(), story)
-            .len()
-            .max(1)
+        view::reading_pages(self, context, story).len().max(1)
     }
 
     /// Open one item of the inventory.
@@ -534,7 +540,15 @@ impl App {
                 self.show(context);
             }
             View::Loading => {
+                // A download the reader left is not wanted any more. Its next
+                // shelf answer must not open the bundle and write an autosave
+                // over the selection the reader makes instead.
+                self.download = None;
+                self.pending_save = None;
+                self.retry = None;
+                self.progress = None;
                 self.view = View::Library;
+                context.shelf().list();
                 self.show(context);
             }
         }
@@ -545,7 +559,7 @@ impl App {
     fn save_slot(&mut self, context: &mut Context, slot: usize) {
         let Some(story) = &self.story else { return };
         let record = match story.snapshot() {
-            Ok(snapshot) => SaveRecord::new(story.source.clone(), snapshot),
+            Ok(snapshot) => SaveRecord::new(story.source.clone(), story.fingerprint, snapshot),
             Err(error) => {
                 self.notice = Some((BannerLevel::Error, error));
                 self.show(context);
@@ -566,7 +580,7 @@ impl App {
         let Ok(snapshot) = story.snapshot() else {
             return;
         };
-        let record = SaveRecord::new(story.source.clone(), snapshot);
+        let record = SaveRecord::new(story.source.clone(), story.fingerprint, snapshot);
         if let Ok(text) = record.encode() {
             context.store().save(AUTO, text);
         }
@@ -843,13 +857,20 @@ impl KoboApp for App {
             slot if slot.starts_with("save.") => match SaveRecord::decode(&bytes) {
                 Ok(record) => match &mut self.story {
                     Some(story) if story.source == record.source => {
-                        match story.restore(&record.snapshot) {
-                            Ok(()) => {
-                                self.notice = None;
-                                self.menu_note = None;
-                                self.view = View::Reading;
+                        if record.fingerprint != story.fingerprint {
+                            self.notice = Some((
+                                BannerLevel::Error,
+                                "the save belongs to another version of this bundle".to_owned(),
+                            ));
+                        } else {
+                            match story.restore(&record.snapshot) {
+                                Ok(()) => {
+                                    self.notice = None;
+                                    self.menu_note = None;
+                                    self.view = View::Reading;
+                                }
+                                Err(error) => self.notice = Some((BannerLevel::Error, error)),
                             }
-                            Err(error) => self.notice = Some((BannerLevel::Error, error)),
                         }
                         self.show(context);
                     }

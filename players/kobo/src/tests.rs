@@ -256,7 +256,7 @@ fn a_save_record_names_its_bundle() {
 
 #[test]
 fn a_save_record_checks_its_version_and_bundle() {
-    let record = crate::SaveRecord::new("demo", "{}");
+    let record = crate::SaveRecord::new("demo", 7, "{}");
     let text = record.encode().expect("the record writes");
     assert_eq!(
         crate::SaveRecord::decode(text.as_bytes()).expect("the record reads"),
@@ -287,6 +287,56 @@ fn a_malformed_slot_reports_it_and_keeps_the_bundle() {
         harness.screen()
     );
     assert_eq!(harness.runner.app().story.as_ref().unwrap().source, "demo");
+}
+
+#[test]
+fn a_slot_from_another_content_version_is_refused() {
+    let mut harness = Harness::new();
+    harness.open_demo();
+    harness.action("menu");
+    harness.action("save.1");
+    harness.answer_saves();
+    let mut record = harness.saved_record("save.1");
+    record.fingerprint = record.fingerprint.wrapping_add(1);
+    let text = record.encode().expect("the record writes");
+
+    // Load the altered record while the same bundle is open.
+    harness.action("load.1");
+    harness.answer_load("save.1", Some(&text));
+    harness.check("the menu after a refused save");
+    assert!(
+        format!("{:?}", harness.screen()).contains("another version"),
+        "the notice names the version mismatch: {:?}",
+        harness.screen()
+    );
+    assert_eq!(harness.runner.app().story.as_ref().unwrap().source, "demo");
+}
+
+#[test]
+fn back_leaves_a_download_and_ignores_its_answer() {
+    let mut harness = Harness::new();
+    harness.fresh();
+    harness.shelf(vec![("other.oink".to_owned(), 100)]);
+    harness.action("open.0");
+    assert!(matches!(harness.runner.app().view, crate::View::Loading));
+
+    let commands = harness.runner.action(ActionId::BACK);
+    harness.absorb(commands);
+    assert!(matches!(harness.runner.app().view, crate::View::Library));
+    assert!(harness.runner.app().download.is_none());
+
+    // The runtime may still answer the read it was asked for. That answer
+    // must not open the bundle or write an autosave.
+    let commands = harness.runner.store_result(StoreResult::ShelfRead {
+        name: "other.oink".to_owned(),
+        offset: 0,
+        bytes: b"x".to_vec(),
+        size: 1,
+    });
+    harness.absorb(commands);
+    assert!(matches!(harness.runner.app().view, crate::View::Library));
+    assert!(harness.runner.app().story.is_none());
+    assert!(!harness.saves.iter().any(|(key, _)| key == "save.auto"));
 }
 
 #[test]
@@ -370,7 +420,7 @@ fn the_autosave_restores_the_last_bundle() {
         oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo");
     let story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
     let snapshot = story.snapshot().expect("the demo saves");
-    let record = crate::SaveRecord::new("demo", snapshot)
+    let record = crate::SaveRecord::new("demo", story.fingerprint, snapshot)
         .encode()
         .expect("the record writes");
 

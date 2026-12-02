@@ -130,11 +130,9 @@ impl App {
             return self.ending_screen(context, story);
         }
         let metrics = context.metrics();
-        let choices = story.choice_texts();
-        let rows = choice_rows(&choices);
-        let pages = reading_pages(self, metrics, story);
+        let pages = reading_pages(self, context, story);
         let page = story.page.min(pages.len().saturating_sub(1));
-        let last = page + 1 >= pages.len();
+        let current = pages.get(page).cloned().unwrap_or_default();
 
         let mut builder = ScreenBuilder::new("reading")
             .top_bar(self.title_line(story))
@@ -147,11 +145,11 @@ impl App {
                 builder = builder.picture(*picture, picture_mm(metrics, picture));
             }
         }
-        for block in pages.get(page).map(Vec::as_slice).unwrap_or(&[]) {
+        for block in &current.blocks {
             builder = builder.rich_text(&block.text, block.spans.clone(), Block::presentation());
         }
-        if last && !rows.is_empty() {
-            builder = builder.rows(rows);
+        if !current.rows.is_empty() {
+            builder = builder.rows(current.rows);
         }
         if pages.len() > 1 {
             builder = builder.page_turns("page-back", "page-next").page_position(
@@ -561,7 +559,22 @@ pub const IMAGE_TENTHS_MM: i32 = IMAGE_MM as i32 * 10;
 /// One function builds them, so the page count the app keeps and the page it
 /// draws can never disagree. The choice rows and the picture take their space
 /// off the prose before it is measured.
-pub fn reading_pages(app: &App, metrics: DisplayMetrics, story: &Story) -> Vec<Vec<Block>> {
+/// One page of the reading screen: prose, choice rows, or both.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReadingPage {
+    pub blocks: Vec<Block>,
+    pub rows: Vec<(String, String, String, RowLead)>,
+}
+
+/// The pages of the current reading screen.
+///
+/// One function builds them, so the page count the app keeps and the page it
+/// draws can never disagree. The picture takes its room off the first page.
+/// The choices share the last prose page when they fit and take pages of their
+/// own when they do not, because the runtime stops drawing rows at the bottom
+/// of the panel.
+pub fn reading_pages(app: &App, context: &Context, story: &Story) -> Vec<ReadingPage> {
+    let metrics = context.metrics();
     let rows = choice_rows(&story.choice_texts());
     let mut blocks = story.blocks.clone();
     let mut first_page = 0;
@@ -575,35 +588,92 @@ pub fn reading_pages(app: &App, metrics: DisplayMetrics, story: &Story) -> Vec<V
             );
         }
         // A scene with a picture the player cannot show keeps its words: the
-        // `# alt:` text stands where the picture would be.
+        // `# alt:` text stands where the picture would be. Only an image
+        // layout has a picture, so only it has alt text.
         None => {
-            if let Some(alt) = &story.scene.alt {
-                blocks.insert(0, Block::plain(format!("[ {alt} ]")));
+            if story.scene.mode == "image" {
+                if let Some(alt) = &story.scene.alt {
+                    blocks.insert(0, Block::plain(format!("[ {alt} ]")));
+                }
             }
         }
     }
-    let mut pages = pages::paginate(metrics, &blocks, true, first_page, 0);
+    let prose = pages::paginate(metrics, &blocks, true, first_page, 0);
     if rows.is_empty() {
-        return pages;
+        return prose
+            .into_iter()
+            .map(|blocks| ReadingPage {
+                blocks,
+                rows: Vec::new(),
+            })
+            .collect();
     }
-    // The choice rows sit under the last page only, so only the last page
-    // pays for them. Reserving their height on every page pushed prose off
-    // the first page and left a band of white paper under the picture.
-    let reserve = block_height(metrics, &ScreenBuilder::new("measure").rows(rows).build());
-    let Some(last) = pages.pop() else {
-        return pages;
+
+    let pairs: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|(_, title, summary, _)| (title.as_str(), summary.as_str()))
+        .collect();
+    // Measure the choices on the reading page, not on a plain list page: the
+    // reading face leaves less room below the top bar, and a page measured
+    // as a list draws its last row under the page strip. Keep one touch
+    // target of slack for the footer bands the reading screen adds.
+    let mut area = pages::area(metrics, true, 0);
+    area.height = area
+        .height
+        .saturating_sub(metrics.touch_target_minimum())
+        .max(1);
+    let mut choice_pages = kobo_ui::paginate_rows(&pairs, &metrics, area);
+    if choice_pages.is_empty() {
+        choice_pages.push((0..rows.len()).collect());
+    }
+    let page_rows = |indices: &[usize]| -> Vec<(String, String, String, RowLead)> {
+        indices
+            .iter()
+            .filter_map(|index| rows.get(*index).cloned())
+            .collect()
     };
-    // When the initial pagination produced one page, that page is also the
-    // first page, so the reflow must keep the picture's room. Without it the
-    // page draws the picture, the prose, and the choices over each other.
-    let picture_room = if pages.is_empty() { first_page } else { 0 };
-    let mut tail = pages::paginate(metrics, &last, true, picture_room, reserve);
-    if tail.is_empty() {
-        pages.push(last);
-    } else {
-        pages.append(&mut tail);
+    let first_rows = page_rows(&choice_pages[0]);
+    let reserve = block_height(
+        metrics,
+        &ScreenBuilder::new("measure")
+            .reading(true)
+            .rows(first_rows.clone())
+            .build(),
+    );
+
+    // Only the last prose page pays for the choices, and when the initial
+    // pagination produced one page that page also carries the picture, so the
+    // reflow keeps the picture's room.
+    let mut pages = prose;
+    if let Some(last) = pages.pop() {
+        let picture_room = if pages.is_empty() { first_page } else { 0 };
+        let mut tail = pages::paginate(metrics, &last, true, picture_room, reserve);
+        if tail.is_empty() {
+            pages.push(last);
+        } else {
+            pages.append(&mut tail);
+        }
     }
-    pages
+    let mut out: Vec<ReadingPage> = pages
+        .into_iter()
+        .map(|blocks| ReadingPage {
+            blocks,
+            rows: Vec::new(),
+        })
+        .collect();
+    if out.is_empty() {
+        out.push(ReadingPage::default());
+    }
+    if let Some(last) = out.last_mut() {
+        last.rows = first_rows;
+    }
+    for indices in choice_pages.iter().skip(1) {
+        out.push(ReadingPage {
+            blocks: Vec::new(),
+            rows: page_rows(indices),
+        });
+    }
+    out
 }
 
 /// The ending pages.
@@ -764,8 +834,12 @@ pub fn panel_action(name: &str) -> Option<Panel> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kobo_sdk::{PictureHandle, ScreenBuilder, TilePicture, CLARA_BW_METRICS};
+    use kobo_sdk::{
+        action_id, AppRunner, Command, PictureHandle, Screen, ScreenBuilder, TilePicture,
+        CLARA_BW_METRICS,
+    };
     use oink_bundle::Archive;
+    use oink_core::markup::{Emphasis, Run};
 
     #[test]
     fn a_shelf_name_loses_its_suffix() {
@@ -823,7 +897,7 @@ mod tests {
             Some(7),
         )
         .expect("the demo opens");
-        story.scene.mode = "prose".to_owned();
+        story.scene.mode = "image".to_owned();
         story.scene.image = Some("art/pass.png".to_owned());
         story.blocks = vec![Block::plain(text.clone())];
         story.scene.choices = vec![vec![oink_core::markup::Run {
@@ -836,11 +910,13 @@ mod tests {
             ..App::default()
         };
         app.pictures.insert("art/pass.png".to_owned(), picture);
+        let runner = AppRunner::new(App::default());
+        let context = runner.context();
 
-        let pages = reading_pages(&app, metrics, app.story.as_ref().unwrap());
+        let pages = reading_pages(&app, &context, app.story.as_ref().unwrap());
         assert_eq!(pages.len(), 2, "the choices push the prose to a new page");
 
-        let first = &pages[0];
+        let first = &pages[0].blocks;
         let first_room = room - picture_room;
         let first_height = block_height(
             metrics,
@@ -861,9 +937,75 @@ mod tests {
         // characters and not the boundary whitespace.
         let paginated: String = pages
             .iter()
-            .flat_map(|page| page.iter().map(|block| block.text.as_str()))
+            .flat_map(|page| page.blocks.iter().map(|block| block.text.as_str()))
             .collect::<String>();
         let letters = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
         assert_eq!(letters(&paginated), letters(&text), "no prose is lost");
+    }
+
+    #[test]
+    fn many_choices_take_their_own_pages() {
+        let mut story = crate::story::Story::open(
+            Archive::decode(include_str!("../assets/high-pass.oink")).expect("the demo archive"),
+            "demo",
+            Some(7),
+        )
+        .expect("the demo opens");
+        story.scene.choices = (0..40)
+            .map(|index| {
+                vec![Run {
+                    text: format!("Choice {index} needs a sentence of its own to fill the row"),
+                    emphasis: Emphasis::default(),
+                }]
+            })
+            .collect();
+        story.blocks = vec![Block::plain("A short scene.")];
+        let app = App {
+            view: crate::View::Reading,
+            story: Some(story),
+            ..App::default()
+        };
+        let mut runner = AppRunner::new(app);
+        let pages = reading_pages(
+            runner.app(),
+            &runner.context(),
+            runner.app().story.as_ref().unwrap(),
+        );
+        assert!(pages.len() > 2, "the choices take pages of their own");
+
+        let actions: Vec<&str> = pages
+            .iter()
+            .flat_map(|page| page.rows.iter().map(|(action, _, _, _)| action.as_str()))
+            .collect();
+        assert_eq!(actions.len(), 40, "every choice has one row");
+        assert_eq!(actions.first().copied(), Some("choice.0"));
+        assert_eq!(actions.last().copied(), Some("choice.39"));
+        assert!(
+            pages.iter().skip(1).all(|page| page.blocks.is_empty()),
+            "later pages carry choices only"
+        );
+
+        // Every choice page must fit the panel and be reachable.
+        let mut commands = runner.start();
+        for page in 0..pages.len() {
+            let screen = screen_from(&commands);
+            let issues = screen.validate(&CLARA_BW_METRICS);
+            assert!(issues.is_empty(), "choice page {page} fits: {issues:?}");
+            if page + 1 < pages.len() {
+                commands = runner.action(action_id("page-next"));
+            }
+        }
+        assert_eq!(runner.app().story.as_ref().unwrap().page, pages.len() - 1);
+    }
+
+    fn screen_from(commands: &[Command]) -> Screen {
+        commands
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::SetScreen(screen) => Some(screen.clone()),
+                _ => None,
+            })
+            .expect("a screen was set")
     }
 }

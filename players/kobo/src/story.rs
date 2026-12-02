@@ -14,6 +14,7 @@ use oink_core::oink_rulebook::{Character, Rulebook};
 use oink_core::{CheckRecord, Engine, Event};
 use oink_ui::config::UiConfig;
 use oink_ui::content::{self, Log, Scene};
+use serde::{Deserialize, Serialize};
 
 use crate::pages::Block;
 
@@ -27,6 +28,8 @@ pub struct Story {
     pub source: String,
     /// The pictures the archive carries, by bundle-relative path.
     pub images: BTreeMap<String, Vec<u8>>,
+    /// The fingerprint of the story and rulebook that wrote a save.
+    pub fingerprint: u64,
     pub engine: Engine,
     pub rulebook: Rc<Rulebook>,
     pub ui: UiConfig,
@@ -45,6 +48,7 @@ pub struct Story {
 impl Story {
     /// Build the engine from a decoded envelope and start the story.
     pub fn open(archive: Archive, source: &str, seed: Option<u64>) -> Result<Self, String> {
+        let fingerprint = archive.fingerprint();
         let data = GameData::from_yaml(&archive.config, &archive.rulebook)
             .map_err(|error| format!("the rulebook does not load: {error}"))?;
         let rulebook = Rc::clone(&data.rulebook);
@@ -69,6 +73,7 @@ impl Story {
             title,
             source: source.to_owned(),
             images: archive.images,
+            fingerprint,
             engine,
             rulebook,
             ui,
@@ -100,20 +105,32 @@ impl Story {
         Ok(())
     }
 
-    /// The save state, as the versioned envelope the engine writes.
+    /// The save state: the engine snapshot and the session state the engine
+    /// does not hold.
     pub fn snapshot(&self) -> Result<String, String> {
-        self.engine
+        let engine = self
+            .engine
             .snapshot()
-            .map_err(|error| format!("the game does not save: {error}"))
+            .map_err(|error| format!("the game does not save: {error}"))?;
+        serde_json::to_string(&StoryState {
+            engine,
+            active_map: self.active_map.clone(),
+        })
+        .map_err(|error| format!("the game does not save: {error}"))
     }
 
     /// Restore a save state and show the scene it lands in.
     pub fn restore(&mut self, snapshot: &str) -> Result<(), String> {
+        let state: StoryState = serde_json::from_str(snapshot)
+            .map_err(|error| format!("the save does not load: {error}"))?;
         let event = self
             .engine
-            .restore(snapshot)
+            .restore(&state.engine)
             .map_err(|error| format!("the save does not load: {error}"))?;
         self.after(event);
+        // The engine does not know the map page, so the scene tag in the
+        // restored event is not enough. The saved value wins.
+        self.active_map = state.active_map;
         Ok(())
     }
 
@@ -257,13 +274,14 @@ impl Story {
 
     /// The one picture that stands above the prose of this scene.
     ///
-    /// A dialog names its speaker with a portrait; any other layout uses the
-    /// scene picture.
+    /// The mode decides: a dialog shows its portrait, an image layout shows
+    /// the scene picture, and a prose layout shows no picture even when the
+    /// scene has an `image` tag.
     pub fn page_picture(&self) -> Option<&str> {
-        if self.scene.mode == "dialog" {
-            self.portrait_image()
-        } else {
-            self.scene_image()
+        match self.scene.mode.as_str() {
+            "dialog" => self.portrait_image(),
+            "image" => self.scene_image(),
+            _ => None,
         }
     }
 
@@ -376,6 +394,10 @@ fn dice_queue_for(scene: &Scene) -> VecDeque<CheckRecord> {
 }
 
 /// The scene as prose blocks: paragraphs first, then the check records.
+///
+/// In an `overlay` scene the dice overlay replaces the text line of every
+/// active check, so those checks add no block. Passive checks have no dice and
+/// keep their line.
 fn scene_blocks(scene: &Scene) -> Vec<Block> {
     let mut blocks: Vec<Block> = scene
         .paragraphs
@@ -383,10 +405,21 @@ fn scene_blocks(scene: &Scene) -> Vec<Block> {
         .map(|runs| Block::from_runs(runs))
         .filter(|block| !block.is_empty())
         .collect();
+    let overlay = scene.dice.as_deref() == Some("overlay");
     for check in &scene.checks {
+        if overlay && check.dice.is_some() {
+            continue;
+        }
         blocks.push(Block::plain(check.describe().replace('_', " ")));
     }
     blocks
+}
+
+/// The saved state of one story: the engine snapshot and the map page.
+#[derive(Debug, Serialize, Deserialize)]
+struct StoryState {
+    engine: String,
+    active_map: Option<String>,
 }
 
 /// What the item page shows about one carried item.
@@ -631,6 +664,56 @@ mod tests {
             }),
             breakdown: Breakdown::default(),
         }
+    }
+
+    #[test]
+    fn a_snapshot_keeps_the_active_map() {
+        let mut story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
+        story.active_map = Some("ravine".to_owned());
+        // An untagged scene, as after the map was entered.
+        story.scene.map = None;
+        let snapshot = story.snapshot().expect("the game saves");
+        story.active_map = None;
+        story.restore(&snapshot).expect("the save loads");
+        assert_eq!(story.active_map.as_deref(), Some("ravine"));
+    }
+
+    #[test]
+    fn only_an_image_scene_shows_the_scene_picture() {
+        let mut story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
+        story.scene.image = Some("art/pass.png".to_owned());
+        story.scene.mode = "prose".to_owned();
+        assert_eq!(story.page_picture(), None);
+        story.scene.mode = "image".to_owned();
+        assert_eq!(story.page_picture(), Some("art/pass.png"));
+    }
+
+    #[test]
+    fn the_overlay_replaces_active_check_text() {
+        let mut check = check_with_dice();
+        let scene = Scene {
+            dice: Some("overlay".to_owned()),
+            checks: vec![check.clone()],
+            ..Scene::default()
+        };
+        assert!(
+            scene_blocks(&scene)
+                .iter()
+                .all(|block| !block.text.contains("logic")),
+            "the overlay check adds no text line"
+        );
+        check.dice = None;
+        let scene = Scene {
+            dice: Some("overlay".to_owned()),
+            checks: vec![check],
+            ..Scene::default()
+        };
+        assert!(
+            scene_blocks(&scene)
+                .iter()
+                .any(|block| block.text.contains("logic")),
+            "a passive check keeps its line"
+        );
     }
 
     #[test]
