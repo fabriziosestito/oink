@@ -1,7 +1,7 @@
-// Mountain pass: body-or-mind creation, a sheet summary, then trials,
+// Mountain pass: body-or-mind creation, a gear check, then trials,
 // a heroic climb, a spell, a level-up milestone and a verdict.
-// The early checks run in text mode; the later scenes tag
-// `# dice: overlay` to open the dice overlay after a check.
+// The reader feedback comes from the notices; the scenes tagged
+// `# dice: overlay` open the dice overlay after a check.
 // Note: multi-branch "- condition:" blocks do not work with bladeink,
 // so outcomes use nested conditionals.
 
@@ -87,27 +87,28 @@ One talent to claim.
 { not has_item("rusty_cleaver"):
     ~ add_item("rusty_cleaver")
 }
-INT {characteristic("intellect")} PSY {characteristic("psyche")} PHY {characteristic("physique")} MOT {characteristic("motorics")}.
-Logic {ability_level("logic")} Empathy {ability_level("empathy")} Endurance {ability_level("endurance")}.
-Focus {resource("focus")}/{resource_max("focus")}. Level {level()}, XP {xp()}.
-A climbing rope is coiled at the top of the pack.
+You go through the pack before the climb: the cleaver is strapped to the side, the guild papers are dry, and the climbing rope is coiled on top.
 + [Shoulder the pack]
     -> pass1
 
 === pass1 ===
 # map: ravine
 ~ enter_environment("dark")
-The ravine is dark. Loose stones tick above.
+Darkness fills the ravine. Loose stones tick above you. A warning cairn stands beside the rockfall.
 { passive_check("logic", 5, "", 0):
-    You spot the warning cairn in time.
+    The cairn looks recently disturbed, as if someone rebuilt it in a hurry.
 }
 * [Climb the rockfall]
     ~ outcome = roll_check("endurance", 8, "", 0, "standard")
-    Roll {check_roll()}: {outcome}. -> shrine
+    { outcome == "success" or outcome == "critical_success":
+        The rockfall gives you just enough handholds. -> shrine
+    - else:
+        You scrape up the rockfall, palms burning. -> shrine
+    }
 * [Light a lantern first]
     ~ add_item("lantern")
     { has_item("lantern"):
-        Warm light. -> shrine
+        You light the lantern and push back the darkness. -> shrine
     }
 * [Search the cairn]
     -> cache
@@ -120,14 +121,13 @@ A flat cairn hides a climber's cache: three rations, wrapped in oilcloth.
 The bread is hard, and the meat will keep. -> shrine
 
 === shrine ===
-// No dice tag: the logic roll of this scene, and the climb roll that
-// leads into it, show as text lines only.
+// No dice tag: the logic roll of this scene shows only through its prose
+// outcome, and the climb roll before it stays behind the scenes.
 # mode: image
 # image: art/shrine.png
 # alt: the wayside shrine, older than the guild
 A wayside shrine, older than the guild.
 ~ outcome = roll_check("logic", 8, "", 0, "standard")
-Roll {check_roll()}: {outcome}.
 { outcome == "success" or outcome == "critical_success":
     The runes align. -> keeper
 - else:
@@ -140,7 +140,7 @@ Roll {check_roll()}: {outcome}.
 # mood: calm
 # side: right
 ~ clear_environment("dark")
-The shrine-keeper offers night-sight training, for sharp minds only.
+A brazier burns beside the shrine, and its light reaches the keeper's face. The shrine-keeper offers night-sight training, for sharp minds only.
 + { characteristic("intellect") >= 5 } [Accept eagle-eyes training]
     ~ add_perk("eagle_eyes")
     -> eyrie
@@ -153,7 +153,6 @@ The shrine-keeper offers night-sight training, for sharp minds only.
 # dice: overlay
 The storm breaks over the ridge. One rope, one chance.
 ~ outcome = roll_check("endurance", 12, "", 0, "heroic")
-Roll {check_roll()}: {outcome}.
 { outcome == "critical_success":
     You dance up the ice. -> nightcamp
 - else:
@@ -176,7 +175,11 @@ Roll {check_roll()}: {outcome}.
 Focus {resource("focus")}/{resource_max("focus")}, the working costs 2.
 * [Cast light into the dark]
     ~ outcome = cast_spell("telekinesis")
-    Roll {check_roll()}: {outcome}. -> milestone
+    { outcome == "success" or outcome == "critical_success":
+        A pebble lifts from the snow, drifts, and hangs in the air. -> milestone
+    - else:
+        A pebble jumps, then drops back into the snow. -> milestone
+    }
 * [Save your strength]
     -> milestone
 

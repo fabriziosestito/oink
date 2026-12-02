@@ -78,6 +78,88 @@ fn the_cairn_cache_adds_a_stack_of_rations() {
 }
 
 #[test]
+fn the_demo_explains_the_ravine_without_diagnostics() {
+    let example = example();
+    let output = oink(&[
+        "run",
+        example.to_str().unwrap(),
+        "--seed",
+        "7",
+        "--choices",
+        "1,1,1,1,1,1,1,1",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("warning cairn"), "{stdout}");
+    assert!(stdout.contains("You go through the pack"), "{stdout}");
+    assert!(
+        !stdout.contains("INT "),
+        "no raw character summary: {stdout}"
+    );
+    assert!(
+        !stdout.contains("PSY "),
+        "no raw character summary: {stdout}"
+    );
+    assert!(
+        !stdout.contains("Roll "),
+        "no literal roll result lines: {stdout}"
+    );
+    assert!(!stdout.contains("Warm light."), "{stdout}");
+}
+
+#[test]
+fn the_debug_walk_reaches_the_same_ending() {
+    let example = example();
+    let args = |debug: bool| {
+        let mut args = vec![
+            "run",
+            example.to_str().unwrap(),
+            "--seed",
+            "7",
+            "--choices",
+            "1,1,1,1,1,1,1,1",
+        ];
+        if debug {
+            args.push("--debug");
+        }
+        args
+    };
+    let quiet = oink(&args(false));
+    let loud = oink(&args(true));
+    assert!(
+        quiet.status.success(),
+        "{}",
+        String::from_utf8_lossy(&quiet.stdout)
+    );
+    assert!(
+        loud.status.success(),
+        "{}",
+        String::from_utf8_lossy(&loud.stdout)
+    );
+    let quiet = String::from_utf8_lossy(&quiet.stdout);
+    let loud = String::from_utf8_lossy(&loud.stdout);
+    // The humanized lines are the same in both modes.
+    for line in [
+        "Logic check: passed (7 vs 5)",
+        "Added to inventory: Climbing Rope",
+        "Added to inventory: Rusty Cleaver",
+    ] {
+        assert_eq!(
+            quiet.matches(line).count(),
+            loud.matches(line).count(),
+            "{line}"
+        );
+    }
+    // Debug adds the details and the diagnostics.
+    assert!(loud.contains("↳ * logic sense"), "{loud}");
+    assert!(loud.contains("Environment entered: Dark"), "{loud}");
+    assert!(!quiet.contains('↳'), "{quiet}");
+    // Both walks end the same way.
+    assert!(quiet.trim_end().ends_with(THE_END), "{quiet}");
+    assert!(loud.trim_end().ends_with(THE_END), "{loud}");
+}
+
+#[test]
 fn the_demo_images_load() {
     let example = example();
     for path in [

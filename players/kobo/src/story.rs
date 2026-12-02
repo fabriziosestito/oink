@@ -788,6 +788,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_packed_demo_carries_the_new_prose() {
+        let archive =
+            Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo decodes");
+        for line in [
+            "A warning cairn stands beside the rockfall.",
+            "You go through the pack before the climb",
+            "You light the lantern and push back the darkness.",
+            "The cairn looks recently disturbed",
+        ] {
+            assert!(
+                archive.story_json.contains(line),
+                "the packed story lost: {line}"
+            );
+        }
+        assert!(
+            !archive.story_json.contains("Roll "),
+            "no literal roll result lines in the packed story"
+        );
+        assert!(
+            !archive.story_json.contains("INT "),
+            "no raw character summary in the packed story"
+        );
+    }
+
     fn named_rulebook() -> Rulebook {
         oink_core::oink_rulebook::Rulebook::load(
             "characteristics:\n  intellect: { name: Intellect, min: 1, max: 14, default: 5 }\nabilities:\n  logic: { name: Logic, characteristic: intellect }\nitems:\n  lantern: { name: Lantern }\n",
