@@ -112,6 +112,12 @@ oink run examples/high-pass --seed 7 --choices 1,1,1,1,1,1,1
 listed picks, numbered from 1, without waiting for input. The run stops when
 the picks run out, and a pick outside the current scene is an error.
 
+`--debug` shows the diagnostics that the reader never sees by default: the
+check calculations and the internal state changes. In the full-screen
+player, a hover over a compact passive line or a reader notice reveals its
+raw detail in a tooltip, and the environment and tag lines draw on the
+page. In the transcript, the detail prints under each reader line.
+
 ## Commits
 
 - Use Conventional Commits: `feat: add map renderer`, `fix: clamp inventory

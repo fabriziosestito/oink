@@ -163,7 +163,7 @@ value does not overwrite a previous value.
 | `map: <id>` | Sets the active map of the fixed map page. The player resolves the id against `ui.maps`. |
 | `image: <path>` | Shows the picture of an `image`-layout scene. The path is relative to the bundle directory. |
 | `alt: <text>` | Names the scene picture. A player that cannot draw the picture shows the text in its place. |
-| `dice: <id>` | Selects how the player shows the checks of the scene. `overlay` draws the dice overlay; any other id, or no tag, draws the text line. |
+| `dice: <id>` | Selects how the player shows the active checks of the scene. `overlay` draws the dice overlay and no check line. Without the tag, an active check draws no line by default; `oink run --debug` reveals the calculations. Passive checks keep their compact line in both cases. |
 
 The three layouts differ in what they draw:
 
@@ -207,12 +207,14 @@ The `dice` tag applies to the checks that roll while the scene runs, even
 when the roll sits in the body of the choice that leads into the scene. Put
 the tag at the top of the knot the reader lands in, or inside the choice
 body that rolls. A roll that ends the story keeps the tag of its choice
-body. The tag replaces the text line for the active checks of the scene:
-the player shows their dice and the outcome word, and draws no check line.
-Passive checks have no dice, so they keep the text line. Without the tag,
-every check stays a text line: the behavior the players had before the
-overlay existed. See the [checks reference](checks.md) for the check line
-and the dice overlay.
+body. With the tag, the active checks of the scene show as the dice
+overlay, and the player draws no check line for them. Passive checks have
+no dice, so they keep their compact line. Without the tag, an active check
+draws no line by default: the outcome reaches the reader through the story
+prose. The compact passive lines and the reader notices stay on the page in
+every case. `oink run --debug` brings the check calculations back: on hover
+in the full-screen player, inline in the transcript. See the [checks
+reference](checks.md) for the compact line and the dice overlay.
 
 ## Character values and resources
 
