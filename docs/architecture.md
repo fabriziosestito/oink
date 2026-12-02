@@ -81,6 +81,11 @@ and `--images halfblocks` draws every picture as Unicode half blocks.
 When stdin or stdout is not a terminal, or with `--plain`, the player prints a
 transcript and reads one pick per line.
 The `--seed` and `--choices` flags make a run repeatable without input.
+`--debug` reveals the diagnostics: the check calculations and the internal
+state changes, on hover in the player and inline in the transcript. The
+compact passive results and the reader notices come from `oink-ui/src/reader.rs`,
+so the transcript, the full-screen player, and the Kobo player share one
+wording.
 
 The emphasis markup in story and choice text, `**bold**`, `*italic*`, and
 `_italic_`, is parsed in `oink-core/src/markup.rs`, as described in the

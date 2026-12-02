@@ -159,14 +159,31 @@ Passive outcomes are `pass` and `fail`; their dice field is `None`.
 The dice log names its die (`DiceRoll.die`), so a player can draw the right
 die shape for the profile that ran.
 `CheckRecord::describe()` returns a text summary with dropped dice marked and
-the score against the target with degrees. A graphical UI can instead draw
-each die and format each breakdown entry separately.
+the score against the target with degrees. It is the debug detail: the
+transcript prints it under the compact line with `oink run --debug`, and the
+full-screen player shows it in a tooltip on hover. A graphical UI can instead
+draw each die and format each breakdown entry separately.
 
-The terminal player draws the check line for every check of a scene without
-the `# dice: overlay` tag. A scene with the tag shows its active checks only
-as the dice overlay: one picture per rolled die, the total, and the outcome
-word, closed by any key or click. The player ships the face photos of the
-d4, the d6, the d10, and the d20 inside the binary, and draws the photo
+The reading page shows reader feedback, not diagnostics. A passive check has
+one compact line, such as `Logic check: passed (7 vs 5)`, with the ability
+name from the rulebook and the score against the difficulty. Item, perk,
+ability, condition, and resource changes have one short reader notice each,
+such as `Added to inventory: Climbing Rope`. An active check calculation, an
+environment entry, and a character tag are diagnostics: the CLI hides them by
+default and shows them with `--debug`; the Kobo player never shows them. See
+the [scene tags](ink-api.md#scene-tags).
+
+The terminal player shows the compact passive line on every scene. A scene
+tagged `# dice: overlay` shows its active checks only as the dice overlay:
+one picture per rolled die, the total, and the outcome word, closed by any
+key or click. A scene without the tag shows no active check at all by
+default: the outcome reaches the reader through the story prose. `oink run
+--debug` brings the diagnostics back: every check calculation, plus the
+environment and tag lines. In the full-screen player a hover over a compact
+passive line or a reader notice reveals its raw detail in a tooltip; in the
+transcript the detail prints under the reader line. The face photos live
+in `players/assets/dice`, the same folder the Kobo player embeds, and the
+terminal player draws the photo
 of the rolled face. The d2 borrows the d4 art, the d8 borrows the d10
 art, and the d12 borrows the d20 art until their own photos arrive. A
 percentile pair uses the d10 art: the tens face from `00` to `90`, the
@@ -181,5 +198,5 @@ its own background; a dropped die fades to half opacity there. The half
 blocks flatten the photo onto the paper gray, and a dropped die washes
 out toward that gray, like the parentheses in the check line. The page
 draws no check line for those rolls. Passive checks have no dice,
-so they keep their text line in a tagged scene too. See the [scene
+so they keep their compact line in a tagged scene too. See the [scene
 tags](ink-api.md#scene-tags).

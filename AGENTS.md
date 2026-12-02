@@ -127,7 +127,7 @@ oink/
 │       └── archive.rs   # the .oink JSON envelope: pack, encode, decode, load
 ├── oink-cli/            # the `oink` command: `run` plays a bundle, `pack` writes a .oink archive
 │   ├── src/
-│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain]; oink pack <BUNDLE_DIR> [-o FILE]
+│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain] [--debug]; oink pack <BUNDLE_DIR> [-o FILE]
 │   │   ├── saves.rs     # numbered save slots in a `saves` directory beside the bundle
 │   │   ├── markup.rs    # emphasis markup in prose: **bold**, *italic*, _italic_
 │   │   ├── wrap.rs      # word wrap over styled fragments
@@ -211,7 +211,7 @@ section updated as the single source of truth):
 | `# map: <id>` | knot | active map of the fixed map page (id defined in `ui.maps`) |
 | `# image: <path>` | knot | picture of an `image`-layout scene, relative to the bundle directory |
 | `# alt: <text>` | knot | alt text of the scene picture, drawn when no picture shows (no graphics protocol, `--images text`, or an unreadable file) |
-| `# dice: <id>` | knot | how the player shows the scene's checks: `overlay` opens the dice overlay, anything else or no tag keeps the text line |
+| `# dice: <id>` | knot | how the player shows the scene's active checks: `overlay` opens the dice overlay. Without the tag, an active check draws no line by default; `oink run --debug` reveals the calculations (on hover in the player, inline in the transcript). Passive checks always keep one compact result line |
 
 The tags configure the whole scene: read them at the top of a knot, and the
 value of the last knot wins when a scene crosses several knots. `oink-core/src/tags.rs`
@@ -339,8 +339,10 @@ theme, and deployment.
       showing, the total, and the outcome word; any key
       or click closes it. The overlay replaces the check text line for
       those rolls: the page draws no line for them, while passive checks
-      keep theirs. A scene without the tag keeps the text line only,
-      the behavior before the overlay. The real face photos ship embedded
+      keep their compact line. Without the tag an active check draws no
+      line by default; `oink run --debug` shows the calculations (on
+      hover in the player, inline in the transcript) and the environment
+      and tag changes. The real face photos ship embedded
       in the `oink-cli` binary from `players/assets/dice/`, the folder the
       Kobo player embeds too, and draw through
       the terminal's graphics protocol; the d4, d6, d8, d10, d20, and the

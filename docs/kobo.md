@@ -158,6 +158,12 @@ The demo plays without any transfer. For your own game:
 - A scene with a picture shows it above the prose, fitted to the page. When
   the picture is missing, its alt text shows in brackets instead.
 - A dialog scene names the speaker and shows the portrait above the prose.
+- A passive check has one compact result line, such as `Logic check: passed
+  (7 vs 5)`. A change on the sheet has one short notice, such as `Added to
+  inventory: Climbing Rope`. Both sit after the prose and before the
+  choices, and they page with the rest. Check calculations, environment
+  entries, and character tags never appear on the reading page or in the
+  log.
 - A scene tagged `# dice: overlay` shows each active check on its own page: a
   real photo of every die face, the total, and the outcome. A large pool pages
   with the page arrows. Tap Continue for the next check.
