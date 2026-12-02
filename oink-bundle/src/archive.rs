@@ -480,7 +480,10 @@ mod tests {
         let json = bladeink_compiler::Compiler::new()
             .compile(source)
             .expect("the story compiles");
-        assert!(json.contains("^image: art/gate.png"), "compiled tags: {json}");
+        assert!(
+            json.contains("^image: art/gate.png"),
+            "compiled tags: {json}"
+        );
         let mut out = BTreeSet::new();
         scan_story_images(&json, &mut out);
         assert_eq!(out, BTreeSet::from(["art/gate.png".to_owned()]));
