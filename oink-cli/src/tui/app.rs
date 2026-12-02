@@ -273,6 +273,11 @@ pub struct App {
     pub dice_queue: VecDeque<CheckRecord>,
     /// The screen under the dice overlay.
     pub dice_return: Screen,
+    /// The record the pointer rests on, in debug mode.
+    pub hovered: Option<usize>,
+    /// Where each record was drawn, with its page index, set by the view
+    /// on every draw.
+    pub record_areas: Vec<(usize, Rect)>,
 }
 
 impl App {
@@ -331,6 +336,8 @@ impl App {
             panel_return: Screen::Page,
             dice_queue: VecDeque::new(),
             dice_return: Screen::Page,
+            hovered: None,
+            record_areas: Vec::new(),
         };
         app.show(event);
         if has_cover {
@@ -362,6 +369,13 @@ impl App {
                     if let Some(view) = self.button_at(position) {
                         self.open_panel(view);
                     }
+                }
+                Action::Hover(position) => {
+                    self.hovered = if self.debug {
+                        self.record_at(position)
+                    } else {
+                        None
+                    };
                 }
                 other => self.scroll_by(other),
             },
@@ -487,6 +501,11 @@ impl App {
                 Action::Hover(position) => {
                     if let Some(index) = self.choice_at(position) {
                         self.selected = index;
+                        self.hovered = None;
+                    } else if self.debug {
+                        self.hovered = self.record_at(position);
+                    } else {
+                        self.hovered = None;
                     }
                 }
                 other => self.scroll_by(other),
@@ -707,6 +726,30 @@ impl App {
         self.choice_areas
             .iter()
             .position(|area| area.contains(position))
+    }
+
+    /// The record under a hovered position, when the view drew one.
+    fn record_at(&self, position: Position) -> Option<usize> {
+        self.record_areas
+            .iter()
+            .find(|(_, area)| area.contains(position))
+            .map(|(record, _)| *record)
+    }
+
+    /// The raw detail the debug hover reveals for the record under the
+    /// pointer: the full calculation for a passive check, the raw state
+    /// change for a notice. A diagnostic draws its own line and needs no
+    /// hover.
+    pub fn hover_detail(&self) -> Option<String> {
+        if !self.debug {
+            return None;
+        }
+        let index = self.hovered?;
+        match self.page.records.get(index)? {
+            Record::Passive { check, .. } => Some(check.describe()),
+            Record::Notice { detail, .. } => Some(detail.clone()),
+            Record::Diagnostic(_) => None,
+        }
     }
 
     fn scroll_by(&mut self, action: Action) {
@@ -1068,6 +1111,8 @@ impl App {
         self.scroll = 0;
         self.choice_areas.clear();
         self.button_areas.clear();
+        self.hovered = None;
+        self.record_areas.clear();
         self.menu_message = None;
         self.menu_areas.clear();
         self.item_detail = None;
@@ -2014,6 +2059,37 @@ Two ways down.
         assert_eq!(app.screen, Screen::End);
         app.update(Action::Confirm).unwrap();
         assert!(app.quit);
+    }
+
+    #[test]
+    fn a_hover_over_a_record_reveals_its_detail_in_debug() {
+        let mut app = app_debug();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.record_areas = vec![(0, Rect::new(0, 5, 40, 1)), (1, Rect::new(0, 6, 40, 1))];
+        app.update(Action::Hover(Position::new(3, 5))).unwrap();
+        assert_eq!(app.hovered, Some(0));
+        let detail = app.hover_detail().expect("a detail for the passive record");
+        assert!(detail.contains("might sense"), "{detail}");
+
+        app.update(Action::Hover(Position::new(3, 6))).unwrap();
+        assert_eq!(app.hovered, Some(1));
+        assert_eq!(app.hover_detail().as_deref(), Some("item added: key"));
+
+        app.update(Action::Hover(Position::new(3, 1))).unwrap();
+        assert_eq!(app.hovered, None);
+        assert!(app.hover_detail().is_none());
+    }
+
+    #[test]
+    fn a_hover_shows_nothing_without_debug() {
+        let mut app = app();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.record_areas = vec![(0, Rect::new(0, 5, 40, 1))];
+        app.update(Action::Hover(Position::new(3, 5))).unwrap();
+        assert_eq!(app.hovered, None);
+        assert!(app.hover_detail().is_none());
     }
 
     #[test]
