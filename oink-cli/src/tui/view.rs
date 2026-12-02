@@ -7,9 +7,10 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{
-    Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
 };
 use ratatui::Frame;
+use std::collections::BTreeMap;
 
 use crate::picture::{Art, Picture};
 use crate::wrap;
@@ -43,6 +44,8 @@ pub fn draw(
         app.menu_areas.clear();
         app.item_areas.clear();
         app.button_areas.clear();
+        app.record_areas.clear();
+        app.hovered = None;
         frame.render_widget(Paragraph::new("Window too small").style(theme.hint), area);
         return;
     }
@@ -444,11 +447,13 @@ fn draw_page(
         TextStyle::Dim => theme.prose.add_modifier(Modifier::DIM),
         TextStyle::Normal => theme.prose,
     };
-    let mut lines = text::page_lines(&app.page, prose_width, &page_theme);
+    let (mut lines, mut record_of) = text::page_lines(&app.page, prose_width, &page_theme);
     if dialog {
         if let Some(speaker) = &app.page.speaker {
             lines.insert(0, Line::styled(speaker.clone(), theme.title));
+            record_of.insert(0, None);
             lines.insert(1, Line::default());
+            record_of.insert(1, None);
         }
     }
     // The alt text takes the picture's place: the scene names its picture
@@ -460,13 +465,16 @@ fn draw_page(
             for line in wrap::wrap_plain(&format!("[ {alt} ]"), width) {
                 alt_lines.push(Line::styled(line, theme.hint).centered());
             }
+            record_of.splice(0..0, (0..alt_lines.len()).map(|_| None));
             lines.splice(0..0, alt_lines);
         }
     }
     if app.screen == Screen::End {
         lines.push(Line::default());
+        record_of.push(None);
         for line in wrap::wrap_plain(THE_END, prose_width) {
             lines.push(Line::styled(line, theme.the_end).centered());
+            record_of.push(None);
         }
     }
     let choices: Vec<Vec<Line<'static>>> = app
@@ -555,27 +563,101 @@ fn draw_page(
         );
     }
 
+    // In debug mode the records take hover targets: the visible rows of
+    // each record, clamped to the prose area.
+    app.record_areas.clear();
+    if app.debug {
+        let mut spans: BTreeMap<usize, (u16, u16)> = BTreeMap::new();
+        for (line_index, record) in record_of.iter().enumerate() {
+            if let Some(record) = record {
+                let entry = spans.entry(*record).or_insert((line_index as u16, 0));
+                entry.1 += 1;
+            }
+        }
+        let visible_end = app.scroll + text_area.height;
+        for (record, (start, count)) in spans {
+            let visible_start = start.max(app.scroll);
+            let end = start.saturating_add(count).min(visible_end);
+            if end <= visible_start {
+                continue;
+            }
+            app.record_areas.push((
+                record,
+                Rect {
+                    x: text_area.x,
+                    y: text_area.y + (visible_start - app.scroll),
+                    width: text_area.width,
+                    height: end - visible_start,
+                },
+            ));
+        }
+    }
+
     app.choice_areas.clear();
-    if choices_height == 0 {
+    if choices_height != 0 {
+        let bottom = choices_area.bottom();
+        let mut y = choices_area.y + 1;
+        for lines in choices {
+            if y >= bottom {
+                break;
+            }
+            let height = row_count(lines.len()).min(bottom - y);
+            let area = Rect {
+                x: choices_area.x,
+                y,
+                width: choices_area.width,
+                height,
+            };
+            frame.render_widget(Paragraph::new(Text::from(lines)), area);
+            app.choice_areas.push(area);
+            y += height;
+        }
+    }
+    draw_hover(frame, app, text_area, theme);
+}
+
+/// The debug tooltip: the raw detail of the hovered record, anchored under
+/// its line, above it when the prose area has no room below, always kept
+/// inside the prose area.
+fn draw_hover(frame: &mut Frame, app: &App, text_area: Rect, theme: &Theme) {
+    let Some(detail) = app.hover_detail() else {
+        return;
+    };
+    let Some(&(_, area)) = app
+        .record_areas
+        .iter()
+        .find(|(record, _)| Some(*record) == app.hovered)
+    else {
+        return;
+    };
+    let width = area.width.clamp(10, 60);
+    let rows: Vec<Line<'static>> = wrap::wrap_plain(&detail, (width - 2) as usize)
+        .into_iter()
+        .map(|line| Line::styled(line, theme.check))
+        .collect();
+    if rows.is_empty() {
         return;
     }
-    let bottom = choices_area.bottom();
-    let mut y = choices_area.y + 1;
-    for lines in choices {
-        if y >= bottom {
-            break;
-        }
-        let height = row_count(lines.len()).min(bottom - y);
-        let area = Rect {
-            x: choices_area.x,
-            y,
-            width: choices_area.width,
-            height,
-        };
-        frame.render_widget(Paragraph::new(Text::from(lines)), area);
-        app.choice_areas.push(area);
-        y += height;
+    let height = (rows.len() as u16 + 2).min(text_area.height.max(1));
+    let below = text_area.bottom().saturating_sub(area.bottom());
+    let y = if below >= height {
+        area.bottom()
+    } else {
+        area.y.saturating_sub(height)
     }
+    .max(text_area.y);
+    let tooltip = Rect {
+        x: area.x,
+        y,
+        width,
+        height,
+    };
+    frame.render_widget(Clear, tooltip);
+    frame.render_widget(
+        Paragraph::new(Text::from(rows))
+            .block(Block::new().borders(Borders::ALL).border_style(theme.rule)),
+        tooltip,
+    );
 }
 
 /// The detail page of one inventory item. The picture, when the rulebook
@@ -634,11 +716,12 @@ fn row_count(count: usize) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::tests::app;
+    use crate::tui::app::tests::{app, app_debug};
     use crate::tui::app::Action;
     use oink_core::markup;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
+    use ratatui::layout::Position;
     use ratatui::style::Modifier;
     use ratatui::Terminal;
 
@@ -1125,6 +1208,35 @@ mod tests {
             "{:?}",
             row(&buffer, 15)
         );
+    }
+
+    #[test]
+    fn a_debug_hover_draws_the_tooltip_near_the_record() {
+        let mut app = app_debug();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        let _first_frame = render(&mut app, 60, 20);
+        assert!(
+            !app.record_areas.is_empty(),
+            "the records take hover targets"
+        );
+        let (_, area) = app.record_areas[0];
+        app.update(Action::Hover(Position::new(area.x + 1, area.y)))
+            .unwrap();
+        let buffer = render(&mut app, 60, 20);
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter().any(|r| r.contains("might sense")),
+            "the tooltip shows the calculation: {rows:?}"
+        );
+
+        // Without debug the hover draws nothing.
+        let mut quiet = crate::tui::app::tests::app();
+        quiet.update(Action::Pick(0)).unwrap();
+        quiet.update(Action::Hover(Position::new(3, 3))).unwrap();
+        let buffer = render(&mut quiet, 60, 20);
+        let rows = lines_of(&buffer);
+        assert!(rows.iter().all(|r| !r.contains("might sense")));
     }
 
     #[test]

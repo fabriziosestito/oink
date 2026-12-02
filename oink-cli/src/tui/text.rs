@@ -22,27 +22,48 @@ pub fn paragraph_lines(runs: &[Run], width: usize, theme: &Theme) -> Vec<Line<'s
 
 /// The prose and the records of a page as one list of lines, with a blank
 /// line between paragraphs and before the records block.
-pub fn page_lines(page: &Page, width: usize, theme: &Theme) -> Vec<Line<'static>> {
-    let mut blocks: Vec<Vec<Line<'static>>> = page
-        .paragraphs
-        .iter()
-        .map(|paragraph| paragraph_lines(paragraph, width, theme))
-        .collect();
+///
+/// The second list names the record each line belongs to, and `None` for
+/// prose and blanks, so the view can place the debug hover targets.
+pub fn page_lines(
+    page: &Page,
+    width: usize,
+    theme: &Theme,
+) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut record_of: Vec<Option<usize>> = Vec::new();
+    for paragraph in &page.paragraphs {
+        let wrapped = paragraph_lines(paragraph, width, theme);
+        if wrapped.is_empty() {
+            continue;
+        }
+        if !lines.is_empty() {
+            lines.push(Line::default());
+            record_of.push(None);
+        }
+        let count = wrapped.len();
+        lines.extend(wrapped);
+        record_of.extend(std::iter::repeat_n(None, count));
+    }
     let mut records = Vec::new();
-    for record in &page.records {
-        records.extend(record_lines(record, width, theme));
+    let mut record_of_records: Vec<Option<usize>> = Vec::new();
+    for (index, record) in page.records.iter().enumerate() {
+        let rendered = record_lines(record, width, theme);
+        if rendered.is_empty() {
+            continue;
+        }
+        record_of_records.extend((0..rendered.len()).map(|_| Some(index)));
+        records.extend(rendered);
     }
     if !records.is_empty() {
-        blocks.push(records);
-    }
-    let mut lines = Vec::new();
-    for (index, block) in blocks.into_iter().enumerate() {
-        if index > 0 {
+        if !lines.is_empty() {
             lines.push(Line::default());
+            record_of.push(None);
         }
-        lines.extend(block);
+        lines.extend(records);
+        record_of.extend(record_of_records);
     }
-    lines
+    (lines, record_of)
 }
 
 /// One record: a compact passive result, a notice, or a diagnostic.
