@@ -240,35 +240,69 @@ fn check_archive_size(text: &str) -> Result<(), ArchiveError> {
     Ok(())
 }
 
-/// Collect `# image: <path>` tag values from story text. Works on Ink
-/// source and on compiled JSON, where the tag sits inside a string. Every
-/// tag goes through the engine's own tag rules, so the key may be in any
-/// case, the spacing is free, and the path may contain spaces.
+/// Collect `# image: <path>` tag values from Ink source.
 ///
-/// Ink source writes a tag as `# image: art/door.png`. The compiler writes
-/// it as output tokens: `"#"`, `"^image: art/door.png"`, `"/#"`. The `^`
-/// token is the tag body, so both markers are read here.
+/// Every tag goes through the engine's own tag rules, so the key may be in
+/// any case, the spacing is free, and the path may contain spaces.
 #[cfg(any(feature = "fs", test))]
-fn scan_story_images(text: &str, out: &mut std::collections::BTreeSet<String>) {
+fn scan_ink_images(text: &str, out: &mut std::collections::BTreeSet<String>) {
     use oink_core::tags::image_from_tags;
     for line in text.lines() {
         let mut rest = line;
-        while let Some(at) = rest.find(['#', '^']) {
-            let after = &rest[at + 1..];
-            // A tag in compiled JSON ends with its string; in Ink source it
-            // runs to the end of the line.
-            let end = after.find('"').unwrap_or(after.len());
-            let tag = after[..end].trim();
+        while let Some(at) = rest.find('#') {
+            let tag = rest[at + 1..].trim();
             if let Some(path) = image_from_tags(&[tag.to_owned()]) {
                 out.insert(path);
             }
-            let next = &after[end..];
-            if next.is_empty() {
-                break;
-            }
-            // Step over the closing quote so the next search moves on.
-            rest = &next[1..];
+            rest = &rest[at + 1..];
         }
+    }
+}
+
+/// Collect image tags from compiled story JSON.
+///
+/// The compiler writes a tag as separate output tokens: `"#"`,
+/// `"^image: art/door.png"`, `"/#"`. The `^` token is the tag body. The JSON
+/// is parsed first, so an escape becomes the character it stands for and a
+/// path is not cut at an escaped quote. The same engine tag rules apply.
+#[cfg(any(feature = "fs", test))]
+fn scan_json_images(
+    text: &str,
+    out: &mut std::collections::BTreeSet<String>,
+) -> Result<(), serde_json::Error> {
+    let value: serde_json::Value = serde_json::from_str(text)?;
+    scan_json_value(&value, out);
+    Ok(())
+}
+
+#[cfg(any(feature = "fs", test))]
+fn scan_json_value(value: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+    match value {
+        serde_json::Value::String(text) => scan_decoded_tags(text, out),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                scan_json_value(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values() {
+                scan_json_value(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(any(feature = "fs", test))]
+fn scan_decoded_tags(text: &str, out: &mut std::collections::BTreeSet<String>) {
+    use oink_core::tags::image_from_tags;
+    let mut rest = text;
+    while let Some(at) = rest.find(['#', '^']) {
+        let after = &rest[at + 1..];
+        if let Some(path) = image_from_tags(&[after.trim().to_owned()]) {
+            out.insert(path);
+        }
+        rest = after;
     }
 }
 
@@ -314,7 +348,12 @@ impl Archive {
                 scan_yaml_images(&value, &mut references);
             }
         }
-        scan_story_images(&story_text, &mut references);
+        match &bundle.story {
+            Story::Ink(_) => scan_ink_images(&story_text, &mut references),
+            Story::Json(_) => scan_json_images(&story_text, &mut references).map_err(|error| {
+                ArchiveError::Invalid(format!("the compiled story is not JSON: {error}"))
+            })?,
+        }
 
         let mut images = BTreeMap::new();
         for name in references {
@@ -439,8 +478,12 @@ mod tests {
     #[test]
     fn scans_image_tags_in_source_and_json() {
         let mut out = BTreeSet::new();
-        scan_story_images("# mode: image\n# image: art/pass.pgm\nText.\n", &mut out);
-        scan_story_images(r##"{"tags":["# image: art/shrine.png"]} "##, &mut out);
+        scan_ink_images("# mode: image\n# image: art/pass.pgm\nText.\n", &mut out);
+        scan_json_images(
+            r##"{"tags":["#","^image: art/shrine.png","/#"]}"##,
+            &mut out,
+        )
+        .expect("the JSON parses");
         assert_eq!(
             out,
             BTreeSet::from(["art/pass.pgm".to_owned(), "art/shrine.png".to_owned()])
@@ -452,18 +495,8 @@ mod tests {
         // The engine accepts any case and any spacing, and keeps the whole
         // trimmed value, so a path with a space survives the scan.
         let mut out = BTreeSet::new();
-        scan_story_images(
+        scan_ink_images(
             "# IMAGE: art/door.png\n  #   image:   art/my gate.png  \nText.\n",
-            &mut out,
-        );
-        assert_eq!(
-            out,
-            BTreeSet::from(["art/door.png".to_owned(), "art/my gate.png".to_owned()])
-        );
-
-        let mut out = BTreeSet::new();
-        scan_story_images(
-            r##"{"tags":["# IMAGE: art/door.png","#image: art/my gate.png"]}"##,
             &mut out,
         );
         assert_eq!(
@@ -472,6 +505,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn compiled_json_escapes_are_decoded_before_the_tag_is_read() {
+        // JSON decoding comes first, so an escape is the character it names
+        // and the path that reaches the file system is the readable one.
+        let mut out = BTreeSet::new();
+        scan_json_images(
+            r##"{"tags":["#","^IMAGE: art/caf\u00e9.png","/#"]}"##,
+            &mut out,
+        )
+        .expect("the JSON parses");
+        assert_eq!(out, BTreeSet::from(["art/café.png".to_owned()]));
+    }
+
+    #[cfg(feature = "fs")]
     #[test]
     fn compiled_story_tokens_are_scanned() {
         // The compiler writes a tag as separate output tokens, not as the
@@ -485,7 +532,7 @@ mod tests {
             "compiled tags: {json}"
         );
         let mut out = BTreeSet::new();
-        scan_story_images(&json, &mut out);
+        scan_json_images(&json, &mut out).expect("the compiled story is JSON");
         assert_eq!(out, BTreeSet::from(["art/gate.png".to_owned()]));
     }
 
