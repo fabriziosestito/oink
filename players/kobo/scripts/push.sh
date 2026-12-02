@@ -18,6 +18,17 @@ address=${2:?usage: push.sh FILE.oink ADDRESS}
 test -s "$file" || { echo "not a readable, non-empty file: $file" >&2; exit 1; }
 
 name=$(basename "$file")
+
+# The name is written into remote shell source, so a quote or an expansion
+# character would change that source. A bundle name keeps printable characters
+# other than those.
+case $name in
+    "" | *[![:print:]]* | *"'"* | *'"'* | *'$'* | *'`'* | *'\'*)
+        echo "bundle name has a character the reader shell cannot take: $name" >&2
+        exit 1
+        ;;
+esac
+
 bytes=$(wc -c < "$file" | tr -d ' ')
 digest=$(sha256sum "$file" | cut -d' ' -f1)
 
