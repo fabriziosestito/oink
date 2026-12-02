@@ -10,10 +10,11 @@ use std::rc::Rc;
 
 use oink_bundle::Archive;
 use oink_core::data::GameData;
-use oink_core::oink_rulebook::{Character, Rulebook};
+use oink_core::oink_rulebook::{Character, Rulebook, StateChange};
 use oink_core::{CheckRecord, Engine, Event};
 use oink_ui::config::UiConfig;
 use oink_ui::content::{self, Log, Scene};
+use oink_ui::reader;
 use serde::{Deserialize, Serialize};
 
 use crate::pages::Block;
@@ -344,11 +345,13 @@ impl Story {
     /// Read one engine event into the scene, the blocks, and the log.
     fn after(&mut self, event: Event) {
         let checks = self.engine.take_checks();
+        let changes = self.engine.take_changes();
         self.scene = Scene::from_event(&event, checks);
         // The overlay shows the rolls that have dice. A scene without the tag
-        // keeps its text lines, which is the behavior every other player has.
+        // shows no active check at all: its calculation is a diagnostic the
+        // reader never sees.
         self.dice_queue = dice_queue_for(&self.scene);
-        self.blocks = scene_blocks(&self.scene);
+        self.blocks = scene_blocks(&self.scene, &changes, &self.rulebook);
         // The active map persists until a later scene names another one.
         if let Some(map) = &self.scene.map {
             self.active_map = Some(map.clone());
@@ -368,8 +371,13 @@ impl Story {
             }
         }
         self.page = 0;
-        for change in self.engine.take_changes() {
-            self.log.push(change.to_string());
+        // The log holds reader notices only, with display names.
+        // Environments and tags are internal rules details that the prose
+        // describes; check calculations never reach the log either.
+        for change in &changes {
+            if let Some(notice) = reader::notice(change, &self.rulebook) {
+                self.log.push(notice.text);
+            }
         }
         if self.scene.ending {
             self.log.push(THE_END_LINE);
@@ -393,24 +401,30 @@ fn dice_queue_for(scene: &Scene) -> VecDeque<CheckRecord> {
     queue
 }
 
-/// The scene as prose blocks: paragraphs first, then the check records.
+/// The scene as prose blocks: paragraphs first, then the compact passive
+/// results and the reader notices.
 ///
-/// In an `overlay` scene the dice overlay replaces the text line of every
-/// active check, so those checks add no block. Passive checks have no dice and
-/// keep their line.
-fn scene_blocks(scene: &Scene) -> Vec<Block> {
+/// Active checks never add a block: a scene tagged `# dice: overlay` shows
+/// them through the dice overlay, and an untagged one hides their
+/// calculations, which are diagnostics. Passive checks have no dice and
+/// show one compact result each. Reader notices close the page, before the
+/// choices, so the paginator keeps everything reachable.
+fn scene_blocks(scene: &Scene, changes: &[StateChange], rulebook: &Rulebook) -> Vec<Block> {
     let mut blocks: Vec<Block> = scene
         .paragraphs
         .iter()
         .map(|runs| Block::from_runs(runs))
         .filter(|block| !block.is_empty())
         .collect();
-    let overlay = scene.dice.as_deref() == Some("overlay");
     for check in &scene.checks {
-        if overlay && check.dice.is_some() {
-            continue;
+        if check.dice.is_none() {
+            blocks.push(Block::plain(reader::passive_result(check, rulebook)));
         }
-        blocks.push(Block::plain(check.describe().replace('_', " ")));
+    }
+    for change in changes {
+        if let Some(notice) = reader::notice(change, rulebook) {
+            blocks.push(Block::plain(notice.text));
+        }
     }
     blocks
 }
@@ -690,30 +704,112 @@ mod tests {
 
     #[test]
     fn the_overlay_replaces_active_check_text() {
-        let mut check = check_with_dice();
+        let rulebook = named_rulebook();
         let scene = Scene {
             dice: Some("overlay".to_owned()),
-            checks: vec![check.clone()],
+            checks: vec![check_with_dice()],
             ..Scene::default()
         };
         assert!(
-            scene_blocks(&scene)
+            scene_blocks(&scene, &[], &rulebook)
                 .iter()
                 .all(|block| !block.text.contains("logic")),
             "the overlay check adds no text line"
         );
-        check.dice = None;
+        // An active check adds no block without the tag either.
         let scene = Scene {
-            dice: Some("overlay".to_owned()),
-            checks: vec![check],
+            checks: vec![check_with_dice()],
             ..Scene::default()
         };
         assert!(
-            scene_blocks(&scene)
-                .iter()
-                .any(|block| block.text.contains("logic")),
-            "a passive check keeps its line"
+            scene_blocks(&scene, &[], &rulebook).is_empty(),
+            "an untagged active check is hidden: its calculation is a diagnostic"
         );
+    }
+
+    #[test]
+    fn a_passive_check_shows_one_compact_result() {
+        let rulebook = named_rulebook();
+        let scene = Scene {
+            checks: vec![passive_record()],
+            ..Scene::default()
+        };
+        let blocks = scene_blocks(&scene, &[], &rulebook);
+        assert!(
+            blocks.iter().any(|block| block.text == "Logic check: passed (7 vs 5)"),
+            "{blocks:?}"
+        );
+        assert!(
+            blocks
+                .iter()
+                .all(|block| !block.text.contains("sense") && !block.text.contains("bonus")),
+            "no modifier breakdown reaches the reading page: {blocks:?}"
+        );
+    }
+
+    #[test]
+    fn item_changes_become_notice_blocks() {
+        let rulebook = named_rulebook();
+        let changes = vec![
+            StateChange::ItemAdded("lantern".to_owned()),
+            StateChange::EnvironmentEntered("dark".to_owned()),
+        ];
+        let blocks = scene_blocks(&Scene::default(), &changes, &rulebook);
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        assert_eq!(blocks[0].text, "Added to inventory: Lantern");
+    }
+
+    #[test]
+    fn the_log_holds_reader_notices_only() {
+        let mut story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
+        for pick in [0usize, 0, 2] {
+            if story.choose(pick).is_err() {
+                break;
+            }
+        }
+        let entries: Vec<String> = story.log.entries().map(str::to_string).collect();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| **entry == "Added to inventory: Trail Ration")
+                .count(),
+            3,
+            "the cache notices carry the display name: {entries:?}"
+        );
+        assert!(
+            entries
+                .iter()
+                .all(|entry| !entry.contains("environment")
+                    && !entry.contains("tag ")
+                    && !entry.contains("Environment")
+                    && !entry.contains("Tag ")
+                    && !entry.contains("sense")),
+            "no internal rules lines or calculations reach the log: {entries:?}"
+        );
+    }
+
+    fn named_rulebook() -> Rulebook {
+        oink_core::oink_rulebook::Rulebook::load(
+            "characteristics:\n  intellect: { name: Intellect, min: 1, max: 14, default: 5 }\nabilities:\n  logic: { name: Logic, characteristic: intellect }\nitems:\n  lantern: { name: Lantern }\n",
+        )
+        .expect("rulebook loads")
+        .rulebook
+    }
+
+    fn passive_record() -> CheckRecord {
+        use oink_core::oink_rulebook::Breakdown;
+        CheckRecord {
+            ability: "logic".to_owned(),
+            difficulty: 5,
+            outcome: "pass".to_owned(),
+            pool: "standard".to_owned(),
+            score: 7,
+            target: 5,
+            margin: 2,
+            degrees: 0,
+            dice: None,
+            breakdown: Breakdown::default(),
+        }
     }
 
     #[test]
