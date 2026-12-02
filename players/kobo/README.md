@@ -11,7 +11,8 @@ the input, and the files, and this crate describes screens.
   library lists what is there.
 - A scene shows the sheet values, the scene picture, the prose with its
   emphasis, the check records, the numbered choices, and the pages of a long
-  scene. When a picture cannot be shown, its `# alt:` text takes its place.
+  scene or a long choice list. When an image scene cannot show its picture,
+  its `# alt:` text takes its place.
 - A dialog scene names its speaker and shows the portrait, with the mood's
   own picture when the story gives one.
 - A scene tagged `# dice: overlay` shows each active check as a picture of

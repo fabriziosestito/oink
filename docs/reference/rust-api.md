@@ -392,8 +392,14 @@ let mut engine = archive.load(Some(7))?;
 It collects `cover.png`, every `image:` and `portrait:` path in the two YAML
 documents, and every `# image:` tag in the story. The story tags go through
 the engine's own tag rules, so the key may be in any case, the spacing is
-free, and the path may contain spaces. A missing referenced picture is an
+free, and the path may contain spaces. A compiled story stores its tags as
+output tokens, and the scan reads those too, so a bundle with only
+`story.ink.json` keeps its pictures. A missing referenced picture is an
 error. Picture paths must stay inside the bundle.
+`Archive::fingerprint` returns a stable 64-bit hash of the story and the
+rulebook, for a player that must refuse a save written against other
+definitions. The config is not part of the hash because presentation does
+not change saved state.
 `Archive::decode` checks the format, the version, the picture paths, and the
 content limit, and reports `ArchiveError`. There are two limits: the raw
 content must stay at or under 24 MiB before base64, and the serialized

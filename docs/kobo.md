@@ -165,8 +165,8 @@ The demo plays without any transfer. For your own game:
   the save slots. The inventory lists the items carried, and a tap on one
   opens its page with the picture, the weight, and the tags.
 - The page arrows and the physical page-turn buttons move through a long
-  scene or a long inventory. The choices appear on the last page of the
-  scene.
+  scene, a long choice list, or a long inventory. The choices start on the
+  last page of the prose and take further pages when they do not fit.
 - Back leaves a panel, then the story, then the application.
 
 ## Saves
@@ -177,7 +177,9 @@ player reopens that game and restores its place together.
 
 Three numbered slots hold manual saves. Open Panels, then Save and load, and
 choose a slot. A slot also keeps the game it belongs to. Loading a slot for
-another game opens that game first.
+another game opens that game first. A save also records a fingerprint of the
+story and rulebook. If a newer bundle under the same name changed them, the
+player refuses the save instead of restoring state into different rules.
 
 ## Why there is no /oink folder
 

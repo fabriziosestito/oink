@@ -104,6 +104,29 @@ impl Archive {
             + self.images.values().map(Vec::len).sum::<usize>()
     }
 
+    /// A stable fingerprint of the story and the rulebook.
+    ///
+    /// A save is only valid for the definitions that wrote it. A shelf name
+    /// does not identify those definitions, because a push replaces a file
+    /// under the same name. This fingerprint is FNV-1a over the compiled
+    /// story and the rulebook, so it stays the same across builds and
+    /// changes when either definition changes. The config is not included:
+    /// presentation has no effect on saved state.
+    pub fn fingerprint(&self) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for bytes in [self.story_json.as_bytes(), self.rulebook.as_bytes()] {
+            for byte in bytes {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            // A separator, so two different splits of the same bytes do not
+            // collide.
+            hash ^= 0xff;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
     /// Write the envelope as JSON text.
     pub fn encode(&self) -> Result<String, ArchiveError> {
         let bytes = self.content_bytes();
@@ -221,12 +244,16 @@ fn check_archive_size(text: &str) -> Result<(), ArchiveError> {
 /// source and on compiled JSON, where the tag sits inside a string. Every
 /// tag goes through the engine's own tag rules, so the key may be in any
 /// case, the spacing is free, and the path may contain spaces.
+///
+/// Ink source writes a tag as `# image: art/door.png`. The compiler writes
+/// it as output tokens: `"#"`, `"^image: art/door.png"`, `"/#"`. The `^`
+/// token is the tag body, so both markers are read here.
 #[cfg(any(feature = "fs", test))]
 fn scan_story_images(text: &str, out: &mut std::collections::BTreeSet<String>) {
     use oink_core::tags::image_from_tags;
     for line in text.lines() {
         let mut rest = line;
-        while let Some(at) = rest.find('#') {
+        while let Some(at) = rest.find(['#', '^']) {
             let after = &rest[at + 1..];
             // A tag in compiled JSON ends with its string; in Ink source it
             // runs to the end of the line.
@@ -443,6 +470,40 @@ mod tests {
             out,
             BTreeSet::from(["art/door.png".to_owned(), "art/my gate.png".to_owned()])
         );
+    }
+
+    #[test]
+    fn compiled_story_tokens_are_scanned() {
+        // The compiler writes a tag as separate output tokens, not as the
+        // source line: `"#"`, `"^image: art/gate.png"`, `"/#"`.
+        let source = "# image: art/gate.png\nA gate.\n-> END\n";
+        let json = bladeink_compiler::Compiler::new()
+            .compile(source)
+            .expect("the story compiles");
+        assert!(json.contains("^image: art/gate.png"), "compiled tags: {json}");
+        let mut out = BTreeSet::new();
+        scan_story_images(&json, &mut out);
+        assert_eq!(out, BTreeSet::from(["art/gate.png".to_owned()]));
+    }
+
+    #[test]
+    fn the_fingerprint_covers_the_story_and_the_rulebook() {
+        let base = archive();
+        let fingerprint = base.fingerprint();
+        assert_eq!(fingerprint, archive().fingerprint());
+
+        let mut changed = archive();
+        changed.rulebook = "resources: { focus: { max: 1 } }\n".to_owned();
+        assert_ne!(fingerprint, changed.fingerprint());
+
+        let mut changed = archive();
+        changed.story_json = "{} ".to_owned();
+        assert_ne!(fingerprint, changed.fingerprint());
+
+        // Presentation does not change saved state.
+        let mut changed = archive();
+        changed.config = "title: Another\n".to_owned();
+        assert_eq!(fingerprint, changed.fingerprint());
     }
 
     #[test]
