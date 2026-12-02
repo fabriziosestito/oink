@@ -511,14 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn dice_without_photos_fall_back_to_the_generated_art() {
-        let mut art = DiceArt::new(Painter::halfblocks());
-        let rolled = roll(Die::D4, vec![4], vec![true]);
-        assert!(matches!(art.image(&rolled, 0), Some(DieArt::Generated(_))));
-        assert!(art.photos.is_empty(), "no photo was cached");
-    }
-
-    #[test]
     fn text_mode_keeps_the_generated_art() {
         let mut art = DiceArt::new(Painter::probe(Images::Text));
         let rolled = roll(Die::D6, vec![3], vec![true]);

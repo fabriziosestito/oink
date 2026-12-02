@@ -34,15 +34,29 @@ macro_rules! face {
 /// rolls two d10s: die 0 carries the tens (`d10_00` to `d10_90`), die 1 the
 /// units (`d10_0` to `d10_9`). A kind or face missing from the manifest
 /// returns `None`, and the overlay keeps its generated art until the photos
-/// arrive. The d12 borrows the d20 faces until its own photos land.
+/// arrive. The d2 borrows the d4 faces, the d8 borrows the d10 faces, and
+/// the d12 borrows the d20 faces until their own photos land.
 pub fn bytes(kind: RollKind, die: Die, index: usize, face: u16) -> Option<&'static [u8]> {
     match (kind, die, index) {
+        (RollKind::Sum, Die::D2, _) => d4(face),
+        (RollKind::Sum, Die::D4, _) => d4(face),
         (RollKind::Sum, Die::D6, _) => d6(face),
+        (RollKind::Sum, Die::D8, _) => d10_sum(face),
         (RollKind::Sum, Die::D10, _) => d10_sum(face),
         (RollKind::Sum, Die::D12, _) => d20(face),
         (RollKind::Sum, Die::D20, _) => d20(face),
         (RollKind::Percentile, _, 0) => tens(face),
         (RollKind::Percentile, _, 1) => units(face),
+        _ => None,
+    }
+}
+
+fn d4(face: u16) -> Option<&'static [u8]> {
+    match face {
+        1 => Some(face!("d4_1")),
+        2 => Some(face!("d4_2")),
+        3 => Some(face!("d4_3")),
+        4 => Some(face!("d4_4")),
         _ => None,
     }
 }
@@ -191,11 +205,21 @@ mod tests {
 
     #[test]
     fn every_face_of_a_die_with_photos_is_there() {
+        for face in 1..=2 {
+            bytes(RollKind::Sum, Die::D2, 0, face).expect("d2 face");
+        }
+        for face in 1..=4 {
+            bytes(RollKind::Sum, Die::D4, 0, face).expect("d4 face");
+        }
         for face in 1..=6 {
             bytes(RollKind::Sum, Die::D6, 0, face).expect("d6 face");
         }
         for face in 1..=10 {
             bytes(RollKind::Sum, Die::D10, 0, face).expect("d10 face");
+        }
+        // The d8 borrows the d10 faces for now.
+        for face in 1..=8 {
+            bytes(RollKind::Sum, Die::D8, 0, face).expect("d8 face");
         }
         // The d12 borrows the d20 faces for now.
         for face in 1..=12 {
@@ -212,12 +236,19 @@ mod tests {
 
     #[test]
     fn every_photo_decodes() {
+        for face in 1..=2 {
+            image::load_from_memory(d4(face).unwrap()).expect("d2 decodes");
+        }
+        for face in 1..=4 {
+            image::load_from_memory(d4(face).unwrap()).expect("d4 decodes");
+        }
         for face in 1..=6 {
             image::load_from_memory(d6(face).unwrap()).expect("d6 decodes");
         }
         for face in 1..=10 {
             image::load_from_memory(d10_sum(face).unwrap()).expect("d10 decodes");
         }
+        // The d8 maps onto the d10 files, already covered above.
         // The d12 maps onto the d20 files, already covered below.
         for face in 1..=20 {
             image::load_from_memory(d20(face).unwrap()).expect("d20 decodes");
@@ -229,12 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn dice_without_photos_stay_without_them() {
-        for die in [Die::D2, Die::D4, Die::D8] {
-            for face in 1..=die.sides() {
-                assert!(bytes(RollKind::Sum, die, 0, face).is_none(), "{die:?}");
-            }
-        }
+    fn faces_outside_the_manifest_stay_without_photos() {
         assert!(bytes(RollKind::Sum, Die::D6, 0, 0).is_none());
         assert!(bytes(RollKind::Sum, Die::D6, 0, 7).is_none());
         assert!(bytes(RollKind::Sum, Die::D20, 0, 21).is_none());
@@ -250,6 +276,14 @@ mod tests {
         assert_eq!(mix([10, 10, 10], [10, 10, 10], 0.9), [10; 3]);
         assert_eq!(mix([40, 40, 40], [235, 235, 235], 1.0), [235; 3]);
         assert_eq!(mix([40, 40, 40], [235, 235, 235], 0.0), [40; 3]);
+    }
+
+    #[test]
+    fn a_broken_file_returns_no_picture() {
+        // The fallback trigger left to the manifest: every sum die ships a
+        // photo now, so only an unreadable file keeps the generated art.
+        assert!(picture(b"not a png", true).is_none());
+        assert!(transparent(b"not a png", true).is_none());
     }
 
     #[test]

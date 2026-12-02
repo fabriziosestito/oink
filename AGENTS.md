@@ -312,8 +312,8 @@ theme, and deployment.
       keep theirs. A scene without the tag keeps the text line only,
       the behavior before the overlay. The real face photos ship embedded
       in the `oink-cli` binary (`oink-cli/assets/dice/`) and draw through
-      the terminal's graphics protocol; the d6, d10, d20, and the
-      percentile pair have photos today (the d12 borrows the d20 art),
+      the terminal's graphics protocol; the d4, d6, d8, d10, d20, and the
+      percentile pair have photos today (the d2 borrows the d4 art, the d8 borrows the d10 art, the d12 borrows the d20 art),
       and adding a kind means adding
       files plus the manifest arm in `oink-cli/src/tui/faces.rs`. Dice
       without photos, a terminal without a graphics protocol, and

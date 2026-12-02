@@ -166,11 +166,13 @@ The terminal player draws the check line for every check of a scene without
 the `# dice: overlay` tag. A scene with the tag shows its active checks only
 as the dice overlay: one picture per rolled die, the total, and the outcome
 word, closed by any key or click. The player ships the face photos of the
-d6, the d10, and the d20 inside the binary, and draws the photo of the
-rolled face. The d12 borrows the d20 art until its photos arrive. A
-percentile pair uses the d10 art: the tens face from `00` to
-`90`, the units face from `0` to `9`. A die kind without photos yet draws
-as generated half-block pixel art, one pixel per half cell, so it stays
+d4, the d6, the d10, and the d20 inside the binary, and draws the photo
+of the rolled face. The d2 borrows the d4 art, the d8 borrows the d10
+art, and the d12 borrows the d20 art until their own photos arrive. A
+percentile pair uses the d10 art: the tens face from `00` to `90`, the
+units face from `0` to `9`. A face outside the manifest, or a broken
+file, draws the generated half-block pixel art instead, one pixel per
+half cell, so it stays
 legible on every terminal, Alacritty included. A terminal without a
 graphics protocol, and `--images text`, keeps the generated art for every
 die. `--images halfblocks` redraws the photos as half blocks. A graphics
