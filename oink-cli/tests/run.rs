@@ -42,7 +42,11 @@ fn the_high_pass_plays_to_an_ending() {
         "{stdout}"
     );
     assert!(stdout.contains("Snow on the high pass."), "{stdout}");
-    assert!(stdout.contains("* logic sense: "), "{stdout}");
+    assert!(stdout.contains("Logic check: passed (7 vs 5)"), "{stdout}");
+    assert!(
+        !stdout.contains("logic sense"),
+        "no modifier breakdown by default:\n{stdout}"
+    );
     assert!(stdout.contains("> 1\n"), "{stdout}");
     assert!(stdout.trim_end().ends_with(THE_END), "{stdout}");
 }
@@ -67,7 +71,7 @@ fn the_cairn_cache_adds_a_stack_of_rations() {
     assert!(stderr.is_empty(), "{stderr}");
     assert!(stdout.contains("three rations"), "{stdout}");
     assert_eq!(
-        stdout.matches("item added: trail_ration").count(),
+        stdout.matches("Added to inventory: Trail Ration").count(),
         3,
         "the cache adds three rations to one stack:\n{stdout}"
     );

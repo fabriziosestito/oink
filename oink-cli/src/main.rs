@@ -53,6 +53,10 @@ struct RunArgs {
     /// Print the transcript instead of the full-screen player.
     #[arg(long)]
     plain: bool,
+    /// Show check calculations and internal state changes: on hover in the
+    /// full-screen player, and as detail lines in the transcript.
+    #[arg(long)]
+    debug: bool,
     /// How pictures draw in the full-screen player: auto probes the
     /// terminal and shows the alt text when it has no graphics protocol,
     /// text always shows the alt text, and halfblocks draws every picture
@@ -101,6 +105,7 @@ fn run(args: RunArgs) -> Result<(), Box<dyn Error>> {
         choices,
         plain: args.plain,
         images: args.images,
+        debug: args.debug,
     };
     player::play(&bundle, options, &mut std::io::stdout())
 }

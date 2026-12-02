@@ -7,8 +7,9 @@ use std::fmt;
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use oink_core::markup;
-use oink_core::oink_rulebook::StateChange;
+use oink_core::oink_rulebook::{Rulebook, StateChange};
 use oink_core::{CheckRecord, Choice, Event};
+use oink_ui::reader;
 use ratatui::crossterm::terminal;
 
 use crate::picture::Images;
@@ -31,6 +32,10 @@ pub struct Options {
     /// How pictures draw in the full-screen player. The transcript never
     /// draws pictures.
     pub images: Images,
+    /// Show check calculations and internal state changes. In the
+    /// transcript the details print under the reader lines; the player
+    /// reveals them on hover.
+    pub debug: bool,
 }
 
 /// Where picks come from.
@@ -93,22 +98,36 @@ pub fn play(bundle: &Bundle, options: Options, out: &mut dyn Write) -> Result<()
     let input = match options.choices {
         Some(list) => Input::Scripted(list.into_iter()),
         None if interactive && !options.plain => {
-            return tui::run(bundle, options.seed, options.images)
+            return tui::run(bundle, options.seed, options.images, options.debug)
         }
         None => Input::Lines,
     };
     let width = text_width(io::stdout().is_terminal());
-    run(bundle, options.seed, input, width, out)
+    run(bundle, options.seed, input, options.debug, width, out)
+}
+
+/// How the transcript renders the record lines: the rulebook for the
+/// display names, the debug flag, and the column width.
+struct Details {
+    rulebook: std::rc::Rc<Rulebook>,
+    debug: bool,
+    width: usize,
 }
 
 pub fn run(
     bundle: &Bundle,
     seed: Option<u64>,
     mut input: Input,
+    debug: bool,
     width: usize,
     out: &mut dyn Write,
 ) -> Result<(), Box<dyn Error>> {
     let mut engine = game::load(bundle, seed)?;
+    let details = Details {
+        rulebook: std::rc::Rc::clone(&engine.data.rulebook),
+        debug,
+        width,
+    };
     let title = engine.data.config.title.clone();
     writeln!(out, "{title}")?;
     writeln!(out, "{}", "=".repeat(title.chars().count()))?;
@@ -120,13 +139,29 @@ pub fn run(
         let changes = engine.take_changes();
         match event {
             Event::TheEnd { text, .. } => {
-                print_scene(out, &text, &checks, &changes, width)?;
+                print_scene(
+                    out,
+                    &text,
+                    &checks,
+                    &changes,
+                    &details.rulebook,
+                    details.debug,
+                    details.width,
+                )?;
                 writeln!(out, "{THE_END}")?;
                 return Ok(());
             }
             Event::Scene { text, choices, .. } => {
-                print_scene(out, &text, &checks, &changes, width)?;
-                print_choices(out, &choices, width)?;
+                print_scene(
+                    out,
+                    &text,
+                    &checks,
+                    &changes,
+                    &details.rulebook,
+                    details.debug,
+                    details.width,
+                )?;
+                print_choices(out, &choices, details.width)?;
                 let Some(pick) = input.pick(choices.len(), out)? else {
                     return Ok(());
                 };
@@ -149,6 +184,8 @@ fn print_scene(
     text: &[String],
     checks: &[CheckRecord],
     changes: &[StateChange],
+    rulebook: &Rulebook,
+    debug: bool,
     width: usize,
 ) -> io::Result<()> {
     for paragraph in text {
@@ -157,17 +194,54 @@ fn print_scene(
         }
         writeln!(out)?;
     }
+    let mut records = false;
     for check in checks {
-        for line in wrap_plain(&check.describe(), width) {
-            writeln!(out, "{line}")?;
+        if check.dice.is_none() {
+            // A passive check has one compact reader line in both modes;
+            // debug mode adds the calculation under it.
+            for line in wrap_plain(&reader::passive_result(check, rulebook), width) {
+                writeln!(out, "{line}")?;
+            }
+            if debug {
+                // The wrap trims leading spaces, so the detail keeps a
+                // marker of its own instead of an indent.
+                for line in wrap_plain(&format!("↳ {}", check.describe()), width) {
+                    writeln!(out, "{line}")?;
+                }
+            }
+            records = true;
+        } else if debug {
+            // An active check calculation is a diagnostic.
+            for line in wrap_plain(&check.describe(), width) {
+                writeln!(out, "{line}")?;
+            }
+            records = true;
         }
     }
     for change in changes {
-        for line in wrap_plain(&format!("+ {change}"), width) {
-            writeln!(out, "{line}")?;
+        match reader::notice(change, rulebook) {
+            Some(notice) => {
+                for line in wrap_plain(&notice.text, width) {
+                    writeln!(out, "{line}")?;
+                }
+                if debug {
+                    for line in wrap_plain(&format!("↳ {change}"), width) {
+                        writeln!(out, "{line}")?;
+                    }
+                }
+                records = true;
+            }
+            None => {
+                if debug {
+                    for line in wrap_plain(&reader::diagnostic(change, rulebook).text, width) {
+                        writeln!(out, "{line}")?;
+                    }
+                    records = true;
+                }
+            }
         }
     }
-    if !checks.is_empty() || !changes.is_empty() {
+    if records {
         writeln!(out)?;
     }
     Ok(())
@@ -238,6 +312,7 @@ starting_character:
 
     const STORY: &str = r#"
 EXTERNAL roll_check(ability, difficulty, tags, modifier)
+EXTERNAL passive_check(ability, dc, tags, modifier)
 EXTERNAL add_item(id)
 A door, and a *long* corridor behind it that goes on and on and on for a while.
 + [Open the **door**]
@@ -249,6 +324,9 @@ A door, and a *long* corridor behind it that goes on and on and on for a while.
     -> END
 === inside ===
 Inside.
+{ passive_check("might", 3, "", 0):
+    The corridor hums quietly.
+}
 + [Sit]
     -> END
 "#;
@@ -262,12 +340,13 @@ Inside.
         }
     }
 
-    fn transcript(picks: Vec<usize>, width: usize) -> Result<String, Box<dyn Error>> {
+    fn transcript(picks: Vec<usize>, width: usize, debug: bool) -> Result<String, Box<dyn Error>> {
         let mut out = Vec::new();
         run(
             &bundle(),
             Some(7),
             Input::Scripted(picks.into_iter()),
+            debug,
             width,
             &mut out,
         )?;
@@ -276,7 +355,7 @@ Inside.
 
     #[test]
     fn scripted_run_prints_the_transcript_to_the_end() {
-        let text = transcript(vec![0, 0], 40).unwrap();
+        let text = transcript(vec![0, 0], 40, false).unwrap();
         assert!(text.starts_with("Têst\n====\n\n"), "{text}");
         assert!(
             text.contains("A door, and a long corridor behind it\n"),
@@ -286,24 +365,57 @@ Inside.
             text.contains("1. Open the door\n2. Leave\n\n> 1\n\n"),
             "{text}"
         );
-        assert!(text.contains("* might check: die "), "{text}");
-        assert!(text.contains("+ item added: key\n"), "{text}");
         assert!(
-            text.contains("+ item added: key\n\n1. Sit\n\n> 1\n\n"),
+            !text.contains("might check: die"),
+            "an active check calculation is hidden: {text}"
+        );
+        assert!(
+            !text.contains("might sense"),
+            "no modifier breakdown by default: {text}"
+        );
+        assert!(text.contains("Might check: passed (7 vs 3)"), "{text}");
+        assert!(text.contains("Added to inventory: Key"), "{text}");
+        assert!(
+            text.contains("Added to inventory: Key\n\n1. Sit\n\n> 1\n\n"),
             "{text}"
         );
         assert!(text.ends_with(&format!("{THE_END}\n")), "{text}");
     }
 
     #[test]
+    fn scripted_run_in_debug_shows_the_details_under_the_reader_lines() {
+        let text = transcript(vec![0, 0], 200, true).unwrap();
+        // The humanized lines stay in both modes, once each.
+        assert!(text.contains("Might check: passed (7 vs 3)"), "{text}");
+        assert_eq!(
+            text.matches("Might check: passed (7 vs 3)").count(),
+            1,
+            "no duplicate compact line: {text}"
+        );
+        assert!(text.contains("Added to inventory: Key"), "{text}");
+        // The details follow the reader lines, marked with an arrow.
+        assert!(
+            text.contains("Might check: passed (7 vs 3)\n↳ * might sense"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Added to inventory: Key\n↳ item added: key"),
+            "{text}"
+        );
+        // An active check calculation is a diagnostic line.
+        assert!(text.contains("* might check: die "), "{text}");
+        assert!(text.ends_with(&format!("{THE_END}\n")), "{text}");
+    }
+
+    #[test]
     fn scripted_run_stops_when_the_picks_run_out() {
-        let text = transcript(vec![], 80).unwrap();
+        let text = transcript(vec![], 80, false).unwrap();
         assert!(text.ends_with("1. Open the door\n2. Leave\n\n"), "{text}");
     }
 
     #[test]
     fn scripted_pick_out_of_range_is_an_error() {
-        let error = transcript(vec![2], 80).unwrap_err();
+        let error = transcript(vec![2], 80, false).unwrap_err();
         assert_eq!(
             error.to_string(),
             "choice 3 is out of range: this scene has 2 choices"

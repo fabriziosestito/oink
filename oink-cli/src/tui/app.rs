@@ -4,9 +4,10 @@
 //! state back.
 
 use oink_core::markup::{self, Run};
-use oink_core::oink_rulebook::{Character, Item, Rulebook, StateChange};
+use oink_core::oink_rulebook::{Character, Item, Rulebook};
 use oink_core::{CheckRecord, Engine, EngineError, Event, DEFAULT_MODE};
 use oink_ui::{
+    reader::{self, ReaderNotice},
     BarConfig, CharacterConfig, Log, MapConfig, Pager, Panel, Stat, StatKind, TextStyle, Tone,
     View, LOG_ENTRIES,
 };
@@ -89,19 +90,35 @@ pub enum Action {
     Quit,
 }
 
-/// The sign and color of a state change notice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoticeKind {
-    Gain,
-    Loss,
-    Condition,
-    Note,
+/// One record line on the page, after the prose and before the choices.
+///
+/// The page shows the humanized layers in both modes: a compact passive
+/// result and a reader notice. In debug mode the raw detail sits beside
+/// each humanized record for the hover to reveal, and diagnostics without
+/// a humanized form draw as lines of their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    /// A compact passive result. `ability` is the display name from the
+    /// rulebook; `check` keeps the raw record for the hover detail.
+    Passive { check: CheckRecord, ability: String },
+    /// A reader notice. `detail` is the raw state change.
+    Notice {
+        notice: ReaderNotice,
+        detail: String,
+    },
+    /// A diagnostic, drawn in debug mode only: the calculation of an
+    /// active check that no overlay shows, or an environment or tag
+    /// change.
+    Diagnostic(DiagnosticRecord),
 }
 
+/// A diagnostic with no humanized line to hover: it draws as its own line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notice {
-    pub kind: NoticeKind,
-    pub text: String,
+pub enum DiagnosticRecord {
+    /// The full calculation of an active check.
+    Check(CheckRecord),
+    /// An environment or tag change, with display names.
+    Note(ReaderNotice),
 }
 
 /// What a menu row does with its slot.
@@ -133,8 +150,7 @@ pub struct Page {
     /// The page layout from the `# mode: <id>` tag, `prose` by default.
     pub mode: String,
     pub paragraphs: Vec<Vec<Run>>,
-    pub checks: Vec<CheckRecord>,
-    pub notices: Vec<Notice>,
+    pub records: Vec<Record>,
     pub choices: Vec<Vec<Run>>,
     /// The name of the character speaking, resolved from the
     /// `# speaker: <id>` tag.
@@ -183,6 +199,11 @@ pub struct App {
     pub title: String,
     pub screen: Screen,
     pub page: Page,
+    /// Show check calculations and internal state changes. Humanized
+    /// records keep the page in both modes; debug mode reveals the raw
+    /// detail on hover and draws the diagnostics that have no humanized
+    /// line.
+    pub debug: bool,
     /// The values of the top bar.
     pub top_status: Status,
     /// The values of the bottom bar.
@@ -261,6 +282,7 @@ impl App {
         has_cover: bool,
         presentation: Presentation,
         saves: Saves,
+        debug: bool,
     ) -> Result<Self, EngineError> {
         let Presentation {
             top_bar,
@@ -273,6 +295,7 @@ impl App {
             title: engine.data.config.title.clone(),
             screen: Screen::Page,
             page: Page::default(),
+            debug,
             top_status: Status::default(),
             bottom_status: Status::default(),
             selected: 0,
@@ -927,13 +950,6 @@ impl App {
         let checks = self.engine.take_checks();
         let changes = self.engine.take_changes();
         let rulebook = &self.engine.data.rulebook;
-        let notices: Vec<Notice> = changes
-            .iter()
-            .map(|change| notice(change, rulebook))
-            .collect();
-        for change_notice in &notices {
-            self.log.push(change_notice.text.clone());
-        }
         self.panel_stale = true;
         let (mode, speaker, mood, portrait_tag, side, map, image, alt, dice, text, choices, screen) =
             match event {
@@ -980,16 +996,42 @@ impl App {
             };
         // The `# dice: overlay` tag makes the overlay the only
         // presentation of the scene's active checks: the page draws no
-        // text line for them. Passive checks have no dice, so they always
-        // stay text lines. Without the tag every check stays a text
-        // line: the behavior before the overlay existed.
+        // record for them, in either mode. Passive checks show one compact
+        // line in both modes. An untagged active check is a diagnostic: it
+        // draws its calculation only in debug mode.
         let overlay = dice.as_deref() == Some(DICE_OVERLAY);
-        let mut text_checks = Vec::new();
+        let mut records = Vec::new();
         for check in checks {
             if overlay && check.dice.is_some() {
                 self.dice_queue.push_back(check);
-            } else {
-                text_checks.push(check);
+                continue;
+            }
+            if check.dice.is_none() {
+                let ability = rulebook
+                    .abilities
+                    .get(&check.ability)
+                    .map(|definition| definition.name.clone())
+                    .unwrap_or_else(|| check.ability.clone());
+                records.push(Record::Passive { check, ability });
+            } else if self.debug {
+                records.push(Record::Diagnostic(DiagnosticRecord::Check(check)));
+            }
+        }
+        // Reader notices reach the page and the log in both modes, with the
+        // raw change beside each one for the debug hover. Environments and
+        // tags are internal rules details: they draw as diagnostics in
+        // debug mode only and never reach the log.
+        for change in changes {
+            if let Some(notice) = reader::notice(&change, rulebook) {
+                self.log.push(notice.text.clone());
+                records.push(Record::Notice {
+                    detail: change.to_string(),
+                    notice,
+                });
+            } else if self.debug {
+                records.push(Record::Diagnostic(DiagnosticRecord::Note(
+                    reader::diagnostic(&change, rulebook),
+                )));
             }
         }
         // The active map persists until a later scene names another one.
@@ -1007,8 +1049,7 @@ impl App {
         self.page = Page {
             mode,
             paragraphs: text.iter().map(|p| markup::parse(p)).collect(),
-            checks: text_checks,
-            notices,
+            records,
             choices: choices.iter().map(|c| markup::parse(&c.text)).collect(),
             speaker: speaker_name,
             portrait: portrait_id,
@@ -1158,63 +1199,12 @@ fn name(display: Option<&str>, id: &str) -> String {
     display.unwrap_or(id).to_string()
 }
 
-/// A notice with display names in place of ids.
-fn notice(change: &StateChange, rulebook: &Rulebook) -> Notice {
-    let item = |id: &str| name(rulebook.items.get(id).map(|i| i.name.as_str()), id);
-    let perk = |id: &str| name(rulebook.perks.get(id).map(|p| p.name.as_str()), id);
-    let condition = |id: &str| name(rulebook.conditions.get(id).map(|c| c.name.as_str()), id);
-    let environment = |id: &str| name(rulebook.environments.get(id).map(|e| e.name.as_str()), id);
-    let tag = |id: &str| name(rulebook.tags.get(id).map(|t| t.name.as_str()), id);
-    let ability = |id: &str| name(rulebook.abilities.get(id).map(|a| a.name.as_str()), id);
-    let resource = |id: &str| name(rulebook.resources.get(id).map(|r| r.name.as_str()), id);
-    let (kind, text) = match change {
-        StateChange::ItemAdded(id) => (NoticeKind::Gain, format!("item added: {}", item(id))),
-        StateChange::ItemRemoved(id) => (NoticeKind::Loss, format!("item removed: {}", item(id))),
-        StateChange::PerkAdded(id) => (NoticeKind::Gain, format!("perk added: {}", perk(id))),
-        StateChange::PerkRemoved(id) => (NoticeKind::Loss, format!("perk removed: {}", perk(id))),
-        StateChange::AbilityGranted(id) => (
-            NoticeKind::Gain,
-            format!("ability granted: {}", ability(id)),
-        ),
-        StateChange::ConditionAdded(id) => (
-            NoticeKind::Condition,
-            format!("condition added: {}", condition(id)),
-        ),
-        StateChange::ConditionRefreshed(id) => (
-            NoticeKind::Condition,
-            format!("condition refreshed: {}", condition(id)),
-        ),
-        StateChange::ConditionRemoved(id) => (
-            NoticeKind::Condition,
-            format!("condition removed: {}", condition(id)),
-        ),
-        StateChange::EnvironmentEntered(id) => (
-            NoticeKind::Note,
-            format!("environment entered: {}", environment(id)),
-        ),
-        StateChange::EnvironmentCleared(id) => (
-            NoticeKind::Note,
-            format!("environment cleared: {}", environment(id)),
-        ),
-        StateChange::TagAdded(id) => (NoticeKind::Note, format!("tag added: {}", tag(id))),
-        StateChange::TagRemoved(id) => (NoticeKind::Note, format!("tag removed: {}", tag(id))),
-        StateChange::ResourceChanged { id, from, to } => {
-            let kind = if to >= from {
-                NoticeKind::Gain
-            } else {
-                NoticeKind::Loss
-            };
-            (kind, format!("{} {from} → {to}", resource(id)))
-        }
-    };
-    Notice { kind, text }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use oink_core::data::GameData;
     use oink_core::oink_rulebook::{Breakdown, DiceRoll, Die, RollKind};
+    use oink_ui::reader::NoticeKind;
 
     pub(crate) const RULEBOOK: &str = "
 characteristics:
@@ -1240,6 +1230,8 @@ items:
     weight: 2
 conditions:
   bruised: { name: Bruised, duration: 2 }
+environments:
+  dark: { name: Dark, tags: [dark] }
 resources:
   health: { name: Health, min: 0, max: 10 }
 starting_character:
@@ -1255,6 +1247,7 @@ EXTERNAL passive_check(ability, dc, tags, modifier)
 EXTERNAL check_roll()
 EXTERNAL add_item(id)
 EXTERNAL add_condition(id)
+EXTERNAL enter_environment(id)
 EXTERNAL spend_resource(id, amount)
 VAR outcome = ""
 A door, and a *long* corridor behind it.
@@ -1275,6 +1268,7 @@ A door, and a *long* corridor behind it.
 # side: right
 # dice: overlay
 # image: art/inside.png
+~ enter_environment("dark")
 Inside.
 { passive_check("might", 3, "", 0):
     A quiet hum of sense.
@@ -1330,7 +1324,11 @@ Two ways down.
     }
 
     pub(crate) fn app() -> App {
-        App::new(engine(), false, presentation(), saves()).unwrap()
+        App::new(engine(), false, presentation(), saves(), false).unwrap()
+    }
+
+    pub(crate) fn app_debug() -> App {
+        App::new(engine(), false, presentation(), saves(), true).unwrap()
     }
 
     fn saves() -> Saves {
@@ -1412,7 +1410,7 @@ Two ways down.
             },
             ..Presentation::default()
         };
-        let app = App::new(engine(), false, presentation, saves()).unwrap();
+        let app = App::new(engine(), false, presentation, saves(), false).unwrap();
         assert_eq!(resources(&app.bottom_status).len(), 1);
         assert_eq!(resources(&app.bottom_status)[0].name, "Health");
 
@@ -1423,7 +1421,7 @@ Two ways down.
             },
             ..Presentation::default()
         };
-        let app = App::new(engine(), false, empty, saves()).unwrap();
+        let app = App::new(engine(), false, empty, saves(), false).unwrap();
         assert!(app.bottom_status.entries.is_empty());
     }
 
@@ -1450,14 +1448,14 @@ Two ways down.
 
     #[test]
     fn a_cover_shows_first_and_confirm_or_a_click_leaves_it() {
-        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves(), false).unwrap();
         assert_eq!(app.screen, Screen::Cover);
         app.update(Action::Down).unwrap();
         assert_eq!(app.screen, Screen::Cover);
         app.update(Action::Confirm).unwrap();
         assert_eq!(app.screen, Screen::Page);
 
-        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves(), false).unwrap();
         app.update(Action::Click(Position::new(3, 3))).unwrap();
         assert_eq!(app.screen, Screen::Page);
         assert_eq!(app.page.choices.len(), 2, "the click picks nothing yet");
@@ -1467,7 +1465,7 @@ Two ways down.
     fn an_ending_during_start_survives_the_cover() {
         let data = GameData::from_yaml("title: Têst", RULEBOOK).unwrap();
         let engine = Engine::new("The pass is closed.\n-> END\n", data).unwrap();
-        let mut app = App::new(engine, true, presentation(), saves()).unwrap();
+        let mut app = App::new(engine, true, presentation(), saves(), false).unwrap();
         assert_eq!(app.screen, Screen::Cover);
         assert!(app.page.choices.is_empty());
         app.update(Action::Confirm).unwrap();
@@ -1489,37 +1487,61 @@ Two ways down.
     }
 
     #[test]
-    fn picking_advances_and_collects_checks_and_notices() {
+    fn picking_advances_and_collects_records() {
         let mut app = app();
         app.update(Action::Pick(5)).unwrap();
         assert_eq!(app.page.choices.len(), 2, "out of range picks are ignored");
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.page.paragraphs[0][0].text, "Inside.");
         assert_eq!(
-            app.page.checks.len(),
-            1,
-            "only the passive keeps a text line"
+            app.page.records.len(),
+            4,
+            "one passive record and three notices"
         );
         assert!(
-            app.page.checks[0].dice.is_none(),
-            "the active roll of the tagged scene is overlay only"
+            matches!(
+                &app.page.records[0],
+                Record::Passive { check, ability }
+                    if check.dice.is_none() && ability == "Might"
+            ),
+            "the passive keeps a compact record: {:?}",
+            app.page.records[0]
+        );
+        for record in &app.page.records {
+            assert!(
+                !matches!(record, Record::Diagnostic(_)),
+                "no diagnostic reaches the default page: {record:?}"
+            );
+        }
+        assert_eq!(
+            app.page.records[1],
+            Record::Notice {
+                notice: ReaderNotice {
+                    kind: NoticeKind::Gain,
+                    text: "Added to inventory: Brass Key".to_string(),
+                },
+                detail: "item added: key".to_string(),
+            }
         );
         assert_eq!(
-            app.page.notices,
-            vec![
-                Notice {
-                    kind: NoticeKind::Gain,
-                    text: "item added: Brass Key".to_string(),
-                },
-                Notice {
+            app.page.records[2],
+            Record::Notice {
+                notice: ReaderNotice {
                     kind: NoticeKind::Condition,
-                    text: "condition added: Bruised".to_string(),
+                    text: "Condition added: Bruised".to_string(),
                 },
-                Notice {
+                detail: "condition added: bruised".to_string(),
+            }
+        );
+        assert_eq!(
+            app.page.records[3],
+            Record::Notice {
+                notice: ReaderNotice {
                     kind: NoticeKind::Loss,
-                    text: "Health 10 → 3".to_string(),
+                    text: "Health: 10 → 3".to_string(),
                 },
-            ]
+                detail: "resource health: 10 -> 3".to_string(),
+            }
         );
         assert_eq!(resources(&app.bottom_status)[0].value, 3);
         app.update(Action::Confirm).unwrap();
@@ -1562,18 +1584,22 @@ Two ways down.
         assert_eq!(app.screen, Screen::Page);
         assert!(app.dice_queue.is_empty());
         assert_eq!(
-            app.page.checks.len(),
-            1,
-            "the passive check of the tagged scene keeps its text line"
+            app.page.records.len(),
+            4,
+            "the passive record and the three notices of the tagged scene"
         );
         assert!(
-            app.page.checks[0].dice.is_none(),
-            "the active check of a tagged scene shows as the overlay only"
+            matches!(
+                &app.page.records[0],
+                Record::Passive { check, .. } if check.dice.is_none()
+            ),
+            "the active check of a tagged scene shows as the overlay only: {:?}",
+            app.page.records[0]
         );
     }
 
     #[test]
-    fn a_check_without_the_dice_tag_stays_a_text_line() {
+    fn an_untagged_active_check_shows_nothing_by_default() {
         let mut app = app();
         app.update(Action::Pick(1)).unwrap();
         assert_eq!(app.screen, Screen::End, "the leave choice ends the story");
@@ -1581,10 +1607,26 @@ Two ways down.
             app.dice_queue.is_empty(),
             "a scene without the dice tag opens no overlay"
         );
-        assert_eq!(app.page.checks.len(), 1, "the check stays a text line");
         assert!(
-            app.page.checks[0].dice.is_some(),
-            "the check is active all the same"
+            app.page.records.is_empty(),
+            "an untagged active check draws no record by default: {:?}",
+            app.page.records
+        );
+    }
+
+    #[test]
+    fn an_untagged_active_check_shows_its_calculation_in_debug() {
+        let mut app = app_debug();
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.screen, Screen::End);
+        assert_eq!(app.page.records.len(), 1);
+        assert!(
+            matches!(
+                &app.page.records[0],
+                Record::Diagnostic(DiagnosticRecord::Check(check)) if check.dice.is_some()
+            ),
+            "the active check calculation draws as a diagnostic: {:?}",
+            app.page.records[0]
         );
     }
 
@@ -1607,8 +1649,8 @@ Two ways down.
         app.update(Action::Confirm).unwrap();
         assert_eq!(app.screen, Screen::End);
         assert!(
-            app.page.checks.is_empty(),
-            "the tagged check leaves no text line on the ending"
+            app.page.records.is_empty(),
+            "the tagged check leaves no record on the ending"
         );
     }
 
@@ -1624,7 +1666,7 @@ Two ways down.
 
     #[test]
     fn the_cover_holds_the_dice_overlay_until_the_player_leaves_it() {
-        let mut app = App::new(engine(), true, Presentation::default(), saves()).unwrap();
+        let mut app = App::new(engine(), true, Presentation::default(), saves(), false).unwrap();
         app.dice_queue.push_back(dice_record());
         assert_eq!(app.screen, Screen::Cover, "the cover keeps its place");
         app.update(Action::Confirm).unwrap();
@@ -1766,7 +1808,7 @@ Two ways down.
             .into(),
             ..presentation()
         };
-        let mut app = App::new(engine(), false, presentation, saves()).unwrap();
+        let mut app = App::new(engine(), false, presentation, saves(), false).unwrap();
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.page.speaker.as_deref(), Some("The Keeper"));
         assert_eq!(app.page.portrait.as_deref(), Some("keeper"));
@@ -1801,7 +1843,7 @@ Two ways down.
             .into(),
             ..presentation()
         };
-        let mut app = App::new(engine(), false, presentation, saves()).unwrap();
+        let mut app = App::new(engine(), false, presentation, saves(), false).unwrap();
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.page.mood.as_deref(), Some("calm"));
         assert_eq!(app.page.style, TextStyle::Normal);
@@ -1879,7 +1921,7 @@ Two ways down.
 
     #[test]
     fn quit_works_on_every_screen() {
-        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves(), false).unwrap();
         app.update(Action::Quit).unwrap();
         assert!(app.quit);
     }
@@ -1900,7 +1942,7 @@ Two ways down.
         app.update(Action::Close).unwrap();
         assert_eq!(app.screen, Screen::Page, "the panel returns to the page");
 
-        let mut app = App::new(engine(), true, presentation(), saves()).unwrap();
+        let mut app = App::new(engine(), true, presentation(), saves(), false).unwrap();
         app.update(Action::Open(View::Sheet)).unwrap();
         assert_eq!(
             app.screen,
@@ -1980,8 +2022,49 @@ Two ways down.
         app.update(Action::Pick(0)).unwrap();
         assert_eq!(app.log.len(), 3);
         let newest: Vec<&str> = app.log.entries().rev().collect();
-        assert_eq!(newest[0], "Health 10 → 3");
-        assert_eq!(newest[2], "item added: Brass Key");
+        assert_eq!(newest[0], "Health: 10 → 3");
+        assert_eq!(newest[2], "Added to inventory: Brass Key");
+    }
+
+    #[test]
+    fn debug_mode_shows_environment_diagnostics_and_keeps_the_log_clean() {
+        let mut loud = app_debug();
+        loud.update(Action::Pick(0)).unwrap();
+        let note = loud
+            .page
+            .records
+            .iter()
+            .find_map(|record| match record {
+                Record::Diagnostic(DiagnosticRecord::Note(note)) => Some(note.clone()),
+                _ => None,
+            })
+            .expect("the environment change draws as a diagnostic");
+        assert_eq!(note.kind, NoticeKind::Note);
+        assert_eq!(note.text, "Environment entered: Dark");
+        assert!(
+            loud.log
+                .entries()
+                .all(|entry| !entry.contains("Environment")),
+            "the log holds reader notices only: {:?}",
+            loud.log.entries().collect::<Vec<_>>()
+        );
+
+        // The default page holds no diagnostics, and the log stays clean.
+        let mut quiet = app();
+        quiet.update(Action::Pick(0)).unwrap();
+        assert!(
+            quiet
+                .page
+                .records
+                .iter()
+                .all(|record| !matches!(record, Record::Diagnostic(_))),
+            "{:?}",
+            quiet.page.records
+        );
+        assert!(quiet
+            .log
+            .entries()
+            .all(|entry| !entry.contains("Environment")));
     }
 
     #[test]

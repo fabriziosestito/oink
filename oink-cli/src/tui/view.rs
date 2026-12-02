@@ -1084,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ending_shows_the_check_line_and_the_house_line() {
+    fn the_ending_shows_the_prose_and_the_house_line() {
         let mut app = app();
         app.update(Action::Pick(1)).unwrap();
         assert_eq!(
@@ -1096,8 +1096,8 @@ mod tests {
         let rows = lines_of(&buffer);
         assert!(rows.iter().any(|r| r.contains("You leave.")), "{rows:?}");
         assert!(
-            rows.iter().any(|r| r.contains("✦ might check")),
-            "the check stays a text line: {rows:?}"
+            rows.iter().all(|r| !r.contains("✦ might check")),
+            "an untagged active check draws no line by default: {rows:?}"
         );
         let width = (40 - 2 * MARGIN) as usize;
         let ending = wrap::wrap_plain(THE_END, width);

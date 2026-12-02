@@ -46,8 +46,14 @@ const LOAD_POLL: Duration = Duration::from_millis(10);
 const IDLE_POLL: Duration = Duration::from_secs(1);
 
 /// Play `bundle` full screen and leave the terminal as it was. After an
-/// ending, the house line stays on the terminal.
-pub fn run(bundle: &Bundle, seed: Option<u64>, images: Images) -> Result<(), Box<dyn Error>> {
+/// ending, the house line stays on the terminal. With `debug` the player
+/// reveals check calculations and internal state changes on hover.
+pub fn run(
+    bundle: &Bundle,
+    seed: Option<u64>,
+    images: Images,
+    debug: bool,
+) -> Result<(), Box<dyn Error>> {
     let engine = game::load(bundle, seed)?;
     let ui = UiConfig::from_config(&bundle.config)?;
     ui.validate(&engine.data.rulebook)?;
@@ -63,7 +69,8 @@ pub fn run(bundle: &Bundle, seed: Option<u64>, images: Images) -> Result<(), Box
         hook(info);
     }));
     let mut terminal = ratatui::init();
-    let result = play(&mut terminal, bundle, engine, ui, picture, images, &theme);
+    let options = PlayerOptions { images, debug };
+    let result = play(&mut terminal, bundle, engine, ui, picture, options, &theme);
     ratatui::restore();
     drop(terminal);
 
@@ -73,6 +80,12 @@ pub fn run(bundle: &Bundle, seed: Option<u64>, images: Images) -> Result<(), Box
     Ok(())
 }
 
+/// How the full-screen player draws pictures and what it reveals.
+struct PlayerOptions {
+    images: Images,
+    debug: bool,
+}
+
 /// The event loop. Returns whether the story reached an ending.
 fn play(
     terminal: &mut DefaultTerminal,
@@ -80,11 +93,11 @@ fn play(
     engine: Engine,
     ui: UiConfig,
     cover_image: Option<DynamicImage>,
-    images: Images,
+    options: PlayerOptions,
     theme: &Theme,
 ) -> Result<bool, Box<dyn Error>> {
     let _mouse = MouseCapture::enable()?;
-    let painter = Painter::probe(images);
+    let painter = Painter::probe(options.images);
     // A graphics protocol draws the decoded cover; in text mode the title
     // screen draws alone. The title screen opens whenever the bundle ships
     // a cover, with or without a picture above it.
@@ -100,7 +113,13 @@ fn play(
         characters: ui.characters,
         maps: ui.maps,
     };
-    let mut app = App::new(engine, bundle.cover().is_some(), presentation, saves)?;
+    let mut app = App::new(
+        engine,
+        bundle.cover().is_some(),
+        presentation,
+        saves,
+        options.debug,
+    )?;
     // The dialog portraits and the scene and item pictures decode on worker
     // threads, keyed by their path in the bundle. The page reserves the room
     // of a picture that is still loading and draws it when it lands, so no
