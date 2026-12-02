@@ -17,3 +17,5 @@ kobo-image = { path = "../../../Cobalt/crates/kobo-image" }
 oink-core = { path = "../../oink-core" }
 oink-bundle = { path = "../../oink-bundle", default-features = false }
 oink-ui = { path = "../../oink-ui", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

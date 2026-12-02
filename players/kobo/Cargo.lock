@@ -405,6 +405,8 @@ dependencies = [
  "oink-bundle",
  "oink-core",
  "oink-ui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

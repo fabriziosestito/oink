@@ -15,13 +15,14 @@ the input, and the files, and this crate describes screens.
 - A dialog scene names its speaker and shows the portrait, with the mood's
   own picture when the story gives one.
 - A scene tagged `# dice: overlay` shows each active check as a picture of
-  every die rolled, the total, and the outcome.
+  every die rolled, the total, and the outcome. A large pool pages with the
+  page arrows.
 - The inventory lists the carried items, and each row opens a page with the
   item's picture, weight, tags, and description.
 - The Panels button opens the character sheet, the map, the inventory, the
   log, and the save slots.
-- The application saves on every scene it leaves, and it restores the last
-  bundle and its autosave when it starts again.
+- The application saves on every scene it leaves, and it reopens the saved
+  game with its autosave when it starts again.
 
 ## Build
 

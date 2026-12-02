@@ -97,12 +97,8 @@ const DIGITS: [[u8; 5]; 10] = [
 fn draw_number(grey: &mut [u8], size: u32, face: u16) {
     let text = face.to_string();
     let digits = text.len() as u32;
-    // Big enough to read on a panel held at arm's length, and small enough
-    // that two digits stay inside the shape.
-    let scale = (size / 8).max(2);
+    let (scale, width, height) = number_box(size, digits);
     let gap = scale;
-    let width = digits * 3 * scale + (digits - 1) * gap;
-    let height = 5 * scale;
     let left = (size.saturating_sub(width)) / 2;
     let top = (size.saturating_sub(height)) / 2;
     for (index, character) in text.chars().enumerate() {
@@ -128,6 +124,24 @@ fn draw_number(grey: &mut [u8], size: u32, face: u16) {
             }
         }
     }
+}
+
+/// The scale of a number of `digits` digits on a tile of `size`, and the
+/// width and height that number takes.
+///
+/// The scale must keep the whole number inside the tile: a percentile roll
+/// can read `100`, and a scale chosen only from the tile height put the third
+/// digit past the right edge and drew `10`.
+fn number_box(size: u32, digits: u32) -> (u32, u32, u32) {
+    // Three columns per digit, one gap of the same scale between digits, and
+    // five rows of glyph.
+    let columns = digits.saturating_mul(3) + digits.saturating_sub(1);
+    let by_width = size / columns.max(1);
+    let by_height = size / 5;
+    let scale = by_width.min(by_height).max(2);
+    let width = digits * 3 * scale + digits.saturating_sub(1) * scale;
+    let height = 5 * scale;
+    (scale, width, height)
 }
 
 #[cfg(test)]
@@ -178,5 +192,21 @@ mod tests {
         let one = die_picture(1, Die::D20, 96);
         let ink = |picture: &[u8]| picture.iter().filter(|pixel| **pixel == 0).count();
         assert!(ink(&grey) > ink(&one), "two digits use more ink than one");
+    }
+
+    #[test]
+    fn a_percentile_hundred_fits_the_tile() {
+        // A third digit made the old scale put the last column past the edge.
+        for size in [32, 64, 96] {
+            let (scale, width, height) = number_box(size, 3);
+            assert!(scale >= 2, "size {size} keeps a readable scale");
+            assert!(width <= size, "size {size}: {width} wide");
+            assert!(height <= size, "size {size}: {height} tall");
+            let left = (size - width) / 2;
+            assert!(left + width <= size);
+        }
+        let grey = die_picture(100, Die::Percentile, 64);
+        assert_eq!(grey.len(), 64 * 64);
+        assert!(grey.contains(&0), "the number is drawn");
     }
 }

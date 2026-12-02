@@ -228,7 +228,8 @@ impl Scene {
                     .collect(),
                 ending: false,
             },
-            Event::TheEnd { text, .. } => Self {
+            Event::TheEnd { dice, text } => Self {
+                dice: dice.clone(),
                 paragraphs: text
                     .iter()
                     .map(|paragraph| markup::parse(paragraph))
@@ -1021,6 +1022,17 @@ mod tests {
         assert_eq!(Scene::default().mode, "prose");
         assert_eq!(Scene::default().speaker, None);
         assert_eq!(Scene::default().side, None);
+    }
+
+    #[test]
+    fn an_ending_keeps_its_dice_tag() {
+        let event = Event::TheEnd {
+            dice: Some("overlay".to_string()),
+            text: vec!["The pass keeps you.".to_string()],
+        };
+        let scene = Scene::from_event(&event, Vec::new());
+        assert!(scene.ending);
+        assert_eq!(scene.dice.as_deref(), Some("overlay"));
     }
 
     fn check(outcome: &str) -> CheckRecord {
