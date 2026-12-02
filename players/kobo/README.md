@@ -15,7 +15,7 @@ the input, and the files, and this crate describes screens.
   its `# alt:` text takes its place.
 - A dialog scene names its speaker and shows the portrait, with the mood's
   own picture when the story gives one.
-- A scene tagged `# dice: overlay` shows each active check as a picture of
+- A scene tagged `# dice: overlay` shows each active check as a real photo of
   every die rolled, the total, and the outcome. A large pool pages with the
   page arrows.
 - The inventory lists the carried items, and each row opens a page with the

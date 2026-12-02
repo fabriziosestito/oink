@@ -16,12 +16,16 @@ const PAPER: u8 = 235;
 /// lighter gray the generated art stamps dropped dice in.
 const DROPPED_FADE: f32 = 0.5;
 
-/// One face photo from the asset folder, baked into the binary.
+/// One face photo from the shared asset folder, baked into the binary.
+///
+/// The photos live in `players/assets/dice`, beside the other players, so the
+/// Kobo player embeds the same files instead of keeping a second copy.
+/// `players/kobo/src/dice_faces.rs` reads the same directory.
 macro_rules! face {
     ($name:literal) => {
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/assets/dice/",
+            "/../players/assets/dice/",
             $name,
             ".png"
         ))

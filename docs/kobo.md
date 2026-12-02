@@ -159,8 +159,8 @@ The demo plays without any transfer. For your own game:
   the picture is missing, its alt text shows in brackets instead.
 - A dialog scene names the speaker and shows the portrait above the prose.
 - A scene tagged `# dice: overlay` shows each active check on its own page: a
-  picture of every die, the total, and the outcome. A large pool pages with
-  the page arrows. Tap Continue for the next check.
+  real photo of every die face, the total, and the outcome. A large pool pages
+  with the page arrows. Tap Continue for the next check.
 - Tap Panels for the character sheet, the map, the inventory, the log, and
   the save slots. The inventory lists the items carried, and a tap on one
   opens its page with the picture, the weight, and the tags.

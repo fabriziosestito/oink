@@ -143,8 +143,13 @@ fixed pages come from `oink-ui::content`, the same panels the terminal player
 shows, and the inventory opens an item page with its picture. A dialog names
 its speaker above the prose and shows the portrait there, because the runtime
 lays prose out at the full page width and has no column beside it. A scene
-tagged `# dice: overlay` shows each active check as a generated picture per
-die, drawn as greys by `players/kobo/src/dice_art.rs`.
+tagged `# dice: overlay` shows each active check as one real face photo per
+die. The photos live in `players/assets/dice`, the same folder the terminal
+player embeds. `players/kobo/src/dice_faces.rs` maps a roll onto one file and
+embeds it with `include_bytes!`, `kobo-image` decodes it onto white paper, and
+the player fits it inside the die tile before the upload: a photo smaller than
+the tile keeps its own size. A face with no photo, or one that does not decode
+or fit, keeps the generated greys of `players/kobo/src/dice_art.rs`.
 
 Four Cobalt rules shape that code, and they are worth knowing before changing
 it. Screens are descriptions: the runtime measures, lays out, and refreshes,
@@ -155,7 +160,11 @@ and shelf, never a directory or a socket, which is why a bundle is one archive
 on the shelf and saves are store keys (`save.1` to `save.3`, `save.auto`, and
 `last.bundle`). And the runtime only admits signed Store packages or
 applications built into it, so the player reaches a reader inside a locally
-built Cobalt package rather than as a file of its own.
+built Cobalt package rather than as a file of its own. That build copies this
+crate to `apps/oink` in the Cobalt checkout and the dice photos to
+`apps/assets/dice` beside it, which is the folder the copied source embeds.
+The photos travel inside the compiled binary, so the reader needs no loose
+picture files.
 
 The crate is outside the workspace, because it needs the Cobalt checkout and
 its toolchain, and it is AGPL-3.0-only, because `kobo-sdk` is.

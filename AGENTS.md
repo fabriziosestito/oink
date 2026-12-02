@@ -144,12 +144,14 @@ oink/
 │       ├── run.rs       # plays examples/high-pass through the binary
 │       └── docs.rs      # runs the Ink examples in docs/ against the demo rulebook
 ├── players/             # device players, one crate each
+│   ├── assets/dice/     # the dice face photos both players embed
 │   └── kobo/            # the Kobo player: a Cobalt app, outside the workspace
 │       ├── Cargo.toml   # own workspace, AGPL-3.0-only, kobo-sdk from ../Cobalt
 │       ├── cobalt-app.json # the Cobalt app manifest
 │       ├── assets/high-pass.oink # the packed demo, made by `make kobo-demo`
 │       ├── scripts/push.sh # copies one .oink into the app shelf over SSH
-│       └── src/         # main (state machine), view (screens), story, pages
+│       └── src/         # main (state machine), view (screens), story, pages,
+│                        # dice_faces (embedded photos), dice_art (fallback art)
 ├── examples/
 │   └── high-pass/       # demo game bundle: The High Pass
 │       ├── config.yaml  # game title
@@ -339,11 +341,13 @@ theme, and deployment.
       those rolls: the page draws no line for them, while passive checks
       keep theirs. A scene without the tag keeps the text line only,
       the behavior before the overlay. The real face photos ship embedded
-      in the `oink-cli` binary (`oink-cli/assets/dice/`) and draw through
+      in the `oink-cli` binary from `players/assets/dice/`, the folder the
+      Kobo player embeds too, and draw through
       the terminal's graphics protocol; the d4, d6, d8, d10, d20, and the
       percentile pair have photos today (the d2 borrows the d4 art, the d8 borrows the d10 art, the d12 borrows the d20 art),
       and adding a kind means adding
-      files plus the manifest arm in `oink-cli/src/tui/faces.rs`. Dice
+      files plus the manifest arms in `oink-cli/src/tui/faces.rs` and
+      `players/kobo/src/dice_faces.rs`. Dice
       without photos, a terminal without a graphics protocol, and
       `--images text` draw the generated terminal pixel art instead: the
       art is exactly the size of its cells, one pixel per half cell, so
@@ -402,5 +406,8 @@ theme, and deployment.
       when it cannot be shown.
 - [x] Kobo portraits, item pictures, and the dice overlay: a dialog draws
       the speaker name and portrait, the inventory opens an item page with
-      its picture, and `# dice: overlay` shows generated die pictures with
-      the total and the outcome.
+      its picture, and `# dice: overlay` shows the real face photos from
+      `players/assets/dice` with the total and the outcome. The photos are
+      decoded by `kobo-image` and embedded by `players/kobo/src/dice_faces.rs`;
+      a face without a photo keeps the generated art of
+      `players/kobo/src/dice_art.rs`.

@@ -8,6 +8,7 @@ use kobo_sdk::prelude::*;
 use kobo_sdk::{action_id, PictureHandle, Screen, StoreResult, CLARA_BW_METRICS};
 
 use crate::App;
+use oink_core::oink_rulebook::{DiceRoll, Die, RollKind};
 
 struct Harness {
     runner: AppRunner<App>,
@@ -636,29 +637,113 @@ fn screen_from(commands: &[Command]) -> Screen {
         .expect("a screen was set")
 }
 
+/// The die size the overlay prepares its pictures at, in pixels.
+fn die_pixels() -> u32 {
+    u32::try_from(CLARA_BW_METRICS.tenth_mm(250).max(32)).unwrap_or(200)
+}
+
+/// Decode and fit one photo to the die tile, the way the overlay uploads it.
+fn prepared(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+    let picture = kobo_image::decode(bytes).expect("the photo decodes");
+    let fitted = picture
+        .prepare(die_pixels(), die_pixels(), kobo_image::FitMode::Contain)
+        .expect("the photo fits the tile");
+    (fitted.width(), fitted.height(), fitted.into_grey())
+}
+
+/// The upload the overlay makes for `face` of die `index`: the shared photo of
+/// that face, decoded and fitted to the tile.
+fn prepared_photo(roll: &DiceRoll, index: usize) -> (u32, u32, Vec<u8>) {
+    let bytes = crate::dice_faces::bytes(roll.kind, roll.die, index, roll.dice[index])
+        .expect("the shared photos ship for this face");
+    prepared(bytes)
+}
+
+/// Every picture the application handed over, in order.
+fn uploads(commands: &[Command]) -> Vec<(u32, u32, Vec<u8>)> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::PutPicture {
+                width,
+                height,
+                pixels,
+                ..
+            } => Some((*width, *height, pixels.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every die of `roll` is uploaded as the prepared photo of its own face.
+fn expect_face_photos(commands: &[Command], roll: &DiceRoll) {
+    let uploaded = uploads(commands);
+    let sizes: Vec<(u32, u32)> = uploaded
+        .iter()
+        .map(|(width, height, _)| (*width, *height))
+        .collect();
+    assert_eq!(
+        uploaded.len(),
+        roll.dice.len(),
+        "one picture per rolled die, uploaded at {sizes:?}"
+    );
+    for (index, (width, height, pixels)) in uploaded.iter().enumerate() {
+        let (want_width, want_height, want_pixels) = prepared_photo(roll, index);
+        assert_eq!(
+            (*width, *height),
+            (want_width, want_height),
+            "die {index} is the size of its photo"
+        );
+        let differing = pixels
+            .iter()
+            .zip(want_pixels.iter())
+            .filter(|(uploaded, photo)| uploaded != photo)
+            .count();
+        assert_eq!(
+            differing,
+            0,
+            "die {index} must upload the photo of face {}: {differing} of {} pixels differ",
+            roll.dice[index],
+            want_pixels.len()
+        );
+    }
+}
+
 #[test]
 fn the_dice_overlay_shows_the_rolled_dice() {
     let story = story_until(|story| story.dice_check().is_some());
-    let faces = story
-        .dice_check()
-        .and_then(|check| check.dice.as_ref())
-        .map(|roll| roll.dice.clone())
-        .expect("a roll");
+    let check = story.dice_check().cloned().expect("a check");
+    let roll = check.dice.clone().expect("a roll");
     let app = App {
         view: crate::View::Dice,
         story: Some(story),
         ..App::default()
     };
     let mut runner = AppRunner::new(app);
-    let screen = screen_from(&runner.start());
+    let commands = runner.start();
+    expect_face_photos(&commands, &roll);
+    let screen = screen_from(&commands);
     let issues = screen.validate(&CLARA_BW_METRICS);
     assert!(issues.is_empty(), "the dice screen fits: {issues:?}");
     let debug = format!("{screen:?}");
     let pictures = debug.matches("handle: PictureHandle").count();
-    assert_eq!(pictures, faces.len(), "one picture per rolled die: {debug}");
+    assert_eq!(
+        pictures,
+        roll.dice.len(),
+        "one picture per rolled die: {debug}"
+    );
     assert!(
         debug.contains("total"),
         "the total is on the dice screen: {debug}"
+    );
+    assert!(
+        debug.contains(&format!(
+            "{} against {}: {}",
+            check.score,
+            check.target,
+            crate::view::ability_outcome(&check.outcome)
+        )),
+        "the score, the target, and the outcome are on the dice screen: {debug}"
     );
     assert!(debug.contains("Continue"), "there is a way on: {debug}");
 
@@ -667,6 +752,57 @@ fn the_dice_overlay_shows_the_rolled_dice() {
     let screen = screen_from(&commands);
     let issues = screen.validate(&CLARA_BW_METRICS);
     assert!(issues.is_empty(), "the next screen fits: {issues:?}");
+}
+
+#[test]
+fn the_percentile_dice_overlay_uses_tens_and_units_photos() {
+    let mut story = story_until(|story| story.dice_check().is_some());
+    let mut check = story.dice_check().cloned().expect("a check");
+    let roll = check.dice.as_mut().expect("a roll");
+    // A roll of 47: the tens die shows 4, the units die shows 7.
+    roll.kind = RollKind::Percentile;
+    roll.die = Die::Percentile;
+    roll.dice = vec![4, 7];
+    roll.kept = vec![true, true];
+    roll.total = 47;
+    let roll = roll.clone();
+    story.dice_queue.clear();
+    story.dice_queue.push_back(check);
+
+    let app = App {
+        view: crate::View::Dice,
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let commands = runner.start();
+    expect_face_photos(&commands, &roll);
+
+    // The roll order picks the file: `d10_40.png` for the tens, `d10_7.png`
+    // for the units.
+    let uploaded = uploads(&commands);
+    let tens = prepared(
+        crate::dice_faces::bytes(RollKind::Percentile, Die::Percentile, 0, 4)
+            .expect("the tens photo"),
+    );
+    let units = prepared(
+        crate::dice_faces::bytes(RollKind::Percentile, Die::Percentile, 1, 7)
+            .expect("the units photo"),
+    );
+    assert!(uploaded[0].2 == tens.2, "the first picture is d10_40.png");
+    assert!(uploaded[1].2 == units.2, "the second picture is d10_7.png");
+
+    let screen = screen_from(&commands);
+    let issues = screen.validate(&CLARA_BW_METRICS);
+    assert!(
+        issues.is_empty(),
+        "the percentile dice screen fits: {issues:?}"
+    );
+    let debug = format!("{screen:?}");
+    assert!(
+        debug.contains("total 47"),
+        "the percentile total is on screen: {debug}"
+    );
 }
 
 #[test]
@@ -842,6 +978,7 @@ fn the_largest_dice_pool_fits_the_overlay() {
     roll.dice = vec![1, 2, 3, 4, 5, 6, 1, 2, 3, 4];
     roll.kept = vec![true; 10];
     roll.total = 31;
+    let roll = roll.clone();
     story.dice_queue.clear();
     story.dice_queue.push_back(check);
 
@@ -851,7 +988,18 @@ fn the_largest_dice_pool_fits_the_overlay() {
         ..App::default()
     };
     let mut runner = AppRunner::new(app);
-    let mut screen = screen_from(&runner.start());
+    // Ten decodes and ten fits happen inside the start callback, so the pool
+    // is the measurement that says whether the photos fit that budget.
+    let started = std::time::Instant::now();
+    let commands = runner.start();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < kobo_sdk::CALLBACK_DEADLINE,
+        "preparing ten dice photos took {elapsed:?}, over the {} ms deadline",
+        kobo_sdk::CALLBACK_DEADLINE.as_millis()
+    );
+    expect_face_photos(&commands, &roll);
+    let mut screen = screen_from(&commands);
     for page in 0..3 {
         let issues = screen.validate(&CLARA_BW_METRICS);
         assert!(issues.is_empty(), "dice page {page} fits: {issues:?}");
