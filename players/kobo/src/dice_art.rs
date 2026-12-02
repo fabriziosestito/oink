@@ -1,5 +1,9 @@
-//! Dice pictures for the check overlay: one grey shape per rolled die with
-//! the face stamped in the middle.
+//! The generated dice pictures: one grey shape per rolled die with the face
+//! stamped in the middle.
+//!
+//! These are the fallback art of the check overlay. A die shows its real face
+//! photo from `dice_faces`; this module draws the die only when that photo is
+//! missing, or does not decode or fit.
 //!
 //! The runtime takes grey bytes and dithers nothing, so this module draws at
 //! the size it is handed: a shape outline, a light fill, and a 3 by 5 digit

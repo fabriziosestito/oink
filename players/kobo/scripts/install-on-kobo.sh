@@ -12,9 +12,11 @@
 #
 #   1. copies this crate to `<COBALT>/apps/oink`, the path a Store app uses,
 #      with the dependency paths rewritten and its own `[workspace]` removed,
-#   2. adds it to the Cobalt workspace,
-#   3. adds `kobo-oink` to the binaries `kobo package` and `kobo deploy` ship,
-#   4. adds oink to the launcher's table of built-in applications.
+#   2. copies the shared dice photos to `<COBALT>/apps/assets/dice`, because
+#      the copied app embeds them at build time,
+#   3. adds it to the Cobalt workspace,
+#   4. adds `kobo-oink` to the binaries `kobo package` and `kobo deploy` ship,
+#   5. adds oink to the launcher's table of built-in applications.
 #
 # It is idempotent: the copy is refreshed and an edit already present is left
 # alone. The checkout changes are ordinary working-tree changes, so
@@ -38,7 +40,19 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 oink_root=$(cd "$here/../.." && pwd)
 cobalt=${1:-$(cd "$oink_root/.." && pwd)/Cobalt}
 
-test -f "$cobalt/Cargo.toml" || {
+# A path that starts with a dash would reach `cd` as an option, so the check
+# below would look at a different directory than the one the script uses.
+case $cobalt in
+    -*) echo "no Cobalt checkout at $cobalt" >&2
+        echo "usage: install-on-kobo.sh [COBALT_DIR]" >&2
+        exit 1 ;;
+esac
+
+# A Cobalt checkout holds these files, and the script edits all three.
+# Requiring them keeps a wrong directory away from the copies and edits below.
+test -f "$cobalt/Cargo.toml" \
+    && test -f "$cobalt/crates/kobo-cli/src/main.rs" \
+    && test -f "$cobalt/crates/kobod/src/app_store.rs" || {
     echo "no Cobalt checkout at $cobalt" >&2
     echo "usage: install-on-kobo.sh [COBALT_DIR]" >&2
     exit 1
@@ -53,6 +67,18 @@ cp "$here/Cargo.toml" "$here/cobalt-app.json" "$app/"
 cp -r "$here/src" "$app/src"
 cp -r "$here/assets" "$app/assets"
 cp "$here/README.md" "$app/README.md"
+
+# 2. Copy the shared dice photos beside the app.
+#
+# The copied source embeds `players/assets/dice` with `include_bytes!`, one
+# level up from the crate. This copy gives that path a folder during the
+# build. The compiled `kobo-oink` carries the photos, so the reader needs no
+# loose picture files. The terminal player embeds the same source folder.
+assets=$cobalt/apps/assets
+mkdir -p "$assets"
+rm -rf "$assets/dice"
+cp -r "$oink_root/players/assets/dice" "$assets/dice"
+echo "copied the dice photos to $assets/dice"
 
 python3 - "$app" "$oink_root" <<'PY'
 import pathlib
@@ -86,7 +112,7 @@ manifest.write_text(text)
 print(f"copied the player to {app}")
 PY
 
-# 2. The workspace and the package.
+# 3. The workspace and the package.
 python3 - "$cobalt" <<'PY'
 import pathlib
 import sys

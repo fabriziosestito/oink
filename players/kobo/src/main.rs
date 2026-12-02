@@ -6,6 +6,7 @@
 //! nothing here opens a path or a socket.
 
 mod dice_art;
+mod dice_faces;
 mod pages;
 mod story;
 mod view;
@@ -412,6 +413,11 @@ impl App {
     }
 
     /// Hand over one picture per rolled die.
+    ///
+    /// Each die shows the photo of its rolled face, fitted inside the die tile
+    /// before the upload. A photo smaller than the tile keeps its own size,
+    /// which is what the panel shows. A die with no photo, or one that does not
+    /// decode or fit, keeps the generated art of `dice_art`.
     fn prepare_dice(&mut self, context: &mut Context) {
         if !self.dice_pictures.is_empty() {
             return;
@@ -421,11 +427,20 @@ impl App {
         };
         let Some(roll) = &check.dice else { return };
         let size = u32::try_from(context.metrics().tenth_mm(250).max(32)).unwrap_or(200);
-        for face in &roll.dice {
-            let grey = dice_art::die_picture(*face, roll.die, size);
+        for (index, face) in roll.dice.iter().enumerate() {
+            let photo = dice_faces::bytes(roll.kind, roll.die, index, *face)
+                .and_then(|bytes| kobo_image::decode(bytes).ok())
+                .and_then(|picture| {
+                    picture
+                        .prepare(size, size, kobo_image::FitMode::Contain)
+                        .ok()
+                        .map(|fitted| (fitted.width(), fitted.height(), fitted.into_grey()))
+                });
+            let (width, height, grey) =
+                photo.unwrap_or_else(|| (size, size, dice_art::die_picture(*face, roll.die, size)));
             let handle = PictureHandle(self.next_picture);
             self.next_picture = self.next_picture.saturating_add(1);
-            if let Some(tile) = context.put_picture(handle, size, size, grey) {
+            if let Some(tile) = context.put_picture(handle, width, height, grey) {
                 self.dice_pictures.push(tile);
             }
         }
