@@ -190,9 +190,9 @@ fn play(
 }
 
 /// Apply one terminal event and report whether it can change the screen. A
-/// mouse move counts only when it moves a highlight: the terminal reports
-/// every movement of the pointer, and a full frame per report is what makes
-/// the player crawl.
+/// mouse move counts only when it moves a highlight or the debug hover:
+/// the terminal reports every movement of the pointer, and a full frame
+/// per report is what makes the player crawl.
 fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
     if matches!(event, TermEvent::Resize(_, _)) {
         // The new size must repaint, also when the viewport shrank under the
@@ -213,13 +213,16 @@ fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
     }
 }
 
-/// The state a mouse move can change while it only moves a highlight.
-fn highlight(app: &App) -> (Screen, usize, usize, usize) {
+/// The state a mouse move can change while it only moves a highlight. The
+/// hovered record belongs to it: entering, switching, or leaving a record
+/// must repaint, or the debug tooltip never shows.
+fn highlight(app: &App) -> (Screen, usize, usize, usize, Option<usize>) {
     (
         app.screen,
         app.selected,
         app.menu_selection,
         app.item_selection,
+        app.hovered,
     )
 }
 
@@ -474,6 +477,34 @@ mod tests {
         assert!(
             apply(&mut app, TermEvent::Resize(80, 24)).unwrap(),
             "a resize always repaints"
+        );
+    }
+
+    #[test]
+    fn a_hover_over_a_record_in_debug_repaints_the_frame() {
+        let mut app = crate::tui::app::tests::app_debug();
+        app.record_areas = vec![(0, Rect::new(0, 5, 20, 1))];
+        assert!(
+            apply(&mut app, moved(5, 5)).unwrap(),
+            "entering a record must repaint, or the tooltip never shows"
+        );
+        assert_eq!(app.hovered, Some(0));
+        assert!(
+            !apply(&mut app, moved(5, 5)).unwrap(),
+            "the hover is already there"
+        );
+        assert!(
+            apply(&mut app, moved(1, 1)).unwrap(),
+            "leaving a record must repaint, or the tooltip never leaves"
+        );
+        assert_eq!(app.hovered, None);
+
+        // Without debug a hover over the same record repaints nothing.
+        let mut quiet = crate::tui::app::tests::app();
+        quiet.record_areas = vec![(0, Rect::new(0, 5, 20, 1))];
+        assert!(
+            !apply(&mut quiet, moved(5, 5)).unwrap(),
+            "no tooltip without debug, no repaint either"
         );
     }
 
