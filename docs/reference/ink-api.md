@@ -304,10 +304,11 @@ The story owns all spell consequences beyond the resource cost.
 ## Combat
 
 A fight opens with `start_combat(enemy)` in a knot tagged `# mode: combat`.
-The knot must end with one placeholder choice, such as `* [Fight]`: the engine
-pauses the story there, runs the rounds through its own action menu, and takes
-that choice when the fight ends, so the outcome branches in the choice body
-read the final result.
+The knot must end with one placeholder choice, and that choice must be the
+first choice of the knot, such as `* [Fight]`: the engine pauses the story
+there, runs the rounds through its own action menu, and takes choice index 0
+when the fight ends, so the outcome branches in the choice body read the
+final result.
 
 | Function | Return value | Behavior |
 | --- | --- | --- |

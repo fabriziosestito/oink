@@ -314,7 +314,8 @@ impl Engine {
     pub fn combat_use_item(&mut self, id: &str) -> Result<Event, EngineError>;
     pub fn combat_cast_spell(&mut self, id: &str) -> Result<Event, EngineError>;
 
-    /// The pick targets the fight offers.
+    /// The pick targets the fight offers: the consumables of the
+    /// inventory, and the spells.
     pub fn combat_item_ids(&self) -> Vec<String>;
     pub fn combat_spell_ids(&self) -> Vec<String>;
 }
