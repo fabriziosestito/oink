@@ -389,7 +389,11 @@ theme, and deployment.
       choice the engine takes when the fight ends, `Event::Combat` with both
       columns and the action menu, the terminal combat screen with the item
       and spell picks, the last round shown once before the story resumes,
-      and save version 3. The Kobo player waits for its own screen.
+      and save version 3. The Kobo player waits for its own screen; until
+      then the shared content scene maps the combat menu to plain choices,
+      so a Kobo reader plays the fight with `Engine::choose(index)` (the
+      pick actions have no target list there and do nothing until
+      re-picked).
 - [x] Gamebook conversion skill: `.agents/skills/convert-gamebook` turns a
       PDF/EPUB gamebook into a bundle under a user ruleset and playtests it
       with the CLI.
