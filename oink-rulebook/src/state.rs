@@ -839,6 +839,21 @@ impl Character {
         })
     }
 
+    /// Subtract `amount` from the resource, clamping at the floor. A hit
+    /// can take more than the current balance, so damage never refuses;
+    /// the floor stops the drop. Negative amounts change nothing.
+    pub fn damage_resource(
+        &mut self,
+        rulebook: &Rulebook,
+        id: &str,
+        amount: i32,
+    ) -> Vec<StateChange> {
+        if amount <= 0 {
+            return Vec::new();
+        }
+        self.change_resource(rulebook, id, -amount)
+    }
+
     pub fn restore_resource(
         &mut self,
         rulebook: &Rulebook,
