@@ -404,6 +404,16 @@ fn cast_spell(
         .push(check_record(&spell.ability, difficulty, &result.check));
     state.last_check = Some(result.check.clone());
     state.changes.extend(result.changes);
+    // The spell effects touch the caster: positive resource amounts
+    // restore, negative ones spend.
+    for (resource, amount) in &spell.effects.resources {
+        let changes = if *amount >= 0 {
+            state.character.restore_resource(rulebook, resource, *amount)
+        } else {
+            state.character.spend_resource(rulebook, resource, -*amount)
+        };
+        state.changes.extend(changes);
+    }
     if result.outcome.is_success() {
         let damage = spell.effects.damage + result.check.degrees.max(0) * damage_per_degree;
         if damage > 0 {
