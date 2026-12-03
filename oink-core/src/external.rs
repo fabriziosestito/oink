@@ -331,11 +331,25 @@ pub(crate) fn bind_external_functions(
                 .rulebook
                 .items
                 .get(&id)
-                .ok_or_else(|| external_error(format!("unknown item `{id}`")))?;
+                .ok_or_else(|| external_error(format!("unknown item `{id}`")))?
+                .clone();
             let consumable = item.consumable;
             let conditions = item.applies_conditions.clone();
+            let effects = item.effects.clone();
             let mut used = false;
             if consumable && state.character.has_item(&id) {
+                for (resource, amount) in &effects.resources {
+                    let changes = if *amount >= 0 {
+                        state
+                            .character
+                            .restore_resource(&state.rulebook, resource, *amount)
+                    } else {
+                        state
+                            .character
+                            .spend_resource(&state.rulebook, resource, -*amount)
+                    };
+                    state.changes.extend(changes);
+                }
                 for condition in conditions {
                     let changes = state.character.add_condition(&state.rulebook, &condition);
                     state.changes.extend(changes);
@@ -685,6 +699,43 @@ pub(crate) fn bind_external_functions(
         })?;
     }
 
+    {
+        let state = Rc::clone(state);
+        bind(story, "start_combat", false, move |_name, args| {
+            let id = arg_string(args, 0);
+            let mut guard = state.borrow_mut();
+            let state = &mut *guard;
+            if state.combat.is_some() {
+                return Err(external_error("a combat is already running"));
+            }
+            let fight = crate::combat::Fight::new(&state.rulebook, &id).map_err(external_error)?;
+            state.combat = Some(fight);
+            void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "combat_outcome", true, move |_name, args| {
+            let guard = state.borrow();
+            if !args.is_empty() {
+                return Err(external_error("combat_outcome expects no arguments"));
+            }
+            string_result(&crate::combat::outcome_of(&guard))
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "enemy_hp", true, move |_name, args| {
+            let guard = state.borrow();
+            if !args.is_empty() {
+                return Err(external_error("enemy_hp expects no arguments"));
+            }
+            int_result(crate::combat::enemy_hp_of(&guard))
+        })?;
+    }
+
     Ok(())
 }
 
@@ -733,7 +784,7 @@ where
                     "check_die" | "add_xp" => "i",
                     "end_scene" | "check_roll" | "check_score" | "check_target"
                     | "check_margin" | "check_degrees" | "reset_character" | "xp" | "level"
-                    | "level_up_ready" | "level_up" => "",
+                    | "level_up_ready" | "level_up" | "combat_outcome" | "enemy_hp" => "",
                     _ => "s",
                 };
                 if args.len() != signature.len() {

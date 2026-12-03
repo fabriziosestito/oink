@@ -1,5 +1,6 @@
 //! Engine: wraps the Ink runtime, the rulebook, and player state.
 
+use crate::combat::{self, CombatAction, Combatant, Fight};
 use crate::data::GameData;
 use crate::external::bind_external_functions;
 use crate::tags::{
@@ -19,7 +20,7 @@ use std::fmt;
 use std::rc::Rc;
 
 /// The save file format version. A file with another version is rejected.
-pub const SAVE_VERSION: u32 = 2;
+pub const SAVE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Choice {
@@ -67,6 +68,23 @@ pub enum Event {
         #[serde(default)]
         dice: Option<String>,
         text: Vec<String>,
+    },
+    /// A fight is running. The story is paused inside the knot that called
+    /// `start_combat`, and every action of the menu resolves one round.
+    /// `text` and `dice` carry the scene and its tags as read before the
+    /// pause, so a player draws the same page behind the combat columns.
+    Combat {
+        text: Vec<String>,
+        /// How a player shows the rolls of the fight, from the
+        /// `# dice: <id>` tag of the scene.
+        #[serde(default)]
+        dice: Option<String>,
+        enemy: Combatant,
+        player: Combatant,
+        /// The lines of the last resolved round.
+        round: Vec<String>,
+        /// The action menu, in order. An index picks one action.
+        actions: Vec<CombatAction>,
     },
 }
 
@@ -191,6 +209,10 @@ pub(crate) struct RuleState {
     pub(crate) changes: Vec<StateChange>,
     pub(crate) checks: Vec<CheckRecord>,
     pub(crate) last_check: Option<CheckResult>,
+    /// The running fight, while the story is paused inside its knot.
+    pub(crate) combat: Option<Fight>,
+    /// The fight that ended last, for the outcome queries.
+    pub(crate) last_fight: Option<Fight>,
 }
 
 pub(crate) type Shared = Rc<RefCell<RuleState>>;
@@ -211,6 +233,12 @@ struct SaveFile {
     character: Character,
     dice: Option<u64>,
     event: Option<Event>,
+    /// The running fight, when the save sits inside one.
+    #[serde(default)]
+    combat: Option<Fight>,
+    /// The fight that ended last, so the outcome queries survive a save.
+    #[serde(default)]
+    last_fight: Option<Fight>,
 }
 
 /// A 64-bit FNV-1a hash of the save payload.
@@ -219,8 +247,10 @@ fn save_checksum(
     character: &Character,
     dice: Option<u64>,
     event: &Option<Event>,
+    combat: &Option<Fight>,
+    last_fight: &Option<Fight>,
 ) -> Result<u64, EngineError> {
-    let bytes = serde_json::to_vec(&(story, character, dice, event))
+    let bytes = serde_json::to_vec(&(story, character, dice, event, combat, last_fight))
         .map_err(|error| EngineError::Save(error.to_string()))?;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in bytes {
@@ -261,6 +291,8 @@ impl Engine {
             changes: Vec::new(),
             checks: Vec::new(),
             last_check: None,
+            combat: None,
+            last_fight: None,
         }));
         bind_external_functions(&mut story, &state)?;
         Ok(Self {
@@ -301,7 +333,14 @@ impl Engine {
         let state = self.state.borrow();
         let story = self.story.save_state()?;
         let dice = state.dice.state();
-        let checksum = save_checksum(&story, &state.character, dice, &self.last_event)?;
+        let checksum = save_checksum(
+            &story,
+            &state.character,
+            dice,
+            &self.last_event,
+            &state.combat,
+            &state.last_fight,
+        )?;
         let file = SaveFile {
             version: SAVE_VERSION,
             checksum,
@@ -309,6 +348,8 @@ impl Engine {
             character: state.character.clone(),
             dice,
             event: self.last_event.clone(),
+            combat: state.combat.clone(),
+            last_fight: state.last_fight.clone(),
         };
         serde_json::to_string(&file).map_err(|error| EngineError::Save(error.to_string()))
     }
@@ -327,13 +368,15 @@ impl Engine {
             character,
             dice,
             event,
+            combat,
+            last_fight,
         } = serde_json::from_str(snapshot).map_err(|error| EngineError::Save(error.to_string()))?;
         if version != SAVE_VERSION {
             return Err(EngineError::Save(format!(
                 "unsupported save version {version}, expected {SAVE_VERSION}"
             )));
         }
-        let expected = save_checksum(&story, &character, dice, &event)?;
+        let expected = save_checksum(&story, &character, dice, &event, &combat, &last_fight)?;
         if checksum != expected {
             return Err(EngineError::Save(
                 "save file is corrupted (checksum mismatch)".to_string(),
@@ -346,6 +389,8 @@ impl Engine {
             state.changes.clear();
             state.checks.clear();
             state.last_check = None;
+            state.combat = combat;
+            state.last_fight = last_fight;
             state.dice = match dice {
                 Some(seed) => Box::new(SeededDice::new(seed)),
                 None => Box::new(SystemDice::new()),
@@ -359,15 +404,164 @@ impl Engine {
         Ok(event)
     }
 
-    /// Start the story and return the first event.
+    /// Start the story and return the first event. While a fight runs,
+    /// the call returns the combat screen again instead of pumping the
+    /// paused knot.
     pub fn start(&mut self) -> Result<Event, EngineError> {
+        if self.state.borrow().combat.is_some() {
+            return self.combat_event();
+        }
         self.resume()
     }
 
-    /// Pick a choice by index and continue.
+    /// Pick a choice by index and continue. While a fight runs, the index
+    /// picks one action of the combat menu instead.
     pub fn choose(&mut self, index: usize) -> Result<Event, EngineError> {
+        if self.state.borrow().combat.is_some() {
+            return self.combat_choose(index);
+        }
         self.story.choose_choice_index(index)?;
         self.resume()
+    }
+
+    /// Use one item of the inventory as the combat action. The call
+    /// resolves the round, and a standing enemy answers.
+    pub fn combat_use_item(&mut self, id: &str) -> Result<Event, EngineError> {
+        self.combat_with_arg(CombatAction::UseItem, Some(id))
+    }
+
+    /// Cast one spell as the combat action. The call pays the cost,
+    /// resolves the spell check, and a standing enemy answers.
+    pub fn combat_cast_spell(&mut self, id: &str) -> Result<Event, EngineError> {
+        self.combat_with_arg(CombatAction::Special, Some(id))
+    }
+
+    /// The items the inventory holds, usable as combat actions.
+    pub fn combat_item_ids(&self) -> Vec<String> {
+        let state = self.state.borrow();
+        if state.combat.is_none() {
+            return Vec::new();
+        }
+        state.character.item_ids().cloned().collect()
+    }
+
+    /// The spells the story can cast as combat actions.
+    pub fn combat_spell_ids(&self) -> Vec<String> {
+        let state = self.state.borrow();
+        if state.combat.is_none() {
+            return Vec::new();
+        }
+        state.rulebook.spells.keys().cloned().collect()
+    }
+
+    fn combat_with_arg(
+        &mut self,
+        action: CombatAction,
+        arg: Option<&str>,
+    ) -> Result<Event, EngineError> {
+        {
+            let mut state = self.state.borrow_mut();
+            let rulebook = state.rulebook.clone();
+            combat::resolve_action(&rulebook, &mut state, action, arg)?;
+        }
+        self.after_combat()
+    }
+
+    fn combat_choose(&mut self, index: usize) -> Result<Event, EngineError> {
+        let action = {
+            let state = self.state.borrow();
+            let fight = state
+                .combat
+                .as_ref()
+                .ok_or_else(|| EngineError::Story("no combat is running".to_string()))?;
+            fight.actions.get(index).copied().ok_or_else(|| {
+                EngineError::Story(format!("combat action {index} is out of range"))
+            })?
+        };
+        match action {
+            // The player picks the target first, so no round resolves yet.
+            CombatAction::UseItem | CombatAction::Special => self.combat_event(),
+            _ => self.combat_with_arg(action, None),
+        }
+    }
+
+    /// The event that follows a resolved round: the fight goes on, or the
+    /// story resumes from the placeholder choice of its knot.
+    fn after_combat(&mut self) -> Result<Event, EngineError> {
+        if self.state.borrow().combat.is_some() {
+            return self.combat_event();
+        }
+        // The fight just ended: the placeholder choice the fight knot
+        // ended with hands the story back, and its body reads the outcome.
+        self.story.choose_choice_index(0).map_err(|error| {
+            EngineError::Story(format!(
+                "the fight knot needs a choice after start_combat: {error}"
+            ))
+        })?;
+        self.resume()
+    }
+
+    /// The combat screen: the paused scene, both fighters, the last round,
+    /// and the action menu.
+    fn combat_event(&self) -> Result<Event, EngineError> {
+        let state = self.state.borrow();
+        let fight = state
+            .combat
+            .as_ref()
+            .ok_or_else(|| EngineError::Story("no combat is running".to_string()))?;
+        let enemy = state
+            .rulebook
+            .enemies
+            .get(&fight.enemy_id)
+            .ok_or_else(|| EngineError::Story(format!("unknown enemy `{}`", fight.enemy_id)))?;
+        let hp_resource = state
+            .rulebook
+            .combat
+            .hp_resource
+            .clone()
+            .ok_or_else(|| EngineError::Story("combat has no hp_resource".to_string()))?;
+        let player_hp = state.character.resource(&hp_resource).unwrap_or(0);
+        let player_hp_max = state
+            .character
+            .resource_max(&state.rulebook, &hp_resource)
+            .unwrap_or(0);
+        let player_attack = state
+            .rulebook
+            .combat
+            .attack_ability
+            .as_deref()
+            .and_then(|id| {
+                state
+                    .rulebook
+                    .abilities
+                    .get(id)
+                    .map(|ability| (ability.name.clone(), state.character.ability_level(id)))
+            })
+            .unwrap_or_else(|| ("attack".to_string(), 0));
+        let enemy_attack_line = state
+            .rulebook
+            .abilities
+            .get(&enemy.attack.ability)
+            .map(|ability| (ability.name.clone(), enemy.attack.level))
+            .unwrap_or_else(|| ("attack".to_string(), enemy.attack.level));
+        Ok(Event::Combat {
+            text: fight.text.clone(),
+            dice: dice_from_tags(&fight.tags),
+            enemy: Combatant {
+                name: enemy.name.clone(),
+                hp: fight.hp,
+                hp_max: fight.hp_max,
+                attack: format!("{} +{}", enemy_attack_line.0, enemy_attack_line.1),
+            },
+            player: Combatant {
+                name: "You".to_string(),
+                hp: player_hp,
+                hp_max: player_hp_max,
+                attack: format!("{} +{}", player_attack.0, player_attack.1),
+            },
+            round: fight.log.clone(),
+            actions: fight.actions.clone(),
+        })
     }
 
     fn resume(&mut self) -> Result<Event, EngineError> {
@@ -383,6 +577,29 @@ impl Engine {
             if !line.is_empty() {
                 text.push(line.to_string());
             }
+        }
+        // A fight paused the pump at the placeholder choice its knot ends
+        // with. The story waits there, and the fight hands it back when it
+        // is over.
+        if self.state.borrow().combat.is_some() {
+            let choices = self.story.get_current_choices();
+            if choices.is_empty() {
+                return Err(EngineError::Story(
+                    "the fight knot must end with a choice after start_combat, \
+                     so the engine can hand the fight back"
+                        .to_string(),
+                ));
+            }
+            {
+                let mut state = self.state.borrow_mut();
+                if let Some(fight) = state.combat.as_mut() {
+                    fight.text = text.clone();
+                    fight.tags = tags.clone();
+                }
+            }
+            let event = self.combat_event()?;
+            self.last_event = Some(event.clone());
+            return Ok(event);
         }
         let choices: Vec<Choice> = self
             .story
@@ -517,6 +734,7 @@ mod tests {
             loop {
                 match event {
                     Event::TheEnd { .. } => break,
+                    Event::Combat { .. } => panic!("the fixture story never fights"),
                     Event::Scene { choices, .. } => {
                         steps += 1;
                         assert!(steps < 20, "trial did not end");
@@ -793,6 +1011,7 @@ First.
                 let end = loop {
                     match event {
                         Event::TheEnd { text, .. } => break text.join(" "),
+                        Event::Combat { .. } => panic!("the fixture story never fights"),
                         Event::Scene { text, choices, .. } => {
                             transcript.push_str(&text.join(" "));
                             transcript.push(' ');
@@ -1571,5 +1790,372 @@ Stamina is {resource("stamina")}.
                 to: 1,
             }]
         );
+    }
+
+    // === Combat ===
+
+    const FIGHT_STORY: &str = r#"
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL enemy_hp()
+EXTERNAL set_characteristic(id, value)
+EXTERNAL set_ability(id, level)
+VAR boost = false
+~ set_characteristic("body", 9)
+~ set_ability("might", 5)
+-> fight
+
+=== fight ===
+# mode: combat
+# dice: overlay
+An orc blocks the path.
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "won":
+        WON. -> report
+    - else:
+        { combat_outcome() == "lost":
+            LOST. -> report
+        - else:
+            { combat_outcome() == "fled":
+                FLED. -> report
+            - else:
+                { combat_outcome() == "bribed":
+                    BRIBED. -> report
+                - else:
+                    UNSETTLED. -> report
+                }
+            }
+        }
+    }
+
+=== report ===
+Outcome {combat_outcome()}, hp {enemy_hp()}.
++ [Continue]
+    -> END
+"#;
+
+    const TROLL_STORY: &str = r#"
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL enemy_hp()
+-> fight
+
+=== fight ===
+# mode: combat
+A troll blocks the path.
+~ start_combat("troll")
+* [Fight]
+    { combat_outcome() == "won":
+        WON. -> report
+    - else:
+        { combat_outcome() == "lost":
+            LOST. -> report
+        - else:
+            UNSETTLED. -> report
+        }
+    }
+
+=== report ===
+Outcome {combat_outcome()}, hp {enemy_hp()}.
++ [Continue]
+    -> END
+"#;
+
+    /// Fight by picking the action menu index until the story resumes,
+    /// with a step bound. `event` is the combat event already at hand.
+    fn fight_until_story(engine: &mut Engine, event: Event, pick: usize) -> (Event, usize) {
+        assert!(matches!(event, Event::Combat { .. }), "the fight opens");
+        let mut steps = 0;
+        loop {
+            steps += 1;
+            assert!(steps < 40, "the fight did not end");
+            let event = engine.choose(pick).unwrap();
+            if !matches!(event, Event::Combat { .. }) {
+                return (event, steps);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fight_pauses_inside_the_knot_and_resumes() {
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        let event = engine.start().unwrap();
+        let Event::Combat {
+            text,
+            dice,
+            enemy,
+            player,
+            round,
+            actions,
+        } = event
+        else {
+            panic!("expected the combat event")
+        };
+        assert!(
+            text.iter()
+                .any(|line| line.contains("An orc blocks the path.")),
+            "{text:?}"
+        );
+        assert_eq!(dice.as_deref(), Some("overlay"));
+        assert_eq!(enemy.name, "Orc");
+        assert_eq!(enemy.hp, 6);
+        assert_eq!(enemy.hp_max, 6);
+        assert_eq!(player.name, "You");
+        assert_eq!(player.hp, 12);
+        assert_eq!(player.hp_max, 12);
+        assert_eq!(player.attack, "Might +5");
+        assert!(round.is_empty(), "no round has resolved yet");
+        assert_eq!(
+            actions,
+            vec![
+                CombatAction::Attack,
+                CombatAction::UseItem,
+                CombatAction::Special,
+                CombatAction::Flee,
+                CombatAction::Bribe,
+            ]
+        );
+
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let Event::Scene { text, choices, .. } = event else {
+            panic!("the story resumes after the fight")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("WON."), "{joined}");
+        assert!(joined.contains("Outcome won, hp 0."), "{joined}");
+        assert_eq!(choices.len(), 1);
+    }
+
+    #[test]
+    fn combat_rounds_carry_the_log_and_the_checks() {
+        let mut engine = example_engine(TROLL_STORY);
+        engine.set_seed(3);
+        engine.start().unwrap();
+        let event = engine.choose(0).unwrap();
+        let Event::Combat { round, .. } = event else {
+            panic!("the fight continues")
+        };
+        assert!(
+            round
+                .iter()
+                .any(|line| line.starts_with("You hit") || line.starts_with("You miss")),
+            "{round:?}"
+        );
+        assert!(
+            round
+                .iter()
+                .any(|line| line.starts_with("The Troll hits")
+                    || line.starts_with("The Troll misses")),
+            "{round:?}"
+        );
+        // The rolls of the round reach the check queue.
+        let checks = engine.take_checks();
+        assert_eq!(checks.len(), 2);
+        assert_eq!(checks[0].ability, "might");
+        assert_eq!(checks[1].ability, "might");
+        assert!(checks.iter().all(|record| record.dice.is_some()));
+    }
+
+    #[test]
+    fn a_lost_fight_returns_the_story_to_the_writer() {
+        let mut engine = example_engine(TROLL_STORY);
+        engine.set_seed(3);
+        let opened = engine.start().unwrap();
+        let (event, steps) = fight_until_story(&mut engine, opened, 0);
+        assert!(steps < 40);
+        let Event::Scene { text, .. } = event else {
+            panic!("the story resumes after the defeat")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("LOST."), "{joined}");
+        assert!(joined.contains("Outcome lost, hp 20."), "{joined}");
+    }
+
+    #[test]
+    fn flee_ends_the_fight_when_the_check_passes() {
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        // sneak 7 plus the body bonus 1 is 8, and the flee difficulty
+        // is 6, so even the lowest pair passes.
+        let event = engine.choose(3).unwrap();
+        let Event::Scene { text, .. } = event else {
+            panic!("the story resumes after the flight")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("FLED."), "{joined}");
+        assert!(joined.contains("Outcome fled, hp 6."), "{joined}");
+    }
+
+    #[test]
+    fn bribe_ends_the_fight_when_the_check_passes() {
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        // wits 8 plus the mind bonus 0 is 7, and the bribe difficulty
+        // is 9, so even the lowest pair passes.
+        let event = engine.choose(4).unwrap();
+        let Event::Scene { text, .. } = event else {
+            panic!("the story resumes after the bribe")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("BRIBED."), "{joined}");
+        assert!(joined.contains("Outcome bribed, hp 6."), "{joined}");
+    }
+
+    #[test]
+    fn a_spell_cast_in_combat_costs_and_hurts() {
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        // spark 5 plus the mind bonus 0 is 5, and the spell difficulty
+        // is 7, so the roll passes.
+        let event = engine.combat_cast_spell("zap").unwrap();
+        let Event::Combat { round, .. } = event else {
+            panic!("the fight continues after the spell")
+        };
+        let joined = round.join(" ");
+        assert!(joined.contains("The Zap hits the Orc for"), "{joined}");
+        assert_eq!(engine.character().resource("stamina"), Some(1));
+        // The spell roll and the enemy answer both reach the queue.
+        assert!(engine.take_checks().len() >= 2);
+    }
+
+    #[test]
+    fn an_item_used_in_combat_applies_and_leaves() {
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        assert!(engine.character().has_item("salve"));
+        let event = engine.combat_use_item("salve").unwrap();
+        let Event::Combat { round, .. } = event else {
+            panic!("the fight continues after the item")
+        };
+        let joined = round.join(" ");
+        assert!(joined.contains("You use the Salve."), "{joined}");
+    }
+
+    #[test]
+    fn combat_picks_out_of_range_are_story_errors() {
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        let error = engine.choose(9).unwrap_err();
+        assert!(error.to_string().contains("out of range"), "{error}");
+        let error = engine.combat_use_item("missing").unwrap_err();
+        assert!(
+            error.to_string().contains("unknown item `missing`"),
+            "{error}"
+        );
+        let error = engine.combat_cast_spell("missing").unwrap_err();
+        assert!(
+            error.to_string().contains("unknown spell `missing`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_outcome_query_is_empty_before_any_fight() {
+        let mut engine = example_engine(
+            r#"
+EXTERNAL combat_outcome()
+{ combat_outcome() == "won":
+    Won already.
+- else:
+    Nothing yet.
+}
+-> END
+"#,
+        );
+        let Event::TheEnd { text, .. } = engine.start().unwrap() else {
+            panic!("expected end")
+        };
+        assert!(text.join(" ").contains("Nothing yet."), "{text:?}");
+    }
+
+    #[test]
+    fn a_choice_condition_on_the_outcome_passes_lookahead() {
+        let mut engine = example_engine(
+            r#"
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+-> fight
+
+=== fight ===
+# mode: combat
+A troll blocks the path.
+~ start_combat("troll")
+* [Fight]
+    { combat_outcome() == "won":
+        WON. -> report
+    - else:
+        { combat_outcome() == "lost":
+            LOST. -> report
+        - else:
+            UNSETTLED. -> report
+        }
+    }
+
+=== report ===
++ { combat_outcome() == "won" } [Only after a win]
+    -> END
++ [Always]
+    -> END
+"#,
+        );
+        engine.set_seed(3);
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let Event::Scene { choices, .. } = event else {
+            panic!("expected the report scene")
+        };
+        // The defeat hides the gated choice, and the lookahead that
+        // evaluates the conditions reads the last fight without failing.
+        assert_eq!(choices.len(), 1, "only the open choice shows");
+    }
+
+    #[test]
+    fn a_save_made_mid_fight_restores_the_same_round() {
+        let mut engine = example_engine(TROLL_STORY);
+        engine.set_seed(3);
+        engine.start().unwrap();
+        engine.choose(0).unwrap();
+        let snapshot = engine.snapshot().unwrap();
+        let Event::Combat { enemy, round, .. } = engine.last_event.clone().unwrap() else {
+            panic!("the fight is running")
+        };
+
+        // Move the fight on, then step back into the snapshot.
+        let _ = engine.choose(0).unwrap();
+        let event = engine.restore(&snapshot).unwrap();
+        match &event {
+            Event::Combat {
+                enemy: restored,
+                round: restored_round,
+                ..
+            } => {
+                assert_eq!(&enemy, restored);
+                assert_eq!(&round, restored_round);
+            }
+            _ => panic!("the restore returns the fight"),
+        }
+
+        // The fight still resolves after the restore.
+        let (event, _) = fight_until_story(&mut engine, event, 0);
+        let Event::Scene { text, .. } = event else {
+            panic!("the story resumes after the restore")
+        };
+        assert!(text.join(" ").contains("LOST."), "{text:?}");
+    }
+
+    #[test]
+    fn a_story_without_combat_runs_unchanged() {
+        let mut engine = example_engine("A quiet scene.\n+ [Go]\n    -> END\n");
+        let event = engine.start().unwrap();
+        assert!(matches!(event, Event::Scene { .. }));
+        assert!(matches!(engine.choose(0).unwrap(), Event::TheEnd { .. }));
     }
 }
