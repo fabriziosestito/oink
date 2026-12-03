@@ -180,8 +180,8 @@ oink/
   `choose(index)` resolves one action of the combat menu instead; on the last
   screen of a finished fight, any pick hands the story back.
   `Engine::combat_use_item(id)` / `Engine::combat_cast_spell(id)` resolve the
-  pick actions; `Engine::combat_item_ids()` / `Engine::combat_spell_ids()` list
-  the targets.
+  pick actions; `Engine::combat_item_ids()` lists the consumables of the
+  inventory and `Engine::combat_spell_ids()` the spells.
 - `Event::Scene { mode, text, choices, speaker, mood, portrait, side, map,
   image }` — prose paragraphs + choices to render, with the scene tags
   carried as `Option<String>`. `mode` is the `# mode: <id>` scene tag,
@@ -237,8 +237,9 @@ buttons open, and `# map:` only sets its active map.
 
 The `combat` layout runs a fight. The knot calls `~ start_combat("<enemy id>")`
 (enemy defined in the `enemies:` section of `rulebook.yaml`), then ends with one
-placeholder choice (e.g. `* [Fight]`) that the engine takes when the fight
-ends, so the outcome branches in the choice body read `combat_outcome()`. The
+placeholder choice that is also the first choice of the knot (e.g.
+`* [Fight]`): the engine takes choice index 0 when the fight ends, so the
+outcome branches in the choice body read `combat_outcome()`. The
 engine pauses the story pump, resolves the rounds through `Engine::choose`
 (which routes to the combat menu), shows `Event::Combat`, and the last round of
 the fight shows once with an empty menu before the story resumes. Enemies,

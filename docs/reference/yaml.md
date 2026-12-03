@@ -231,10 +231,11 @@ of the carried items is the player weapon damage.
 map of resource ID to amount; positive restores, negative spends), a
 nonnegative integer `damage`, and a `conditions` list. Every resource and
 condition must exist in the rulebook. For an item the effects apply when the
-item is used, in and out of combat. For a spell they apply when the spell
-check lands in combat: `damage` hits the enemy, `conditions` apply to the
-enemy sheet, and the resource amounts apply to the caster together with the
-spell cost.
+item is used, in and out of combat; combat use is limited to consumables, so
+an effect cannot repeat every round from a permanent item. For a spell they
+apply when the spell check lands in combat: `damage` hits the enemy,
+`conditions` apply to the enemy sheet, and the resource amounts apply to the
+caster together with the spell cost.
 
 ## Tags and grants
 
