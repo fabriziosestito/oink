@@ -450,7 +450,11 @@ fn the_combat_event_maps_the_action_menu_to_choices() {
             enemy: combatant("Orc"),
             player: combatant("You"),
             round: vec!["You miss the Orc.".to_string()],
-            actions: vec![CombatAction::Attack, CombatAction::UseItem, CombatAction::Special],
+            actions: vec![
+                CombatAction::Attack,
+                CombatAction::UseItem,
+                CombatAction::Special,
+            ],
         },
         Vec::new(),
     );
