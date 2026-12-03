@@ -466,13 +466,26 @@ impl Engine {
         self.combat_with_arg(CombatAction::Special, Some(id))
     }
 
-    /// The items the inventory holds, usable as combat actions.
+    /// The consumables of the inventory, usable as combat actions. A
+    /// non-consumable would apply its effects every round, so the list
+    /// gates on `consumable`, like the story-level `use_item()`.
     pub fn combat_item_ids(&self) -> Vec<String> {
         let state = self.state.borrow();
         if state.combat.is_none() {
             return Vec::new();
         }
-        state.character.item_ids().cloned().collect()
+        state
+            .character
+            .item_ids()
+            .filter(|id| {
+                state
+                    .rulebook
+                    .items
+                    .get(*id)
+                    .is_some_and(|item| item.consumable)
+            })
+            .cloned()
+            .collect()
     }
 
     /// The spells the story can cast as combat actions.
@@ -2180,6 +2193,78 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
             error.to_string().contains("unknown spell `missing`"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn combat_items_list_only_consumables() {
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        let items = engine.combat_item_ids();
+        assert!(items.contains(&"salve".to_string()));
+        assert!(
+            !items.contains(&"cleaver".to_string()),
+            "a non-consumable is not usable in combat"
+        );
+        let error = engine.combat_use_item("cleaver").unwrap_err();
+        assert!(error.to_string().contains("not consumable"), "{error}");
+    }
+
+    #[test]
+    fn combat_damage_saturates_instead_of_overflowing() {
+        let yaml = r#"
+characteristics:
+  body: { name: Body, min: 1, max: 9, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+abilities:
+  might: { name: Might, characteristic: body }
+resources:
+  health: { name: Health, min: 0, max: 12 }
+combat:
+  hp_resource: health
+  attack_ability: might
+  player_defense: 20
+  damage_per_degree: 2
+enemies:
+  orc:
+    name: Orc
+    hp: 6
+    attack: { ability: might, level: 2 }
+    defense: 7
+    damage: 2
+starting_character:
+  abilities: { might: 1 }
+  resources: { health: 12 }
+"#;
+        let story = r#"
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL set_ability(id, level)
+~ set_ability("might", 2147483647)
+-> fight
+
+=== fight ===
+# mode: combat
+An orc blocks the path.
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "won":
+        WON. -> END
+    - else:
+        LOST. -> END
+    }
+"#;
+        let data = GameData::from_yaml("title: Test", yaml).unwrap();
+        let mut engine = Engine::new(story, data).unwrap();
+        engine.set_seed(7);
+        engine.start().unwrap();
+        // might at i32::MAX saturates the degrees; damage_per_degree 2
+        // would overflow a plain multiply in a debug build.
+        let event = engine.choose(0).unwrap();
+        let Event::Combat { actions, enemy, .. } = &event else {
+            panic!("the fight ends in one saturated round")
+        };
+        assert!(actions.is_empty(), "the fight is over");
+        assert_eq!(enemy.hp, 0);
     }
 
     #[test]
