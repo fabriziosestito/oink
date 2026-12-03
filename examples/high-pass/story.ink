@@ -29,6 +29,9 @@ EXTERNAL add_xp(amount)
 EXTERNAL level_up_ready()
 EXTERNAL level_up()
 EXTERNAL cast_spell(id)
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL enemy_hp()
 
 VAR outcome = ""
 VAR ready = false
@@ -140,12 +143,36 @@ A wayside shrine, older than the guild.
 # mood: calm
 # side: right
 ~ clear_environment("dark")
-A brazier burns beside the shrine, and its light reaches the keeper's face. The shrine-keeper offers night-sight training, for sharp minds only.
+A brazier burns beside the shrine, and its light reaches the keeper's face. The shrine-keeper offers night-sight training, for sharp minds only. An orc holds the bridge to the eyrie, she adds, and it wants a toll.
 + { characteristic("intellect") >= 5 } [Accept eagle-eyes training]
     ~ add_perk("eagle_eyes")
-    -> eyrie
+    -> orcfight
 + [Leave an offering]
-    -> eyrie
+    -> orcfight
+
+=== orcfight ===
+// The fight opens the combat screen: the engine runs the rounds and the
+// menu, and the story resumes when the fight ends, through the placeholder
+// choice the knot ends with.
+# mode: combat
+# dice: overlay
+An orc holds the bridge, a rusty cleaver resting on its shoulder.
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "won":
+        The orc drops its cleaver into the ravine and follows it. -> eyrie
+    - else:
+        { combat_outcome() == "lost":
+            The bridge takes you. -> END
+        - else:
+            { combat_outcome() == "fled":
+                You slip past while the orc looks away. -> eyrie
+            - else:
+                The orc takes your coin and waves you through. -> eyrie
+            }
+        }
+    }
+}
 
 === eyrie ===
 // The dice tag opens the overlay for the checks of this scene: the

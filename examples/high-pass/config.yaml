@@ -13,6 +13,7 @@ ui:
   bottom_bar:
     buttons: []
     stats:
+      - { type: resource, name: health }
       - { type: resource, name: focus }
       - { type: conditions }
       - { type: level }
