@@ -240,6 +240,17 @@ impl Scene {
                 ending: true,
                 ..Self::default()
             },
+            // A running fight draws its own screen; the shared scene keeps
+            // only the paused prose, so a player that has no combat screen
+            // yet still shows what the knot had read.
+            Event::Combat { text, .. } => Self {
+                paragraphs: text
+                    .iter()
+                    .map(|paragraph| markup::parse(paragraph))
+                    .collect(),
+                checks,
+                ..Self::default()
+            },
         }
     }
 
