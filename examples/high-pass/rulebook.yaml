@@ -224,6 +224,8 @@ items:
     modifiers:
       abilities: { endurance: 1 }
       tags: { brute: 1 }
+    effects:
+      damage: 2
   climbing_rope:
     name: Climbing Rope
     description: Coiled hemp, dry enough to trust.
@@ -250,7 +252,27 @@ items:
     tags: [tool, light]
 
 resources:
+  health: { name: Health, min: 0, max: 12 }
   focus: { name: Focus, min: 0, max: 5 }
+
+combat:
+  hp_resource: health
+  attack_ability: endurance
+  player_defense: 12
+  damage_per_degree: 1
+  flee: { ability: endurance, difficulty: 8 }
+
+enemies:
+  orc:
+    name: Orc
+    description: It holds the bridge and wants a toll.
+    hp: 4
+    attack: { ability: endurance, level: 2 }
+    defense: 7
+    damage: 2
+    actions:
+      flee: true
+      bribe: { ability: empathy, difficulty: 12 }
 
 spells:
   telekinesis:
