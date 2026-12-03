@@ -213,6 +213,9 @@ pub(crate) struct RuleState {
     pub(crate) combat: Option<Fight>,
     /// The fight that ended last, for the outcome queries.
     pub(crate) last_fight: Option<Fight>,
+    /// Set when a fight just ended and its last round still waits for one
+    /// screen before the story resumes.
+    pub(crate) fight_over: bool,
 }
 
 pub(crate) type Shared = Rc<RefCell<RuleState>>;
@@ -239,6 +242,9 @@ struct SaveFile {
     /// The fight that ended last, so the outcome queries survive a save.
     #[serde(default)]
     last_fight: Option<Fight>,
+    /// Set when the save sits on the last screen of a finished fight.
+    #[serde(default)]
+    fight_over: bool,
 }
 
 /// A 64-bit FNV-1a hash of the save payload.
@@ -249,9 +255,12 @@ fn save_checksum(
     event: &Option<Event>,
     combat: &Option<Fight>,
     last_fight: &Option<Fight>,
+    fight_over: bool,
 ) -> Result<u64, EngineError> {
-    let bytes = serde_json::to_vec(&(story, character, dice, event, combat, last_fight))
-        .map_err(|error| EngineError::Save(error.to_string()))?;
+    let bytes = serde_json::to_vec(&(
+        story, character, dice, event, combat, last_fight, fight_over,
+    ))
+    .map_err(|error| EngineError::Save(error.to_string()))?;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in bytes {
         hash ^= u64::from(byte);
@@ -293,6 +302,7 @@ impl Engine {
             last_check: None,
             combat: None,
             last_fight: None,
+            fight_over: false,
         }));
         bind_external_functions(&mut story, &state)?;
         Ok(Self {
@@ -340,6 +350,7 @@ impl Engine {
             &self.last_event,
             &state.combat,
             &state.last_fight,
+            state.fight_over,
         )?;
         let file = SaveFile {
             version: SAVE_VERSION,
@@ -350,6 +361,7 @@ impl Engine {
             event: self.last_event.clone(),
             combat: state.combat.clone(),
             last_fight: state.last_fight.clone(),
+            fight_over: state.fight_over,
         };
         serde_json::to_string(&file).map_err(|error| EngineError::Save(error.to_string()))
     }
@@ -370,13 +382,22 @@ impl Engine {
             event,
             combat,
             last_fight,
+            fight_over,
         } = serde_json::from_str(snapshot).map_err(|error| EngineError::Save(error.to_string()))?;
         if version != SAVE_VERSION {
             return Err(EngineError::Save(format!(
                 "unsupported save version {version}, expected {SAVE_VERSION}"
             )));
         }
-        let expected = save_checksum(&story, &character, dice, &event, &combat, &last_fight)?;
+        let expected = save_checksum(
+            &story,
+            &character,
+            dice,
+            &event,
+            &combat,
+            &last_fight,
+            fight_over,
+        )?;
         if checksum != expected {
             return Err(EngineError::Save(
                 "save file is corrupted (checksum mismatch)".to_string(),
@@ -391,6 +412,7 @@ impl Engine {
             state.last_check = None;
             state.combat = combat;
             state.last_fight = last_fight;
+            state.fight_over = fight_over;
             state.dice = match dice {
                 Some(seed) => Box::new(SeededDice::new(seed)),
                 None => Box::new(SystemDice::new()),
@@ -404,21 +426,29 @@ impl Engine {
         Ok(event)
     }
 
-    /// Start the story and return the first event. While a fight runs,
-    /// the call returns the combat screen again instead of pumping the
-    /// paused knot.
+    /// Start the story and return the first event. While a fight runs, the
+    /// call returns the combat screen again instead of pumping the paused
+    /// knot. A fight that just ended shows its last round once more.
     pub fn start(&mut self) -> Result<Event, EngineError> {
         if self.state.borrow().combat.is_some() {
             return self.combat_event();
+        }
+        if self.state.borrow().fight_over {
+            return self.combat_event_over();
         }
         self.resume()
     }
 
     /// Pick a choice by index and continue. While a fight runs, the index
-    /// picks one action of the combat menu instead.
+    /// picks one action of the combat menu instead. On the last screen of
+    /// a finished fight, any pick hands the story back.
     pub fn choose(&mut self, index: usize) -> Result<Event, EngineError> {
         if self.state.borrow().combat.is_some() {
             return self.combat_choose(index);
+        }
+        if self.state.borrow().fight_over {
+            self.state.borrow_mut().fight_over = false;
+            return self.take_placeholder_and_resume();
         }
         self.story.choose_choice_index(index)?;
         self.resume()
@@ -485,20 +515,91 @@ impl Engine {
         }
     }
 
-    /// The event that follows a resolved round: the fight goes on, or the
-    /// story resumes from the placeholder choice of its knot.
+    /// The event that follows a resolved round: the fight goes on, the
+    /// finished fight shows its last round once, or the story resumes from
+    /// the placeholder choice of its knot.
     fn after_combat(&mut self) -> Result<Event, EngineError> {
         if self.state.borrow().combat.is_some() {
             return self.combat_event();
         }
-        // The fight just ended: the placeholder choice the fight knot
-        // ended with hands the story back, and its body reads the outcome.
+        if self.state.borrow().fight_over {
+            return self.combat_event_over();
+        }
+        self.take_placeholder_and_resume()
+    }
+
+    /// Take the placeholder choice the fight knot ends with, so the story
+    /// resumes with the outcome at hand.
+    fn take_placeholder_and_resume(&mut self) -> Result<Event, EngineError> {
         self.story.choose_choice_index(0).map_err(|error| {
             EngineError::Story(format!(
                 "the fight knot needs a choice after start_combat: {error}"
             ))
         })?;
         self.resume()
+    }
+
+    /// The last screen of a finished fight: the final round and both
+    /// fighters, with an empty menu. The next pick resumes the story.
+    fn combat_event_over(&self) -> Result<Event, EngineError> {
+        let state = self.state.borrow();
+        let fight = state
+            .last_fight
+            .as_ref()
+            .ok_or_else(|| EngineError::Story("no fight has ended".to_string()))?;
+        let enemy = state
+            .rulebook
+            .enemies
+            .get(&fight.enemy_id)
+            .ok_or_else(|| EngineError::Story(format!("unknown enemy `{}`", fight.enemy_id)))?;
+        let hp_resource = state
+            .rulebook
+            .combat
+            .hp_resource
+            .clone()
+            .ok_or_else(|| EngineError::Story("combat has no hp_resource".to_string()))?;
+        let player_hp = state.character.resource(&hp_resource).unwrap_or(0);
+        let player_hp_max = state
+            .character
+            .resource_max(&state.rulebook, &hp_resource)
+            .unwrap_or(0);
+        let player_attack = state
+            .rulebook
+            .combat
+            .attack_ability
+            .as_deref()
+            .and_then(|id| {
+                state
+                    .rulebook
+                    .abilities
+                    .get(id)
+                    .map(|ability| (ability.name.clone(), state.character.ability_level(id)))
+            })
+            .unwrap_or_else(|| ("attack".to_string(), 0));
+        let enemy_attack_line = state
+            .rulebook
+            .abilities
+            .get(&enemy.attack.ability)
+            .map(|ability| (ability.name.clone(), enemy.attack.level))
+            .unwrap_or_else(|| ("attack".to_string(), enemy.attack.level));
+        Ok(Event::Combat {
+            text: fight.text.clone(),
+            dice: dice_from_tags(&fight.tags),
+            enemy: Combatant {
+                name: enemy.name.clone(),
+                hp: fight.hp,
+                hp_max: fight.hp_max,
+                attack: format!("{} +{}", enemy_attack_line.0, enemy_attack_line.1),
+            },
+            player: Combatant {
+                name: "You".to_string(),
+                hp: player_hp,
+                hp_max: player_hp_max,
+                attack: format!("{} +{}", player_attack.0, player_attack.1),
+            },
+            round: fight.log.clone(),
+            actions: Vec::new(),
+        })
     }
 
     /// The combat screen: the paused scene, both fighters, the last round,
@@ -1874,6 +1975,17 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
             if !matches!(event, Event::Combat { .. }) {
                 return (event, steps);
             }
+            // The last screen of the fight waits for one more pick.
+            let over = match &event {
+                Event::Combat { actions, .. } => actions.is_empty(),
+                _ => false,
+            };
+            if over {
+                let event = engine.choose(0).unwrap();
+                if !matches!(event, Event::Combat { .. }) {
+                    return (event, steps);
+                }
+            }
         }
     }
 
@@ -1982,6 +2094,15 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
         // sneak 7 plus the body bonus 1 is 8, and the flee difficulty
         // is 6, so even the lowest pair passes.
         let event = engine.choose(3).unwrap();
+        let Event::Combat { actions, round, .. } = &event else {
+            panic!("the last round of the flight shows")
+        };
+        assert!(actions.is_empty(), "the menu closes when the fight ends");
+        assert!(
+            round.iter().any(|line| line.contains("You slip away.")),
+            "{round:?}"
+        );
+        let event = engine.choose(0).unwrap();
         let Event::Scene { text, .. } = event else {
             panic!("the story resumes after the flight")
         };
@@ -1998,6 +2119,10 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
         // wits 8 plus the mind bonus 0 is 7, and the bribe difficulty
         // is 9, so even the lowest pair passes.
         let event = engine.choose(4).unwrap();
+        let Event::Combat { .. } = &event else {
+            panic!("the last round of the bribe shows")
+        };
+        let event = engine.choose(0).unwrap();
         let Event::Scene { text, .. } = event else {
             panic!("the story resumes after the bribe")
         };
