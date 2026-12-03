@@ -613,13 +613,20 @@ fn draw_page(
             y += height;
         }
     }
-    draw_hover(frame, app, text_area, theme);
+    // The tooltip sizes against the whole column, not the prose area: a
+    // short scene shrinks the prose area to its content, and the empty rows
+    // below are exactly where the tooltip belongs.
+    draw_hover(frame, app, column, theme);
 }
 
 /// The debug tooltip: the raw detail of the hovered record, anchored under
-/// its line, above it when the prose area has no room below, always kept
-/// inside the prose area.
-fn draw_hover(frame: &mut Frame, app: &App, text_area: Rect, theme: &Theme) {
+/// its line, above it when the column has no room below, and stretched over
+/// the larger of the two sides when the detail does not fit whole.
+///
+/// The tooltip draws last, so it may cover the choices. That is what a
+/// floating overlay does, and it leaves as soon as the pointer moves off
+/// the record.
+fn draw_hover(frame: &mut Frame, app: &App, column: Rect, theme: &Theme) {
     let Some(detail) = app.hover_detail() else {
         return;
     };
@@ -638,14 +645,18 @@ fn draw_hover(frame: &mut Frame, app: &App, text_area: Rect, theme: &Theme) {
     if rows.is_empty() {
         return;
     }
-    let height = (rows.len() as u16 + 2).min(text_area.height.max(1));
-    let below = text_area.bottom().saturating_sub(area.bottom());
-    let y = if below >= height {
-        area.bottom()
+    let needed = rows.len() as u16 + 2;
+    let below = column.bottom().saturating_sub(area.bottom());
+    let above = area.y.saturating_sub(column.y);
+    let (y, height) = if below >= needed {
+        (area.bottom(), needed)
+    } else if above >= needed {
+        (area.y.saturating_sub(needed), needed)
+    } else if below >= above {
+        (area.bottom(), below.max(1))
     } else {
-        area.y.saturating_sub(height)
-    }
-    .max(text_area.y);
+        (column.y, above.max(1))
+    };
     let tooltip = Rect {
         x: area.x,
         y,
@@ -717,8 +728,9 @@ fn row_count(count: usize) -> u16 {
 mod tests {
     use super::*;
     use crate::tui::app::tests::{app, app_debug};
-    use crate::tui::app::Action;
+    use crate::tui::app::{Action, Record};
     use oink_core::markup;
+    use oink_ui::reader::{NoticeKind, ReaderNotice};
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Position;
@@ -1237,6 +1249,29 @@ mod tests {
         let buffer = render(&mut quiet, 60, 20);
         let rows = lines_of(&buffer);
         assert!(rows.iter().all(|r| !r.contains("might sense")));
+    }
+
+    #[test]
+    fn a_tooltip_on_a_page_of_one_notice_gets_its_room() {
+        let mut app = app_debug();
+        // A scene with one notice and no prose: the prose area shrinks to
+        // one row, and the tooltip must still show its whole detail.
+        app.page.paragraphs.clear();
+        app.page.choices.clear();
+        app.page.records = vec![Record::Notice {
+            notice: ReaderNotice {
+                kind: NoticeKind::Gain,
+                text: "Added to inventory: Brass Key".to_string(),
+            },
+            detail: "item added: key".to_string(),
+        }];
+        app.hovered = Some(0);
+        let buffer = render(&mut app, 60, 20);
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter().any(|r| r.contains("item added: key")),
+            "the tooltip draws its text below the one-row scene: {rows:?}"
+        );
     }
 
     #[test]
