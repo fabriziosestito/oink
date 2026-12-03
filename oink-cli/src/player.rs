@@ -167,24 +167,28 @@ pub fn run(
                 };
                 event = engine.choose(pick)?;
             }
-            Event::Combat {
-                text,
-                enemy,
-                player,
-                round,
-                actions,
-                ..
-            } => {
+            Event::Combat { .. } => {
+                let Event::Combat {
+                    ref text,
+                    ref enemy,
+                    ref player,
+                    ref round,
+                    ref actions,
+                    ..
+                } = event
+                else {
+                    unreachable!("the arm matched a combat event")
+                };
                 print_scene(
                     out,
-                    &text,
+                    text,
                     &checks,
                     &changes,
                     &details.rulebook,
                     details.debug,
                     details.width,
                 )?;
-                print_combat(out, &player, &enemy, &round, details.width)?;
+                print_combat(out, player, enemy, round, details.width)?;
                 if actions.is_empty() {
                     // The fight just ended: the last round shows once, and
                     // the story continues without another prompt.
@@ -198,9 +202,16 @@ pub fn run(
                 let Some(pick) = input.pick(labels.len(), out)? else {
                     return Ok(());
                 };
-                event = match actions[pick] {
+                let next = match actions[pick] {
                     CombatAction::UseItem => {
                         let items = engine.combat_item_ids();
+                        if items.is_empty() {
+                            // No consumable to use: back to the menu
+                            // without spending the round.
+                            writeln!(out, "Nothing to use.")?;
+                            writeln!(out)?;
+                            continue;
+                        }
                         let names = |id: &str| {
                             engine
                                 .data
@@ -218,6 +229,11 @@ pub fn run(
                     }
                     CombatAction::Special => {
                         let spells = engine.combat_spell_ids();
+                        if spells.is_empty() {
+                            writeln!(out, "No spells.")?;
+                            writeln!(out)?;
+                            continue;
+                        }
                         let names = |id: &str| {
                             engine
                                 .data
@@ -235,6 +251,7 @@ pub fn run(
                     }
                     _ => engine.choose(pick)?,
                 };
+                event = next;
             }
         }
     }

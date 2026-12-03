@@ -785,14 +785,15 @@ impl App {
     }
 
     /// Apply the highlighted entry of the open pick list. The call
-    /// resolves a round, and a standing enemy answers.
+    /// resolves a round, and a standing enemy answers. A failed pick, for
+    /// example a spell the balance cannot pay, keeps the list open with a
+    /// notice.
     fn combat_pick_confirm(&mut self, kind: PickKind) -> Result<(), EngineError> {
         let id = self
             .combat_pick
             .as_ref()
             .and_then(|list| list.entries.get(self.pick_selection))
             .map(|entry| entry.id.clone());
-        self.combat_pick = None;
         let Some(id) = id else {
             return Ok(());
         };
@@ -801,10 +802,10 @@ impl App {
             PickKind::Spell => self.engine.combat_cast_spell(&id),
         };
         match result {
+            // A resolved round redraws the fight, and `show()` closes the
+            // list.
             Ok(event) => self.show(event),
             Err(error) => {
-                // The pick failed: the fight stays where it was, and the
-                // notice explains why.
                 self.notice = Some(error.to_string());
             }
         }
@@ -2630,8 +2631,19 @@ items:
     consumable: true
     effects:
       resources: { health: 5 }
+  cleaver:
+    name: Cleaver
+    effects:
+      damage: 2
 resources:
   health: { name: Health, min: 0, max: 12 }
+  focus: { name: Focus, min: 0, max: 2 }
+spells:
+  zap:
+    name: Zap
+    ability: might
+    cost: { resource: focus, amount: 2 }
+    check: { difficulty: 20 }
 combat:
   hp_resource: health
   attack_ability: might
@@ -2646,8 +2658,8 @@ enemies:
     damage: 2
 starting_character:
   abilities: { might: 1 }
-  inventory: [salve]
-  resources: { health: 12 }
+  inventory: [salve, cleaver]
+  resources: { health: 12, focus: 0 }
 "#;
 
     const COMBAT_STORY: &str = r#"
@@ -2724,6 +2736,7 @@ An orc blocks the path.
         app.update(Action::Pick(1)).unwrap();
         assert_eq!(app.screen, Screen::CombatPick(PickKind::Item));
         let list = app.combat_pick.as_ref().expect("the pick list is open");
+        // Only consumables are usable in combat, so the cleaver stays out.
         assert_eq!(list.entries.len(), 1);
         assert_eq!(list.entries[0].name, "Salve");
 
@@ -2734,6 +2747,31 @@ An orc blocks the path.
             !app.engine.character().has_item("salve"),
             "the salve was spent"
         );
+    }
+
+    #[test]
+    fn a_failed_spell_pick_keeps_the_list_open() {
+        let mut app = combat_app();
+        // Zap costs 2 Focus and the sheet starts without any.
+        app.update(Action::Pick(2)).unwrap();
+        assert_eq!(app.screen, Screen::CombatPick(PickKind::Spell));
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(
+            app.screen,
+            Screen::CombatPick(PickKind::Spell),
+            "the list stays open after the failure"
+        );
+        assert!(
+            app.combat_pick
+                .as_ref()
+                .is_some_and(|list| list.kind == PickKind::Spell),
+            "the pick list survives"
+        );
+        assert!(app.notice.is_some(), "the notice explains the failure");
+
+        app.update(Action::Close).unwrap();
+        assert_eq!(app.screen, Screen::Combat);
+        assert!(app.combat_pick.is_none());
     }
 
     #[test]
