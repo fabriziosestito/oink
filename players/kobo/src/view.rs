@@ -291,7 +291,10 @@ impl App {
             })
             .collect();
         if !tiles.is_empty() {
-            builder = builder.picture_tiles(TileShape::Card, tiles);
+            // Square rather than Card: only the card shape draws an ink
+            // outline, and the face photo leaves most of a cell empty, so the
+            // outline would read as an empty box around every die.
+            builder = builder.picture_tiles(TileShape::Square, tiles);
         }
         if total_pages > 1 {
             builder = builder
