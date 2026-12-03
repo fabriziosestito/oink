@@ -300,6 +300,60 @@ Errors include `UnknownSpell`, `UnknownDifficulty`, `UnknownResource`,
 dice sequence unchanged. Resolved casts pay even on failure.
 Direct Rust callers receive notices in `changes`; the engine binding queues them.
 
+## Combat
+
+The combat state machine lives in `oink-core/src/combat.rs`. The engine
+exposes a running fight through `Event::Combat` and routes picks to it:
+
+```rust
+impl Engine {
+    /// While a fight runs, the index picks one action of the menu.
+    pub fn choose(&mut self, index: usize) -> Result<Event, EngineError>;
+
+    /// The pick actions resolve one round each.
+    pub fn combat_use_item(&mut self, id: &str) -> Result<Event, EngineError>;
+    pub fn combat_cast_spell(&mut self, id: &str) -> Result<Event, EngineError>;
+
+    /// The pick targets the fight offers.
+    pub fn combat_item_ids(&self) -> Vec<String>;
+    pub fn combat_spell_ids(&self) -> Vec<String>;
+}
+
+pub enum CombatAction {
+    Attack,
+    UseItem,
+    Special,
+    Flee,
+    Bribe,
+}
+
+impl CombatAction {
+    /// The label a player draws on the action menu.
+    pub fn label(self) -> &'static str;
+}
+
+/// The view of one fighter, for the two-column combat screen.
+pub struct Combatant {
+    pub name: String,
+    pub hp: i32,
+    pub hp_max: i32,
+    pub attack: String,
+}
+
+/// The engine state of one fight: the enemy id, the hit points, the round,
+/// the round log, the action menu, and the scene the story had read when
+/// the fight paused it. It joins save version 3.
+pub struct Fight {
+    /* fields omitted */
+}
+```
+
+While a fight runs, `Event::Combat` replaces `Event::Scene`. Its `actions`
+list is the menu in order, and an `Event::Combat` with an empty `actions` list
+is the last screen of a finished fight: the next pick resumes the story. The
+outcomes are `won`, `lost`, `fled`, and `bribed`, read through the
+`combat_outcome()` binding.
+
 ## UI config
 
 `oink-ui` reads the `ui` block of `config.yaml` and owns the shared reader

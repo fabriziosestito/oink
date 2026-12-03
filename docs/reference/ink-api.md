@@ -301,6 +301,60 @@ VAR result = ""
 This example uses the sample spell, whose cost is 2 Focus with a minimum of 0.
 The story owns all spell consequences beyond the resource cost.
 
+## Combat
+
+A fight opens with `start_combat(enemy)` in a knot tagged `# mode: combat`.
+The knot must end with one placeholder choice, such as `* [Fight]`: the engine
+pauses the story there, runs the rounds through its own action menu, and takes
+that choice when the fight ends, so the outcome branches in the choice body
+read the final result.
+
+| Function | Return value | Behavior |
+| --- | --- | --- |
+| `start_combat(enemy)` | none | Opens the fight and pauses the story until it ends |
+| `combat_outcome()` | string | `won`, `lost`, `fled`, or `bribed` after a fight; empty before any fight has ended |
+| `enemy_hp()` | integer | Enemy hit points left, of the running or the last fight |
+
+The action menu is the engine's: attack, use item, special (a spell), flee,
+and bribe, with flee and bribe only when the enemy allows them. The menu
+resolves one round per pick, and a standing enemy answers with its own attack.
+A lost fight does not end the story: the story decides what a defeat means.
+
+```ink
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+-> bridge
+
+=== bridge ===
+# mode: combat
+# dice: overlay
+An orc holds the bridge.
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "won":
+        The orc falls. -> across
+    - else:
+        { combat_outcome() == "lost":
+            The bridge takes you. -> END
+        - else:
+            { combat_outcome() == "fled":
+                You slip past. -> across
+            - else:
+                The orc takes your coin. -> across
+            }
+        }
+    }
+}
+
+=== across ===
++ [Walk on]
+    -> END
+```
+
+The placeholder choice never shows in the player: the engine replaces the menu
+with the combat actions while the fight runs. Note that bladeink needs nested
+conditionals, as the demo story shows.
+
 ## Emphasis in prose
 
 Ink has no inline formatting. oink reads a small markup in story text and in
