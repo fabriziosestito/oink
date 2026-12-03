@@ -164,6 +164,29 @@ transcript prints it under the compact line with `oink run --debug`, and the
 full-screen player shows it in a tooltip on hover. A graphical UI can instead
 draw each die and format each breakdown entry separately.
 
+## Combat attacks
+
+A fight resolves each attack through the same check machinery. The player
+attacks with `combat.attack_ability` against the enemy `defense`. The enemy
+attacks with its own `attack` ability against `combat.player_defense`. On a
+success the defender loses hit points: the attacker `damage`, plus the degrees
+of success times `combat.damage_per_degree`. The player weapon damage is the
+largest `effects.damage` of the carried items, so unarmed is the degrees alone.
+
+```text
+player attack: Checks::active(attack_ability, enemy.defense)
+enemy attack:  Checks::active(enemy.attack.ability, player_defense)
+damage:        damage + max(0, degrees) * damage_per_degree
+```
+
+One round is one player action and one enemy answer. The actions are attack,
+use item, special, flee, and bribe; flee and bribe are checks against the
+rules the rulebook names, and each enemy decides whether they exist. A hit
+applies the enemy `on_hit` conditions to the player. Hit points are resources:
+the player HP is `combat.hp_resource`, and a hit can take the balance to the
+resource floor. Every attack roll lands in the `CheckRecord` queue, so the
+dice overlay and the debug details keep working inside a fight.
+
 The reading page shows reader feedback, not diagnostics. A passive check has
 one compact line, such as `Logic check: passed (7 vs 5)`, with the ability
 name from the rulebook and the score against the difficulty. Item, perk,

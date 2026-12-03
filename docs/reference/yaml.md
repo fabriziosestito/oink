@@ -179,11 +179,12 @@ condition expires or when a scene ends.
 ## Items
 
 Items accept `name`, `description`, `image`, `tags`, `modifiers`, a
-nonnegative integer `weight` (default 0), `consumable` (default false), and
-`applies_conditions`. Each condition in `applies_conditions` must exist in the
-rulebook. `image` is a picture file, relative to the bundle directory. It can
-be a PNG, a PGM, or a PPM. A player that draws pictures shows it on the item
-detail page. A missing or unreadable file draws no picture.
+nonnegative integer `weight` (default 0), `consumable` (default false),
+`applies_conditions`, and `effects`. Each condition in `applies_conditions`
+must exist in the rulebook. `image` is a picture file, relative to the bundle
+directory. It can be a PNG, a PGM, or a PPM. A player that draws pictures
+shows it on the item detail page. A missing or unreadable file draws no
+picture.
 
 ```yaml
 items:
@@ -199,6 +200,15 @@ items:
     name: Calming Tea
     consumable: true
     applies_conditions: [calm]
+  healing_potion:
+    name: Healing Potion
+    consumable: true
+    effects:
+      resources: { health: 3 }
+  rusty_cleaver:
+    name: Rusty Cleaver
+    effects:
+      damage: 2
 conditions:
   calm:
     name: Calm
@@ -208,9 +218,23 @@ conditions:
 Inventory stores item IDs with a count for each one. Repeated additions form a
 stack. It has no equipment slots. Carried items supply modifiers and tags.
 Weight is metadata; the engine does not enforce a carrying limit.
-`use_item()` applies conditions and consumes one owned unit of a consumable.
-It returns true when it consumed a unit. An absent item or a non-consumable
-is left unchanged and returns false. `remove_item()` drops the whole stack.
+`use_item()` applies the `effects.resources` amounts and the conditions, and
+consumes one owned unit of a consumable. A positive resource amount restores
+the resource, a negative amount spends it. It returns true when it consumed a
+unit. An absent item or a non-consumable is left unchanged and returns false.
+`remove_item()` drops the whole stack. In combat, the largest `effects.damage`
+of the carried items is the player weapon damage.
+
+### Effects
+
+`effects` is the shared block of items and spells. It accepts `resources` (a
+map of resource ID to amount; positive restores, negative spends), a
+nonnegative integer `damage`, and a `conditions` list. Every resource and
+condition must exist in the rulebook. For an item the effects apply when the
+item is used, in and out of combat. For a spell they apply when the spell
+check lands in combat: `damage` hits the enemy, `conditions` apply to the
+enemy sheet, and the resource amounts apply to the caster together with the
+spell cost.
 
 ## Tags and grants
 
@@ -283,6 +307,47 @@ spells:
     cost: { resource: focus, amount: 2 }
     check: { difficulty: medium, tags: [physical] }
 ```
+
+## Enemies and combat
+
+The optional `combat` block describes the player side of every fight, and the
+optional `enemies` section defines one entry per enemy. A rulebook without
+enemies needs neither: fights only exist when a story calls `start_combat()`.
+When enemies exist, `combat` requires `hp_resource`, `attack_ability`, and
+`player_defense`.
+
+```yaml
+combat:
+  hp_resource: health        # the resource that acts as player hit points
+  attack_ability: endurance  # the ability the player attacks with
+  player_defense: 12         # difficulty of the enemy attack check
+  damage_per_degree: 1       # extra damage per degree of success
+  flee: { ability: endurance, difficulty: 8 }
+
+enemies:
+  orc:
+    name: Orc
+    description: It holds the bridge and wants a toll.
+    hp: 4
+    attack: { ability: endurance, level: 2 }
+    defense: 7
+    damage: 2
+    on_hit: [shaken]
+    image: art/orc.png
+    actions:
+      flee: true
+      bribe: { ability: empathy, difficulty: 12 }
+```
+
+`hp` must be positive. `attack.ability` must exist in the rulebook. Every
+condition in `on_hit` applies to the player when the enemy hits. An enemy with
+`actions.flee: true` needs the `combat.flee` rule; an enemy with a `bribe`
+rule needs its ability and difficulty (an integer or a name from
+`difficulties`). A rulebook that carries enemies but misses one of the three
+`combat` fields fails to load with a clear error.
+
+See the checks reference for the attack resolution and the Ink reference for
+the fight knot pattern.
 
 ## Character creation
 
