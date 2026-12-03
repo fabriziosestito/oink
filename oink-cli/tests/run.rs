@@ -160,6 +160,33 @@ fn the_debug_walk_reaches_the_same_ending() {
 }
 
 #[test]
+fn the_demo_fight_crosses_the_bridge() {
+    let example = example();
+    let output = oink(&[
+        "run",
+        example.to_str().unwrap(),
+        "--seed",
+        "7",
+        "--choices",
+        "1,1,1,1,1,1,1,1",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stderr.is_empty(), "{stderr}");
+    // The combat screen shows both columns, the round resolves, and the
+    // story resumes through the placeholder choice.
+    assert!(stdout.contains("[combat] You 12/12"), "{stdout}");
+    assert!(stdout.contains("vs Orc 4/4"), "{stdout}");
+    assert!(stdout.contains("You hit the Orc for"), "{stdout}");
+    assert!(stdout.contains("The orc drops its cleaver"), "{stdout}");
+    assert!(stdout.trim_end().ends_with(THE_END), "{stdout}");
+}
+
+#[test]
 fn the_demo_images_load() {
     let example = example();
     for path in [

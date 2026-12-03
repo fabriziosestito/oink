@@ -175,11 +175,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         ],
         Screen::End => &["Enter close", "Enter"],
         Screen::Dice => &["any key or click · q quit", "any key · q", "q"],
-        Screen::Combat => &[
+        Screen::Combat if app.menu_open() => &[
             "1-9 action · ↑↓ move · Enter choose · q quit",
             "1-9 · ↑↓ · Enter · q",
             "q",
         ],
+        Screen::Combat => &["Enter continue · q quit", "Enter · q", "q"],
         Screen::CombatPick(_) => &[
             "↑↓ select · Enter use · Backspace back · q quit",
             "↑↓ · Enter · Backspace · q",

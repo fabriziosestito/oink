@@ -185,6 +185,12 @@ pub fn run(
                     details.width,
                 )?;
                 print_combat(out, &player, &enemy, &round, details.width)?;
+                if actions.is_empty() {
+                    // The fight just ended: the last round shows once, and
+                    // the story continues without another prompt.
+                    event = engine.choose(0)?;
+                    continue;
+                }
                 let labels: Vec<String> = actions
                     .iter()
                     .map(|action| action.label().to_string())
