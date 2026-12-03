@@ -240,15 +240,26 @@ impl Scene {
                 ending: true,
                 ..Self::default()
             },
-            // A running fight draws its own screen; the shared scene keeps
-            // only the paused prose, so a player that has no combat screen
-            // yet still shows what the knot had read.
-            Event::Combat { text, .. } => Self {
+            // A running fight draws its own screen in players that have
+            // one. The shared scene keeps the paused prose and maps the
+            // action menu to plain choices in the same order, so a player
+            // without a combat screen still plays the fight with
+            // `Engine::choose(index)`. An empty menu is the last screen of
+            // the fight, and its one choice hands the story back.
+            Event::Combat { text, actions, .. } => Self {
                 paragraphs: text
                     .iter()
                     .map(|paragraph| markup::parse(paragraph))
                     .collect(),
                 checks,
+                choices: if actions.is_empty() {
+                    vec![markup::parse("continue")]
+                } else {
+                    actions
+                        .iter()
+                        .map(|action| markup::parse(action.label()))
+                        .collect()
+                },
                 ..Self::default()
             },
         }
