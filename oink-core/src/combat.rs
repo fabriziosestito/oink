@@ -433,13 +433,15 @@ fn cast_spell(
 }
 
 /// End the fight with one outcome. The engine moves the fight to the
-/// last-fight slot and lets the story resume.
+/// last-fight slot and shows its last round once before the story
+/// resumes.
 fn finish(state: &mut RuleState, outcome: &str) {
     let Some(mut fight) = state.combat.take() else {
         return;
     };
     fight.outcome = Some(outcome.to_string());
     state.last_fight = Some(fight);
+    state.fight_over = true;
 }
 
 /// One ended fight, for the outcome queries.
