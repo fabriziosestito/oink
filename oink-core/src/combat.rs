@@ -408,7 +408,9 @@ fn cast_spell(
     // restore, negative ones spend.
     for (resource, amount) in &spell.effects.resources {
         let changes = if *amount >= 0 {
-            state.character.restore_resource(rulebook, resource, *amount)
+            state
+                .character
+                .restore_resource(rulebook, resource, *amount)
         } else {
             state.character.spend_resource(rulebook, resource, -*amount)
         };
