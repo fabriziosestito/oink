@@ -16,7 +16,7 @@ use crate::picture::{Art, Picture};
 use crate::wrap;
 use oink_bundle::THE_END;
 
-use super::app::{App, Screen, Side, Status};
+use super::app::{App, PickKind, Screen, Side, Status};
 use super::dice::{self, DiceArt};
 use super::text;
 use super::theme::Theme;
@@ -45,6 +45,8 @@ pub fn draw(
         app.item_areas.clear();
         app.button_areas.clear();
         app.record_areas.clear();
+        app.combat_areas.clear();
+        app.pick_areas.clear();
         app.hovered = None;
         frame.render_widget(Paragraph::new("Window too small").style(theme.hint), area);
         return;
@@ -71,6 +73,12 @@ pub fn draw(
             .dice_check()
             .map(|check| format!("{} check", check.ability))
             .unwrap_or_default(),
+        Screen::Combat => app
+            .combat
+            .as_ref()
+            .map(|view| view.enemy.name.clone())
+            .unwrap_or_else(|| "Combat".to_string()),
+        Screen::CombatPick(kind) => kind.title().to_string(),
         Screen::Page | Screen::End => app.title.clone(),
     };
     draw_header(frame, header, &title, app, theme);
@@ -81,6 +89,8 @@ pub fn draw(
         Screen::Menu => draw_menu(frame, column, app, theme),
         Screen::Item => draw_item(frame, column, app, theme, image),
         Screen::Dice => draw_dice(frame, column, app, theme, dice),
+        Screen::Combat => draw_combat(frame, column, app, theme),
+        Screen::CombatPick(kind) => draw_combat_pick(frame, column, app, theme, kind),
         Screen::Page | Screen::End => draw_page(frame, column, body, app, theme, portrait, image),
     }
     if footer_height > 0 {
@@ -165,6 +175,17 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         ],
         Screen::End => &["Enter close", "Enter"],
         Screen::Dice => &["any key or click · q quit", "any key · q", "q"],
+        Screen::Combat => &[
+            "1-9 action · ↑↓ move · Enter choose · q quit",
+            "1-9 · ↑↓ · Enter · q",
+            "q",
+        ],
+        Screen::CombatPick(_) => &[
+            "↑↓ select · Enter use · Backspace back · q quit",
+            "↑↓ · Enter · Backspace · q",
+            "Backspace · q",
+            "q",
+        ],
     };
     let buttons = app.bottom_buttons();
     let areas = draw_bar(frame, bar, &app.bottom_status, &buttons, hints, theme);
@@ -399,6 +420,154 @@ fn draw_menu(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
         };
         frame.render_widget(Paragraph::new(app.menu_label(*row)).style(style), area);
         app.menu_areas.push((index, area));
+    }
+}
+
+/// A running fight: the paused scene prose, the two fighter columns, the
+/// round log, and the numbered action menu at the bottom. The highlighted
+/// action draws inverted, and every row records its click target.
+fn draw_combat(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
+    let Some(view) = app.combat.as_ref() else {
+        return;
+    };
+    let width = column.width as usize;
+    let action_rows = view.actions.len() as u16 + 1;
+    let [prose, status, log, actions] = Layout::vertical([
+        Constraint::Min(2),
+        Constraint::Length(3),
+        Constraint::Min(2),
+        Constraint::Length(action_rows),
+    ])
+    .areas(column);
+
+    // The prose the knot had read before the fight paused it.
+    let mut prose_lines: Vec<Line> = Vec::new();
+    for paragraph in &view.paragraphs {
+        let plain: String = paragraph.iter().map(|run| run.text.as_str()).collect();
+        for line in wrap::wrap_plain(&plain, width) {
+            prose_lines.push(Line::styled(line, theme.hint));
+        }
+        prose_lines.push(Line::default());
+    }
+    frame.render_widget(Paragraph::new(Text::from(prose_lines)), prose);
+
+    // The two columns: the player on the left, the enemy on the right.
+    let [left, right] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(status);
+    frame.render_widget(
+        Paragraph::new(Text::from(vec![
+            Line::styled(
+                format!(
+                    "{}  {}/{}",
+                    view.player.name, view.player.hp, view.player.hp_max
+                ),
+                theme.title,
+            ),
+            Line::styled(view.player.attack.clone(), theme.check),
+        ])),
+        left,
+    );
+    frame.render_widget(
+        Paragraph::new(Text::from(vec![
+            Line::styled(
+                format!(
+                    "{}  {}/{}",
+                    view.enemy.name, view.enemy.hp, view.enemy.hp_max
+                ),
+                theme.title,
+            ),
+            Line::styled(view.enemy.attack.clone(), theme.check),
+        ])),
+        right,
+    );
+
+    // The lines of the last round, with the tail when they do not fit.
+    let mut log_lines: Vec<Line> = Vec::new();
+    for line in &view.round {
+        for wrapped in wrap::wrap_plain(line, width) {
+            log_lines.push(Line::styled(wrapped, theme.note));
+        }
+    }
+    let skip = log_lines.len().saturating_sub(log.height as usize);
+    let log_lines = log_lines.split_off(skip.min(log_lines.len()));
+    frame.render_widget(Paragraph::new(Text::from(log_lines)), log);
+
+    // The action menu.
+    app.combat_areas.clear();
+    for ((index, action), y) in view.actions.iter().enumerate().zip(actions.y..) {
+        if y >= actions.bottom() {
+            break;
+        }
+        let area = Rect {
+            x: column.x,
+            y,
+            width: column.width,
+            height: 1,
+        };
+        let style = if index == app.selected {
+            theme.choice_selected
+        } else {
+            theme.choice
+        };
+        frame.render_widget(
+            Paragraph::new(format!("{}. {}", index + 1, action.label())).style(style),
+            area,
+        );
+        app.combat_areas.push(area);
+    }
+}
+
+/// The pick list of a fight: one row per item or spell, with the selected
+/// row inverted. Every row records its click target.
+fn draw_combat_pick(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme, kind: PickKind) {
+    let Some(list) = app.combat_pick.as_ref() else {
+        return;
+    };
+    app.pick_areas.clear();
+    if list.entries.is_empty() {
+        let empty = match kind {
+            PickKind::Item => "Nothing to use.",
+            PickKind::Spell => "No spells.",
+        };
+        frame.render_widget(
+            Paragraph::new(empty).style(theme.hint),
+            Rect {
+                height: 1,
+                ..column
+            },
+        );
+        return;
+    }
+    let visible = column.height as usize;
+    let first = if app.pick_selection < visible {
+        0
+    } else {
+        app.pick_selection + 1 - visible
+    };
+    for ((index, entry), y) in list
+        .entries
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(visible)
+        .zip(column.y..)
+    {
+        if y >= column.bottom() {
+            break;
+        }
+        let area = Rect {
+            x: column.x,
+            y,
+            width: column.width,
+            height: 1,
+        };
+        let style = if index == app.pick_selection {
+            theme.choice_selected
+        } else {
+            theme.choice
+        };
+        frame.render_widget(Paragraph::new(entry.name.clone()).style(style), area);
+        app.pick_areas.push((entry.id.clone(), area));
     }
 }
 
