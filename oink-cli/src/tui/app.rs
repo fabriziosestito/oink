@@ -539,8 +539,8 @@ impl App {
                 }
             }
             Screen::Combat => match action {
-                Action::Up => self.selected = self.selected.saturating_sub(1),
-                Action::Down => {
+                Action::Up if self.menu_open() => self.selected = self.selected.saturating_sub(1),
+                Action::Down if self.menu_open() => {
                     let last = self
                         .combat
                         .as_ref()
@@ -555,6 +555,9 @@ impl App {
                         self.combat_choose(index)?;
                     } else if let Some(view) = self.button_at(position) {
                         self.open_panel(view);
+                    } else if !self.menu_open() {
+                        // The fight is over: any click hands the story back.
+                        self.combat_choose(0)?;
                     }
                 }
                 Action::Hover(position) => {
@@ -603,10 +606,10 @@ impl App {
                         }
                     }
                     Action::Close => {
-                    self.combat_pick = None;
-                    self.pick_areas.clear();
-                    self.screen = Screen::Combat;
-                }
+                        self.combat_pick = None;
+                        self.pick_areas.clear();
+                        self.screen = Screen::Combat;
+                    }
                     Action::Open(view) => self.open_panel(view),
                     _ => {}
                 }
@@ -692,6 +695,14 @@ impl App {
             .position(|area| area.contains(position))
     }
 
+    /// True while the fight still offers an action menu.
+    pub(crate) fn menu_open(&self) -> bool {
+        self.combat
+            .as_ref()
+            .map(|view| !view.actions.is_empty())
+            .unwrap_or(false)
+    }
+
     /// The pick entry the pointer rests on.
     fn pick_at(&self, position: Position) -> Option<String> {
         self.pick_areas
@@ -704,11 +715,16 @@ impl App {
     /// others resolve a round right away. A failed action, for example a
     /// spell the balance cannot pay, stays in the fight with a notice.
     fn combat_choose(&mut self, index: usize) -> Result<(), EngineError> {
-        let Some(action) = self
-            .combat
-            .as_ref()
-            .and_then(|view| view.actions.get(index).copied())
-        else {
+        let Some(view) = self.combat.as_ref() else {
+            return Ok(());
+        };
+        if view.actions.is_empty() {
+            // The last screen of the fight: any pick hands the story back.
+            let event = self.engine.choose(0)?;
+            self.show(event);
+            return Ok(());
+        }
+        let Some(action) = view.actions.get(index).copied() else {
             return Ok(());
         };
         match action {
@@ -2672,7 +2688,11 @@ An orc blocks the path.
         assert_eq!(view.enemy.hp_max, 6);
         assert_eq!(
             view.actions,
-            vec![CombatAction::Attack, CombatAction::UseItem, CombatAction::Special]
+            vec![
+                CombatAction::Attack,
+                CombatAction::UseItem,
+                CombatAction::Special
+            ]
         );
         assert!(view
             .paragraphs
@@ -2710,7 +2730,10 @@ An orc blocks the path.
         app.update(Action::Confirm).unwrap();
         assert_eq!(app.screen, Screen::Combat, "the fight continues");
         assert!(app.combat_pick.is_none());
-        assert!(!app.engine.character().has_item("salve"), "the salve was spent");
+        assert!(
+            !app.engine.character().has_item("salve"),
+            "the salve was spent"
+        );
     }
 
     #[test]
@@ -2733,6 +2756,9 @@ An orc blocks the path.
         app.update(Action::Down).unwrap();
         assert_eq!(app.selected, 2);
         app.update(Action::Down).unwrap();
-        assert_eq!(app.selected, 2, "the menu does not scroll past its last row");
+        assert_eq!(
+            app.selected, 2,
+            "the menu does not scroll past its last row"
+        );
     }
 }
