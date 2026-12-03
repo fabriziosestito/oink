@@ -19,12 +19,13 @@ pub use dice::{parse_notation, Dice, DicePoolError, SeededDice, SystemDice};
 pub use loader::{LoadError, Loaded};
 pub use model::Outcome;
 pub use model::{
-    Ability, BonusTable, BonusThreshold, CharacterCreation, Characteristic, CharacteristicBonus,
-    Condition, Cost, CreationBase, CreationCosts, CreationMode, CreationPools, CreationPreset,
-    CreationValidation, Degrees, DiceConfig, DicePool, DiceProfile, Die, DifficultyRef,
-    DirectMarker, Direction, Environment, Item, Keep, LevelInterval, LevelPoints, LevelRewards,
-    LevelThreshold, Levelling, MaxFromEntry, MaxFromMode, MaxFromThreshold, Modifiers, OutcomeRule,
-    Perk, Prerequisite, Requirement, Resource, Rulebook, Spell, SpellCheck, StartingCharacter, Tag,
+    Ability, BonusTable, BonusThreshold, BribeRule, CharacterCreation, Characteristic,
+    CharacteristicBonus, CombatConfig, Condition, Cost, CreationBase, CreationCosts, CreationMode,
+    CreationPools, CreationPreset, CreationValidation, Degrees, DiceConfig, DicePool, DiceProfile,
+    Die, DifficultyRef, DirectMarker, Direction, Effects, Enemy, EnemyActions, EnemyAttack,
+    Environment, FleeRule, Item, Keep, LevelInterval, LevelPoints, LevelRewards, LevelThreshold,
+    Levelling, MaxFromEntry, MaxFromMode, MaxFromThreshold, Modifiers, OutcomeRule, Perk,
+    Prerequisite, Requirement, Resource, Rulebook, Spell, SpellCheck, StartingCharacter, Tag,
     TagGrants,
 };
 pub use modifiers::{Breakdown, BreakdownEntry};
@@ -1218,6 +1219,283 @@ starting_character:
             let yaml = format!(
                 "perks:\n  juggernaut:\n    name: Juggernaut\nprerequisites:\n  {section}\n"
             );
+            let error = Rulebook::load(&yaml).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    const COMBAT_FIXTURE: &str = r#"
+characteristics:
+  physique: { name: Physique, min: 1, max: 10, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+  motorics: { name: Motorics, min: 1, max: 10, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+abilities:
+  endurance: { name: Endurance, characteristic: physique }
+  stealth: { name: Stealth, characteristic: motorics }
+conditions:
+  shaken: { name: Shaken }
+resources:
+  health: { name: Health, min: 0, max: 12 }
+combat:
+  hp_resource: health
+  attack_ability: endurance
+  player_defense: 10
+  flee: { ability: stealth, difficulty: 8 }
+enemies:
+  orc:
+    name: Orc
+    description: A mountain orc, heavy and slow.
+    hp: 20
+    attack: { ability: endurance, level: 3 }
+    defense: 10
+    damage: 2
+    on_hit: [shaken]
+    image: art/orc.png
+    actions:
+      flee: true
+      bribe: { ability: stealth, difficulty: 12 }
+"#;
+
+    fn combat_fixture() -> Rulebook {
+        Rulebook::load(COMBAT_FIXTURE)
+            .expect("combat fixture loads")
+            .rulebook
+    }
+
+    #[test]
+    fn enemy_and_combat_config_load() {
+        let rulebook = combat_fixture();
+        assert!(rulebook.combat.hp_resource == Some("health".to_string()));
+        assert_eq!(rulebook.combat.player_defense, Some(10));
+        assert_eq!(rulebook.combat.damage_per_degree, 1);
+        let flee = rulebook.combat.flee.expect("flee is set");
+        assert_eq!(flee.ability, "stealth");
+        assert_eq!(flee.difficulty, DifficultyRef::Value(8));
+
+        let orc = &rulebook.enemies["orc"];
+        assert_eq!(orc.name, "Orc");
+        assert_eq!(orc.hp, 20);
+        assert_eq!(orc.attack.ability, "endurance");
+        assert_eq!(orc.attack.level, 3);
+        assert_eq!(orc.defense, 10);
+        assert_eq!(orc.damage, 2);
+        assert_eq!(orc.on_hit, vec!["shaken".to_string()]);
+        assert!(orc.actions.flee);
+        let bribe = orc.actions.bribe.as_ref().expect("bribe is set");
+        assert_eq!(bribe.ability, "stealth");
+        assert_eq!(bribe.difficulty, DifficultyRef::Value(12));
+    }
+
+    #[test]
+    fn a_rulebook_without_combat_keeps_the_defaults() {
+        let rulebook = fixture();
+        assert_eq!(rulebook.combat.damage_per_degree, 1);
+        assert!(rulebook.combat.hp_resource.is_none());
+        assert!(rulebook.combat.flee.is_none());
+        assert!(rulebook.enemies.is_empty());
+    }
+
+    #[test]
+    fn from_enemy_builds_the_attack_sheet() {
+        let rulebook = combat_fixture();
+        let orc = &rulebook.enemies["orc"];
+        let enemy = Character::from_enemy(&rulebook, orc);
+        assert_eq!(enemy.ability_level("endurance"), 3);
+        assert_eq!(enemy.characteristic("physique"), Some(5));
+        assert!(!enemy.has_item("anything"));
+        assert!(enemy.perk_ids().next().is_none());
+    }
+
+    #[test]
+    fn enemy_attack_check_uses_the_enemy_sheet() {
+        let rulebook = combat_fixture();
+        let orc = &rulebook.enemies["orc"];
+        let enemy = Character::from_enemy(&rulebook, orc);
+        let checks = Checks::new(&rulebook, &enemy);
+        // endurance level 3, physique bonus 0, so contribution 3.
+        // Difficulty 10: dice 4+4 gives score 11, a success.
+        let mut dice = ScriptedDice::new(&[4, 4]);
+        let result = checks
+            .active(&mut dice, &CheckRequest::new("endurance", 10))
+            .unwrap();
+        assert_eq!(result.score, 11);
+        assert_eq!(result.outcome, Outcome::Success);
+
+        let mut dice = ScriptedDice::new(&[3, 3]);
+        let result = checks
+            .active(&mut dice, &CheckRequest::new("endurance", 10))
+            .unwrap();
+        assert_eq!(result.outcome, Outcome::Failure);
+    }
+
+    const EFFECTS_FIXTURE: &str = r#"
+characteristics:
+  physique: { name: Physique, min: 1, max: 10, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+abilities:
+  endurance: { name: Endurance, characteristic: physique }
+conditions:
+  refreshed: { name: Refreshed }
+resources:
+  health: { name: Health, min: 0, max: 10 }
+items:
+  healing_potion:
+    name: Healing Potion
+    consumable: true
+    effects:
+      resources: { health: 3 }
+      conditions: [refreshed]
+  rusty_cleaver:
+    name: Rusty Cleaver
+    effects:
+      damage: 2
+  lantern:
+    name: Lantern
+spells:
+  firebolt:
+    name: Fire Bolt
+    ability: endurance
+    cost: { resource: health, amount: 1 }
+    check: { difficulty: 8 }
+    effects:
+      damage: 4
+      conditions: [refreshed]
+      resources: { health: -1 }
+"#;
+
+    #[test]
+    fn effects_load_on_items_and_spells() {
+        let rulebook = Rulebook::load(EFFECTS_FIXTURE)
+            .expect("effects fixture loads")
+            .rulebook;
+        let potion = &rulebook.items["healing_potion"];
+        assert_eq!(potion.effects.resources["health"], 3);
+        assert_eq!(potion.effects.conditions, vec!["refreshed".to_string()]);
+        assert_eq!(potion.effects.damage, 0);
+        assert_eq!(rulebook.items["rusty_cleaver"].effects.damage, 2);
+        assert!(rulebook.items["lantern"].effects.is_empty());
+
+        let spell = &rulebook.spells["firebolt"];
+        assert_eq!(spell.effects.damage, 4);
+        assert_eq!(spell.effects.resources["health"], -1);
+        assert_eq!(spell.effects.conditions, vec!["refreshed".to_string()]);
+    }
+
+    #[test]
+    fn loader_rejects_bad_combat_and_enemies() {
+        let base = COMBAT_FIXTURE;
+        for (old, new, message) in [
+            (
+                "attack: { ability: endurance, level: 3 }",
+                "attack: { ability: missing, level: 3 }",
+                "enemy `orc` attacks with unknown ability `missing`",
+            ),
+            (
+                "on_hit: [shaken]",
+                "on_hit: [missing]",
+                "enemy `orc` applies unknown condition `missing`",
+            ),
+            (
+                "  flee: { ability: stealth, difficulty: 8 }\n",
+                "",
+                "enemy `orc` allows flee, but combat has no flee rule",
+            ),
+            (
+                "bribe: { ability: stealth, difficulty: 12 }",
+                "bribe: { ability: missing, difficulty: 12 }",
+                "enemy `orc` bribe names unknown ability `missing`",
+            ),
+            (
+                "bribe: { ability: stealth, difficulty: 12 }",
+                "bribe: { ability: stealth, difficulty: hard }",
+                "enemy `orc` bribe names unknown difficulty `hard`",
+            ),
+            (
+                "  hp_resource: health\n",
+                "",
+                "combat has no hp_resource, but enemies exist",
+            ),
+            (
+                "hp_resource: health",
+                "hp_resource: missing",
+                "combat hp_resource `missing` names an unknown resource",
+            ),
+            (
+                "  attack_ability: endurance\n",
+                "",
+                "combat has no attack_ability, but enemies exist",
+            ),
+            (
+                "attack_ability: endurance",
+                "attack_ability: missing",
+                "combat attack_ability `missing` names an unknown ability",
+            ),
+            (
+                "  player_defense: 10\n",
+                "",
+                "combat has no player_defense, but enemies exist",
+            ),
+            ("hp: 20", "hp: 0", "enemy `orc` has no positive hit points"),
+            (
+                "level: 3",
+                "level: -1",
+                "enemy `orc` has a negative attack level",
+            ),
+        ] {
+            let yaml = base.replace(old, new);
+            let error = Rulebook::load(&yaml).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn loader_rejects_bad_flee_and_bribe_rules() {
+        let yaml = COMBAT_FIXTURE.replace(
+            "flee: { ability: stealth, difficulty: 8 }",
+            "flee: { ability: missing, difficulty: 8 }",
+        );
+        let error = Rulebook::load(&yaml).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown ability `missing`"),
+            "{error}"
+        );
+
+        let yaml = COMBAT_FIXTURE.replace(
+            "flee: { ability: stealth, difficulty: 8 }",
+            "flee: { ability: stealth, difficulty: heroic }",
+        );
+        let error = Rulebook::load(&yaml).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("combat flee names unknown difficulty `heroic`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn loader_rejects_bad_effects() {
+        for (old, new, message) in [
+            (
+                "      resources: { health: 3 }",
+                "      resources: { missing: 3 }",
+                "item `healing_potion` effects name unknown resource `missing`",
+            ),
+            (
+                "      damage: 2",
+                "      conditions: [missing]\n      damage: 2",
+                "item `rusty_cleaver` effects name unknown condition `missing`",
+            ),
+            (
+                "    effects:\n      damage: 2",
+                "    effects:\n      damage: -2",
+                "item `rusty_cleaver` has negative damage",
+            ),
+            (
+                "      damage: 4\n      conditions: [refreshed]",
+                "      damage: 4\n      conditions: [missing]",
+                "spell `firebolt` effects name unknown condition `missing`",
+            ),
+        ] {
+            let yaml = EFFECTS_FIXTURE.replace(old, new);
             let error = Rulebook::load(&yaml).unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
         }

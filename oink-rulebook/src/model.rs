@@ -211,6 +211,27 @@ pub struct Item {
     pub consumable: bool,
     #[serde(default)]
     pub applies_conditions: Vec<String>,
+    /// What the item applies when the story uses it. In combat, the
+    /// largest `damage` of the carried items is the player weapon damage.
+    #[serde(default)]
+    pub effects: Effects,
+}
+
+/// What an item applies when used, or a spell applies when it lands.
+/// Positive resource amounts restore, negative amounts spend. Damage hits
+/// the enemy in combat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    pub resources: BTreeMap<String, i32>,
+    pub damage: i32,
+    pub conditions: Vec<String>,
+}
+
+impl Effects {
+    pub fn is_empty(&self) -> bool {
+        self.resources.is_empty() && self.damage == 0 && self.conditions.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -306,6 +327,10 @@ pub struct Spell {
     pub ability: String,
     pub cost: Cost,
     pub check: SpellCheck,
+    /// What the spell applies when the check lands. Damage hits the enemy
+    /// in combat.
+    #[serde(default)]
+    pub effects: Effects,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -719,6 +744,94 @@ pub struct Levelling {
     pub rewards: LevelRewards,
 }
 
+/// The player side of every fight. Present when a rulebook carries
+/// enemies. Absent fields are validated at load time only when enemies
+/// exist, so a rulebook can carry an empty `combat:` block.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct CombatConfig {
+    /// The resource that acts as player hit points.
+    pub hp_resource: Option<String>,
+    /// The ability the player attacks with.
+    pub attack_ability: Option<String>,
+    /// The difficulty an enemy attack check must meet.
+    pub player_defense: Option<i32>,
+    /// Extra damage per degree of success.
+    pub damage_per_degree: i32,
+    /// The check that lets the player flee, when an enemy allows it.
+    pub flee: Option<FleeRule>,
+}
+
+impl Default for CombatConfig {
+    fn default() -> Self {
+        Self {
+            hp_resource: None,
+            attack_ability: None,
+            player_defense: None,
+            damage_per_degree: 1,
+            flee: None,
+        }
+    }
+}
+
+/// The flee check: one ability against one difficulty.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FleeRule {
+    pub ability: String,
+    pub difficulty: DifficultyRef,
+}
+
+/// One enemy. The engine builds the enemy checks from a character sheet
+/// made of the rulebook defaults plus the attack ability level.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Enemy {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The hit points the fight starts with. Must be positive.
+    pub hp: i32,
+    /// The ability and level of the enemy attack check.
+    pub attack: EnemyAttack,
+    /// The difficulty the player attack check must meet.
+    pub defense: i32,
+    /// The damage a successful enemy attack deals, plus degrees.
+    #[serde(default)]
+    pub damage: i32,
+    /// Conditions applied to the player when the enemy hits.
+    #[serde(default)]
+    pub on_hit: Vec<String>,
+    /// A picture of the enemy, relative to the bundle directory.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Which actions the fight allows beyond attack.
+    #[serde(default)]
+    pub actions: EnemyActions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EnemyAttack {
+    pub ability: String,
+    #[serde(default)]
+    pub level: i32,
+}
+
+/// Which actions a fight allows beyond attack.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct EnemyActions {
+    /// The enemy lets the player flee.
+    pub flee: bool,
+    /// The enemy can be bribed.
+    pub bribe: Option<BribeRule>,
+}
+
+/// The bribe check: one ability against one difficulty.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BribeRule {
+    pub ability: String,
+    pub difficulty: DifficultyRef,
+}
+
 /// The full rulebook: every resource definition plus the starting character.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -734,6 +847,10 @@ pub struct Rulebook {
     pub items: BTreeMap<String, Item>,
     pub resources: BTreeMap<String, Resource>,
     pub spells: BTreeMap<String, Spell>,
+    #[serde(default)]
+    pub combat: CombatConfig,
+    #[serde(default)]
+    pub enemies: BTreeMap<String, Enemy>,
     pub dice: DiceConfig,
     pub starting_character: StartingCharacter,
     #[serde(default, rename = "character_creation")]

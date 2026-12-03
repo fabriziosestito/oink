@@ -1,7 +1,7 @@
 //! YAML loading and validation.
 
 use crate::dice::parse_notation;
-use crate::model::{DifficultyRef, OutcomeRule, Rulebook};
+use crate::model::{DifficultyRef, Effects, OutcomeRule, Rulebook};
 use std::fmt;
 
 #[derive(Debug)]
@@ -239,6 +239,83 @@ impl Rulebook {
             for tag in item.modifiers.tags.keys() {
                 self.warn_tag(&mut warnings, tag, &format!("item `{id}`"));
             }
+            self.check_effects(errors, &item.effects, &format!("item `{id}`"));
+        }
+
+        for (id, enemy) in &self.enemies {
+            if enemy.hp <= 0 {
+                errors.push(format!("enemy `{id}` has no positive hit points"));
+            }
+            if !self.abilities.contains_key(&enemy.attack.ability) {
+                errors.push(format!(
+                    "enemy `{id}` attacks with unknown ability `{}`",
+                    enemy.attack.ability
+                ));
+            }
+            if enemy.attack.level < 0 {
+                errors.push(format!("enemy `{id}` has a negative attack level"));
+            }
+            for condition in &enemy.on_hit {
+                if !self.conditions.contains_key(condition) {
+                    errors.push(format!(
+                        "enemy `{id}` applies unknown condition `{condition}`"
+                    ));
+                }
+            }
+            if enemy.actions.flee && self.combat.flee.is_none() {
+                errors.push(format!(
+                    "enemy `{id}` allows flee, but combat has no flee rule"
+                ));
+            }
+            if let Some(bribe) = &enemy.actions.bribe {
+                if !self.abilities.contains_key(&bribe.ability) {
+                    errors.push(format!(
+                        "enemy `{id}` bribe names unknown ability `{}`",
+                        bribe.ability
+                    ));
+                }
+                if let DifficultyRef::Named(name) = &bribe.difficulty {
+                    if !self.difficulties.contains_key(name) {
+                        errors.push(format!(
+                            "enemy `{id}` bribe names unknown difficulty `{name}`"
+                        ));
+                    }
+                }
+            }
+        }
+
+        if !self.enemies.is_empty() {
+            match &self.combat.hp_resource {
+                Some(resource) if self.resources.contains_key(resource) => {}
+                Some(resource) => errors.push(format!(
+                    "combat hp_resource `{resource}` names an unknown resource"
+                )),
+                None => errors.push("combat has no hp_resource, but enemies exist".to_string()),
+            }
+            match &self.combat.attack_ability {
+                Some(ability) if self.abilities.contains_key(ability) => {}
+                Some(ability) => errors.push(format!(
+                    "combat attack_ability `{ability}` names an unknown ability"
+                )),
+                None => errors.push("combat has no attack_ability, but enemies exist".to_string()),
+            }
+            if self.combat.player_defense.is_none() {
+                errors.push("combat has no player_defense, but enemies exist".to_string());
+            }
+        }
+
+        if let Some(flee) = &self.combat.flee {
+            if !self.abilities.contains_key(&flee.ability) {
+                errors.push(format!(
+                    "combat flee names unknown ability `{}`",
+                    flee.ability
+                ));
+            }
+            if let DifficultyRef::Named(name) = &flee.difficulty {
+                if !self.difficulties.contains_key(name) {
+                    errors.push(format!("combat flee names unknown difficulty `{name}`"));
+                }
+            }
         }
 
         for (id, resource) in &self.resources {
@@ -340,6 +417,7 @@ impl Rulebook {
             for tag in &spell.check.tags {
                 self.warn_tag(&mut warnings, tag, &format!("spell `{id}`"));
             }
+            self.check_effects(errors, &spell.effects, &format!("spell `{id}`"));
         }
 
         let starting = &self.starting_character;
@@ -447,6 +525,28 @@ impl Rulebook {
             warnings.push(format!(
                 "{context} uses tag `{tag}`, which is not in the tags registry"
             ));
+        }
+    }
+
+    /// Check one effects block: every resource exists, every condition
+    /// exists, and the damage is not negative.
+    fn check_effects(&self, errors: &mut Vec<String>, effects: &Effects, context: &str) {
+        for resource in effects.resources.keys() {
+            if !self.resources.contains_key(resource) {
+                errors.push(format!(
+                    "{context} effects name unknown resource `{resource}`"
+                ));
+            }
+        }
+        for condition in &effects.conditions {
+            if !self.conditions.contains_key(condition) {
+                errors.push(format!(
+                    "{context} effects name unknown condition `{condition}`"
+                ));
+            }
+        }
+        if effects.damage < 0 {
+            errors.push(format!("{context} has negative damage"));
         }
     }
 }
