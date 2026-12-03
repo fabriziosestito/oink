@@ -159,7 +159,8 @@ pub(crate) fn resolve_action(
                 .push(check_record(&ability, enemy.defense, &result));
             let weapon = weapon_damage(rulebook, &state.character);
             if result.outcome.is_success() {
-                let damage = weapon + result.degrees.max(0) * damage_per_degree;
+                let degrees = result.degrees.max(0);
+                let damage = weapon.saturating_add(degrees.saturating_mul(damage_per_degree));
                 wound_enemy(state, damage, &enemy.name);
             } else {
                 log(state, format!("You miss the {}.", enemy.name));
@@ -313,7 +314,9 @@ fn enemy_attack(
         .push(check_record(&enemy.attack.ability, defense, &result));
     if result.outcome.is_success() {
         let degrees = result.degrees.max(0);
-        let damage = enemy.damage + degrees * damage_per_degree;
+        let damage = enemy
+            .damage
+            .saturating_add(degrees.saturating_mul(damage_per_degree));
         let changes = state
             .character
             .damage_resource(rulebook, hp_resource, damage);
@@ -354,6 +357,11 @@ fn use_item(
         .get(id)
         .cloned()
         .ok_or_else(|| EngineError::Story(format!("unknown item `{id}`")))?;
+    // Only consumables are usable in combat, matching the story-level
+    // `use_item()`: effects on a non-consumable would apply every round.
+    if !item.consumable {
+        return Err(EngineError::Story(format!("item `{id}` is not consumable")));
+    }
     if !state.character.has_item(id) {
         return Err(EngineError::Story(format!(
             "item `{id}` is not in the inventory"
@@ -373,10 +381,8 @@ fn use_item(
         let changes = state.character.add_condition(rulebook, condition);
         state.changes.extend(changes);
     }
-    if item.consumable {
-        let changes = state.character.consume_item(id, 1);
-        state.changes.extend(changes);
-    }
+    let changes = state.character.consume_item(id, 1);
+    state.changes.extend(changes);
     log(state, format!("You use the {}.", item.name));
     Ok(())
 }
@@ -417,7 +423,11 @@ fn cast_spell(
         state.changes.extend(changes);
     }
     if result.outcome.is_success() {
-        let damage = spell.effects.damage + result.check.degrees.max(0) * damage_per_degree;
+        let degrees = result.check.degrees.max(0);
+        let damage = spell
+            .effects
+            .damage
+            .saturating_add(degrees.saturating_mul(damage_per_degree));
         if damage > 0 {
             let Some(fight) = state.combat.as_mut() else {
                 return Ok(());
