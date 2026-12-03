@@ -8,7 +8,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 
 use oink_core::markup;
 use oink_core::oink_rulebook::{Rulebook, StateChange};
-use oink_core::{CheckRecord, Choice, Event};
+use oink_core::{CheckRecord, Choice, CombatAction, Event};
 use oink_ui::reader;
 use ratatui::crossterm::terminal;
 
@@ -167,8 +167,123 @@ pub fn run(
                 };
                 event = engine.choose(pick)?;
             }
+            Event::Combat {
+                text,
+                enemy,
+                player,
+                round,
+                actions,
+                ..
+            } => {
+                print_scene(
+                    out,
+                    &text,
+                    &checks,
+                    &changes,
+                    &details.rulebook,
+                    details.debug,
+                    details.width,
+                )?;
+                print_combat(out, &player, &enemy, &round, details.width)?;
+                let labels: Vec<String> = actions
+                    .iter()
+                    .map(|action| action.label().to_string())
+                    .collect();
+                let Some(pick) = input.pick(labels.len(), out)? else {
+                    return Ok(());
+                };
+                event = match actions[pick] {
+                    CombatAction::UseItem => {
+                        let items = engine.combat_item_ids();
+                        let names = |id: &str| {
+                            engine
+                                .data
+                                .rulebook
+                                .items
+                                .get(id)
+                                .map(|item| item.name.clone())
+                        };
+                        print_numbered(out, &numbered(&items, names), details.width)?;
+                        let Some(target) = input.pick(items.len(), out)? else {
+                            return Ok(());
+                        };
+                        let id = items[target].clone();
+                        engine.combat_use_item(&id)?
+                    }
+                    CombatAction::Special => {
+                        let spells = engine.combat_spell_ids();
+                        let names = |id: &str| {
+                            engine
+                                .data
+                                .rulebook
+                                .spells
+                                .get(id)
+                                .map(|spell| spell.name.clone())
+                        };
+                        print_numbered(out, &numbered(&spells, names), details.width)?;
+                        let Some(target) = input.pick(spells.len(), out)? else {
+                            return Ok(());
+                        };
+                        let id = spells[target].clone();
+                        engine.combat_cast_spell(&id)?
+                    }
+                    _ => engine.choose(pick)?,
+                };
+            }
         }
     }
+}
+
+/// `id. name` lines for a pick list, in list order.
+fn numbered<N: Fn(&str) -> Option<String>>(ids: &[String], names: N) -> Vec<String> {
+    ids.iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let name = names(id).unwrap_or_else(|| id.clone());
+            format!("{}. {name}", index + 1)
+        })
+        .collect()
+}
+
+/// One combat status line, then the round log.
+fn print_combat(
+    out: &mut dyn Write,
+    player: &oink_core::Combatant,
+    enemy: &oink_core::Combatant,
+    round: &[String],
+    width: usize,
+) -> io::Result<()> {
+    let line = format!(
+        "[combat] {} {}/{} ({}) vs {} {}/{} ({})",
+        player.name,
+        player.hp,
+        player.hp_max,
+        player.attack,
+        enemy.name,
+        enemy.hp,
+        enemy.hp_max,
+        enemy.attack,
+    );
+    for line in wrap_plain(&line, width) {
+        writeln!(out, "{line}")?;
+    }
+    for line in round {
+        for wrapped in wrap_plain(line, width) {
+            writeln!(out, "{wrapped}")?;
+        }
+    }
+    writeln!(out)?;
+    Ok(())
+}
+
+fn print_numbered(out: &mut dyn Write, lines: &[String], width: usize) -> io::Result<()> {
+    for line in lines {
+        for wrapped in wrap_plain(line, width) {
+            writeln!(out, "{wrapped}")?;
+        }
+    }
+    writeln!(out)?;
+    Ok(())
 }
 
 fn text_width(terminal: bool) -> usize {

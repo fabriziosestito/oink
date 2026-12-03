@@ -5,7 +5,7 @@
 
 use oink_core::markup::{self, Run};
 use oink_core::oink_rulebook::{Character, Item, Rulebook};
-use oink_core::{CheckRecord, Engine, EngineError, Event, DEFAULT_MODE};
+use oink_core::{CheckRecord, CombatAction, Combatant, Engine, EngineError, Event, DEFAULT_MODE};
 use oink_ui::{
     reader::{self, ReaderNotice},
     BarConfig, CharacterConfig, Log, MapConfig, Pager, Panel, Stat, StatKind, TextStyle, Tone,
@@ -63,6 +63,41 @@ pub enum Screen {
     Panel(View),
     /// The dice of a check, over the page or the ending.
     Dice,
+    /// A running fight, with its two columns and the action menu.
+    Combat,
+    /// The pick list of the item or the spell inside a fight.
+    CombatPick(PickKind),
+}
+
+/// What the pick list of a fight offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickKind {
+    Item,
+    Spell,
+}
+
+impl PickKind {
+    /// The title of the pick screen.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Item => "Use item",
+            Self::Spell => "Special",
+        }
+    }
+}
+
+/// One entry of a fight pick list: the id and the display name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickEntry {
+    pub id: String,
+    pub name: String,
+}
+
+/// The pick list of a fight, ready to choose from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickList {
+    pub kind: PickKind,
+    pub entries: Vec<PickEntry>,
 }
 
 /// What the player did.
@@ -180,6 +215,17 @@ pub struct ResourceStatus {
     pub max: Option<i32>,
 }
 
+/// One running fight, ready to draw: the paused scene, both fighters, the
+/// last round, and the action menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CombatView {
+    pub paragraphs: Vec<Vec<Run>>,
+    pub player: Combatant,
+    pub enemy: Combatant,
+    pub round: Vec<String>,
+    pub actions: Vec<CombatAction>,
+}
+
 /// One value of a bar, in configuration order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatEntry {
@@ -273,6 +319,16 @@ pub struct App {
     pub dice_queue: VecDeque<CheckRecord>,
     /// The screen under the dice overlay.
     pub dice_return: Screen,
+    /// The running fight, ready to draw.
+    pub combat: Option<CombatView>,
+    /// The open pick list of the fight.
+    pub combat_pick: Option<PickList>,
+    /// The highlighted row of the pick list.
+    pub pick_selection: usize,
+    /// Where each combat action row was drawn, set by the view.
+    pub combat_areas: Vec<Rect>,
+    /// Where each pick row was drawn, with its id, set by the view.
+    pub pick_areas: Vec<(String, Rect)>,
     /// The record the pointer rests on, in debug mode.
     pub hovered: Option<usize>,
     /// Where each record was drawn, with its page index, set by the view
@@ -336,6 +392,11 @@ impl App {
             panel_return: Screen::Page,
             dice_queue: VecDeque::new(),
             dice_return: Screen::Page,
+            combat: None,
+            combat_pick: None,
+            pick_selection: 0,
+            combat_areas: Vec::new(),
+            pick_areas: Vec::new(),
             hovered: None,
             record_areas: Vec::new(),
         };
@@ -477,6 +538,79 @@ impl App {
                     }
                 }
             }
+            Screen::Combat => match action {
+                Action::Up => self.selected = self.selected.saturating_sub(1),
+                Action::Down => {
+                    let last = self
+                        .combat
+                        .as_ref()
+                        .map(|view| view.actions.len().saturating_sub(1))
+                        .unwrap_or(0);
+                    self.selected = (self.selected + 1).min(last);
+                }
+                Action::Pick(index) => self.combat_choose(index)?,
+                Action::Confirm => self.combat_choose(self.selected)?,
+                Action::Click(position) => {
+                    if let Some(index) = self.combat_at(position) {
+                        self.combat_choose(index)?;
+                    } else if let Some(view) = self.button_at(position) {
+                        self.open_panel(view);
+                    }
+                }
+                Action::Hover(position) => {
+                    if let Some(index) = self.combat_at(position) {
+                        self.selected = index;
+                    }
+                }
+                Action::Open(view) => self.open_panel(view),
+                other => self.scroll_by(other),
+            },
+            Screen::CombatPick(kind) => {
+                match action {
+                    Action::Up => self.pick_selection = self.pick_selection.saturating_sub(1),
+                    Action::Down => {
+                        let last = self
+                            .combat_pick
+                            .as_ref()
+                            .map(|list| list.entries.len().saturating_sub(1))
+                            .unwrap_or(0);
+                        self.pick_selection = (self.pick_selection + 1).min(last);
+                    }
+                    Action::Pick(index) => {
+                        self.pick_selection = index;
+                        self.combat_pick_confirm(kind)?;
+                    }
+                    Action::Confirm => self.combat_pick_confirm(kind)?,
+                    Action::Click(position) => {
+                        if let Some(id) = self.pick_at(position) {
+                            if let Some(index) = self.combat_pick.as_ref().and_then(|list| {
+                                list.entries.iter().position(|entry| entry.id == id)
+                            }) {
+                                self.pick_selection = index;
+                                self.combat_pick_confirm(kind)?;
+                            }
+                        } else if let Some(view) = self.button_at(position) {
+                            self.open_panel(view);
+                        }
+                    }
+                    Action::Hover(position) => {
+                        if let Some(id) = self.pick_at(position) {
+                            if let Some(index) = self.combat_pick.as_ref().and_then(|list| {
+                                list.entries.iter().position(|entry| entry.id == id)
+                            }) {
+                                self.pick_selection = index;
+                            }
+                        }
+                    }
+                    Action::Close => {
+                    self.combat_pick = None;
+                    self.pick_areas.clear();
+                    self.screen = Screen::Combat;
+                }
+                    Action::Open(view) => self.open_panel(view),
+                    _ => {}
+                }
+            }
             Screen::Page => match action {
                 Action::Up => self.selected = self.selected.saturating_sub(1),
                 Action::Down => {
@@ -549,6 +683,116 @@ impl App {
     /// The check whose dice overlay is showing.
     pub fn dice_check(&self) -> Option<&CheckRecord> {
         self.dice_queue.front()
+    }
+
+    /// The combat action the pointer rests on.
+    fn combat_at(&self, position: Position) -> Option<usize> {
+        self.combat_areas
+            .iter()
+            .position(|area| area.contains(position))
+    }
+
+    /// The pick entry the pointer rests on.
+    fn pick_at(&self, position: Position) -> Option<String> {
+        self.pick_areas
+            .iter()
+            .find(|(_, area)| area.contains(position))
+            .map(|(id, _)| id.clone())
+    }
+
+    /// Resolve one combat action. The pick actions open their list; the
+    /// others resolve a round right away. A failed action, for example a
+    /// spell the balance cannot pay, stays in the fight with a notice.
+    fn combat_choose(&mut self, index: usize) -> Result<(), EngineError> {
+        let Some(action) = self
+            .combat
+            .as_ref()
+            .and_then(|view| view.actions.get(index).copied())
+        else {
+            return Ok(());
+        };
+        match action {
+            CombatAction::UseItem => {
+                let entries = self
+                    .engine
+                    .combat_item_ids()
+                    .into_iter()
+                    .map(|id| {
+                        let name = self
+                            .engine
+                            .data
+                            .rulebook
+                            .items
+                            .get(&id)
+                            .map(|item| item.name.clone())
+                            .unwrap_or_else(|| id.clone());
+                        PickEntry { id, name }
+                    })
+                    .collect();
+                self.combat_pick = Some(PickList {
+                    kind: PickKind::Item,
+                    entries,
+                });
+                self.pick_selection = 0;
+                self.screen = Screen::CombatPick(PickKind::Item);
+            }
+            CombatAction::Special => {
+                let entries = self
+                    .engine
+                    .combat_spell_ids()
+                    .into_iter()
+                    .map(|id| {
+                        let name = self
+                            .engine
+                            .data
+                            .rulebook
+                            .spells
+                            .get(&id)
+                            .map(|spell| spell.name.clone())
+                            .unwrap_or_else(|| id.clone());
+                        PickEntry { id, name }
+                    })
+                    .collect();
+                self.combat_pick = Some(PickList {
+                    kind: PickKind::Spell,
+                    entries,
+                });
+                self.pick_selection = 0;
+                self.screen = Screen::CombatPick(PickKind::Spell);
+            }
+            _ => {
+                let event = self.engine.choose(index)?;
+                self.show(event);
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply the highlighted entry of the open pick list. The call
+    /// resolves a round, and a standing enemy answers.
+    fn combat_pick_confirm(&mut self, kind: PickKind) -> Result<(), EngineError> {
+        let id = self
+            .combat_pick
+            .as_ref()
+            .and_then(|list| list.entries.get(self.pick_selection))
+            .map(|entry| entry.id.clone());
+        self.combat_pick = None;
+        let Some(id) = id else {
+            return Ok(());
+        };
+        let result = match kind {
+            PickKind::Item => self.engine.combat_use_item(&id),
+            PickKind::Spell => self.engine.combat_cast_spell(&id),
+        };
+        match result {
+            Ok(event) => self.show(event),
+            Err(error) => {
+                // The pick failed: the fight stays where it was, and the
+                // notice explains why.
+                self.notice = Some(error.to_string());
+            }
+        }
+        Ok(())
     }
 
     /// Move the inventory highlight and page it into view.
@@ -994,6 +1238,60 @@ impl App {
         let changes = self.engine.take_changes();
         let rulebook = &self.engine.data.rulebook;
         self.panel_stale = true;
+        // A running fight draws its own screen: the paused scene, both
+        // columns, the round log, and the action menu. Notices still reach
+        // the log, and the dice of the round open the overlay when the
+        // scene tags it.
+        if let Event::Combat {
+            text,
+            dice,
+            enemy,
+            player,
+            round,
+            actions,
+        } = event
+        {
+            for change in &changes {
+                if let Some(notice) = reader::notice(change, rulebook) {
+                    self.log.push(notice.text.clone());
+                }
+            }
+            let overlay = dice.as_deref() == Some(DICE_OVERLAY);
+            for check in checks {
+                if overlay && check.dice.is_some() {
+                    self.dice_queue.push_back(check);
+                }
+            }
+            self.combat = Some(CombatView {
+                paragraphs: text.iter().map(|p| markup::parse(p)).collect(),
+                player,
+                enemy,
+                round,
+                actions,
+            });
+            self.combat_pick = None;
+            self.pick_selection = 0;
+            self.top_status = status(&self.engine, &self.top_bar.stats);
+            self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
+            self.dice_return = Screen::Combat;
+            self.screen = Screen::Combat;
+            self.open_dice();
+            self.selected = 0;
+            self.scroll = 0;
+            self.combat_areas.clear();
+            self.pick_areas.clear();
+            self.choice_areas.clear();
+            self.button_areas.clear();
+            self.hovered = None;
+            self.record_areas.clear();
+            self.menu_message = None;
+            self.menu_areas.clear();
+            self.item_detail = None;
+            self.item_selection = 0;
+            self.panel_items.clear();
+            self.item_areas.clear();
+            return;
+        }
         let (mode, speaker, mood, portrait_tag, side, map, image, alt, dice, text, choices, screen) =
             match event {
                 Event::Scene {
@@ -1036,6 +1334,7 @@ impl App {
                     Vec::new(),
                     Screen::End,
                 ),
+                Event::Combat { .. } => unreachable!("the combat screen returned above"),
             };
         // The `# dice: overlay` tag makes the overlay the only
         // presentation of the scene's active checks: the page draws no
@@ -2302,5 +2601,138 @@ Two ways down.
         app.update(Action::Down).unwrap();
         app.update(Action::Confirm).unwrap();
         assert_eq!(app.image_path(), None, "the rope has no picture");
+    }
+
+    const COMBAT_RULEBOOK: &str = r#"
+characteristics:
+  body: { name: Body, min: 1, max: 9, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+abilities:
+  might: { name: Might, characteristic: body }
+items:
+  salve:
+    name: Salve
+    consumable: true
+    effects:
+      resources: { health: 5 }
+resources:
+  health: { name: Health, min: 0, max: 12 }
+combat:
+  hp_resource: health
+  attack_ability: might
+  player_defense: 20
+  damage_per_degree: 1
+enemies:
+  orc:
+    name: Orc
+    hp: 6
+    attack: { ability: might, level: 2 }
+    defense: 20
+    damage: 2
+starting_character:
+  abilities: { might: 1 }
+  inventory: [salve]
+  resources: { health: 12 }
+"#;
+
+    const COMBAT_STORY: &str = r#"
+EXTERNAL start_combat(enemy)
+-> fight
+=== fight ===
+# mode: combat
+An orc blocks the path.
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "won":
+        WON. -> END
+    - else:
+        { combat_outcome() == "lost":
+            LOST. -> END
+        - else:
+            GONE. -> END
+        }
+    }
+"#;
+
+    fn combat_app() -> App {
+        let data = GameData::from_yaml("title: Test", COMBAT_RULEBOOK).unwrap();
+        let mut engine = Engine::new(COMBAT_STORY, data).unwrap();
+        engine.set_seed(7);
+        App::new(engine, false, Presentation::default(), saves(), false).unwrap()
+    }
+
+    #[test]
+    fn the_combat_screen_opens_with_both_columns() {
+        let app = combat_app();
+        assert_eq!(app.screen, Screen::Combat);
+        let view = app.combat.as_ref().expect("the fight is running");
+        assert_eq!(view.player.name, "You");
+        assert_eq!(view.player.hp, 12);
+        assert_eq!(view.enemy.name, "Orc");
+        assert_eq!(view.enemy.hp, 6);
+        assert_eq!(view.enemy.hp_max, 6);
+        assert_eq!(
+            view.actions,
+            vec![CombatAction::Attack, CombatAction::UseItem, CombatAction::Special]
+        );
+        assert!(view
+            .paragraphs
+            .iter()
+            .flatten()
+            .any(|run| run.text.contains("An orc blocks the path.")));
+    }
+
+    #[test]
+    fn an_attack_resolves_one_round_and_the_fight_goes_on() {
+        let mut app = combat_app();
+        app.update(Action::Pick(0)).unwrap();
+        assert_eq!(app.screen, Screen::Combat);
+        let view = app.combat.as_ref().expect("the fight is running");
+        assert!(
+            view.round
+                .iter()
+                .any(|line| line.starts_with("You miss the Orc.")),
+            "{:?}",
+            view.round
+        );
+        // The orc defense is 20, so it never lands its answer either.
+        assert_eq!(view.player.hp, 12);
+    }
+
+    #[test]
+    fn the_item_pick_opens_applies_and_returns() {
+        let mut app = combat_app();
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.screen, Screen::CombatPick(PickKind::Item));
+        let list = app.combat_pick.as_ref().expect("the pick list is open");
+        assert_eq!(list.entries.len(), 1);
+        assert_eq!(list.entries[0].name, "Salve");
+
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.screen, Screen::Combat, "the fight continues");
+        assert!(app.combat_pick.is_none());
+        assert!(!app.engine.character().has_item("salve"), "the salve was spent");
+    }
+
+    #[test]
+    fn backspace_leaves_the_pick_list_without_spending() {
+        let mut app = combat_app();
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.screen, Screen::CombatPick(PickKind::Item));
+        app.update(Action::Close).unwrap();
+        assert_eq!(app.screen, Screen::Combat);
+        assert!(app.combat_pick.is_none());
+        assert!(app.engine.character().has_item("salve"));
+    }
+
+    #[test]
+    fn down_moves_the_action_highlight() {
+        let mut app = combat_app();
+        assert_eq!(app.selected, 0);
+        app.update(Action::Down).unwrap();
+        assert_eq!(app.selected, 1);
+        app.update(Action::Down).unwrap();
+        assert_eq!(app.selected, 2);
+        app.update(Action::Down).unwrap();
+        assert_eq!(app.selected, 2, "the menu does not scroll past its last row");
     }
 }
