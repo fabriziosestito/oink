@@ -441,7 +441,9 @@ fn draw_combat(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
     ])
     .areas(column);
 
-    // The prose the knot had read before the fight paused it.
+    // The prose the knot had read before the fight paused it. It scrolls
+    // like the page: the offset is clamped to what the area can show, so
+    // PgUp, PgDn, and the wheel reach the clipped rows.
     let mut prose_lines: Vec<Line> = Vec::new();
     for paragraph in &view.paragraphs {
         let plain: String = paragraph.iter().map(|run| run.text.as_str()).collect();
@@ -450,7 +452,30 @@ fn draw_combat(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
         }
         prose_lines.push(Line::default());
     }
-    frame.render_widget(Paragraph::new(Text::from(prose_lines)), prose);
+    let total = prose_lines.len() as u16;
+    app.viewport = prose.height;
+    app.max_scroll = total.saturating_sub(prose.height);
+    app.scroll = app.scroll.min(app.max_scroll);
+    frame.render_widget(
+        Paragraph::new(Text::from(prose_lines)).scroll((app.scroll, 0)),
+        prose,
+    );
+    if app.max_scroll > 0 {
+        let mut state = ScrollbarState::new(total as usize)
+            .position(app.scroll as usize)
+            .viewport_content_length(prose.height as usize);
+        let bar = Rect {
+            x: column.right().saturating_sub(1),
+            y: prose.y,
+            width: 1,
+            height: prose.height,
+        };
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight).style(theme.rule),
+            bar,
+            &mut state,
+        );
+    }
 
     // The two columns: the player on the left, the enemy on the right.
     let [left, right] =
@@ -1025,6 +1050,61 @@ mod tests {
         let rows = lines_of(&buffer);
         assert!(!rows[2].contains("Paragraph 0."), "{rows:?}");
         assert!(rows.iter().any(|r| r.contains("Paragraph 11.")), "{rows:?}");
+    }
+
+    #[test]
+    fn long_combat_prose_scrolls_and_keeps_the_menu_pinned() {
+        use crate::tui::app::CombatView;
+        use oink_core::{CombatAction, Combatant};
+
+        let mut app = app();
+        app.screen = Screen::Combat;
+        app.combat = Some(CombatView {
+            paragraphs: (0..12)
+                .map(|n| markup::parse(&format!("Charge {n}.")))
+                .collect(),
+            player: Combatant {
+                name: "You".to_string(),
+                hp: 12,
+                hp_max: 12,
+                attack: "Might +5".to_string(),
+            },
+            enemy: Combatant {
+                name: "Orc".to_string(),
+                hp: 6,
+                hp_max: 6,
+                attack: "Might +2".to_string(),
+            },
+            round: vec!["You miss the Orc.".to_string()],
+            actions: vec![
+                CombatAction::Attack,
+                CombatAction::UseItem,
+                CombatAction::Special,
+            ],
+        });
+        let buffer = render(&mut app, 40, 20);
+        assert!(app.max_scroll > 0, "the clipped prose can scroll");
+        let rows = lines_of(&buffer);
+        assert!(rows[2].contains("Charge 0."), "{rows:?}");
+        assert!(
+            rows.iter().any(|r| r.contains("1. attack")),
+            "the menu stays on screen: {rows:?}"
+        );
+
+        // The clipped rows become reachable: the bottom of the prose
+        // shows, and the action menu stays pinned under it.
+        app.update(Action::ScrollBottom).unwrap();
+        let buffer = render(&mut app, 40, 20);
+        let rows = lines_of(&buffer);
+        assert!(!rows[2].contains("Charge 0."), "{rows:?}");
+        assert!(
+            rows.iter().any(|r| r.contains("Charge 11.")),
+            "the last paragraph is reachable: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("1. attack")),
+            "the menu stays pinned: {rows:?}"
+        );
     }
 
     #[test]
