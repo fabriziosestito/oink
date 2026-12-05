@@ -416,19 +416,20 @@ fn cast_spell(
         .push(check_record(&spell.ability, difficulty, &result.check));
     state.last_check = Some(result.check.clone());
     state.changes.extend(result.changes);
-    // The spell effects touch the caster: positive resource amounts
-    // restore, negative ones spend.
-    for (resource, amount) in &spell.effects.resources {
-        let changes = if *amount >= 0 {
-            state
-                .character
-                .restore_resource(rulebook, resource, *amount)
-        } else {
-            state.character.spend_resource(rulebook, resource, -*amount)
-        };
-        state.changes.extend(changes);
-    }
     if result.outcome.is_success() {
+        // The spell lands with its whole payload. The resource amounts
+        // touch the caster: positive amounts restore, negative ones
+        // spend.
+        for (resource, amount) in &spell.effects.resources {
+            let changes = if *amount >= 0 {
+                state
+                    .character
+                    .restore_resource(rulebook, resource, *amount)
+            } else {
+                state.character.spend_resource(rulebook, resource, -*amount)
+            };
+            state.changes.extend(changes);
+        }
         let degrees = result.check.degrees.max(0);
         let damage = spell
             .effects
@@ -455,6 +456,7 @@ fn cast_spell(
                 .extend(spell.effects.conditions.clone());
         }
     } else {
+        // A fizzled cast delivers no effects; the cost alone was paid.
         log(state, format!("The {} fizzles.", spell.name));
     }
     Ok(())
