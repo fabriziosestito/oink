@@ -740,7 +740,7 @@ impl App {
         };
         match action {
             CombatAction::UseItem => {
-                let entries = self
+                let entries: Vec<_> = self
                     .engine
                     .combat_item_ids()
                     .into_iter()
@@ -756,6 +756,13 @@ impl App {
                         PickEntry { id, name }
                     })
                     .collect();
+                if entries.is_empty() {
+                    // No consumable to use: stay on the menu and say so,
+                    // without installing an empty pick screen or
+                    // spending the round.
+                    self.notice = Some("Nothing to use.".to_string());
+                    return Ok(());
+                }
                 self.combat_pick = Some(PickList {
                     kind: PickKind::Item,
                     entries,
@@ -764,7 +771,7 @@ impl App {
                 self.screen = Screen::CombatPick(PickKind::Item);
             }
             CombatAction::Special => {
-                let entries = self
+                let entries: Vec<_> = self
                     .engine
                     .combat_spell_ids()
                     .into_iter()
@@ -780,6 +787,11 @@ impl App {
                         PickEntry { id, name }
                     })
                     .collect();
+                if entries.is_empty() {
+                    // No spells at all: stay on the menu and say so.
+                    self.notice = Some("No spells.".to_string());
+                    return Ok(());
+                }
                 self.combat_pick = Some(PickList {
                     kind: PickKind::Spell,
                     entries,
@@ -2817,6 +2829,66 @@ An orc blocks the path.
         assert_eq!(app.screen, Screen::Combat);
         assert!(app.combat_pick.is_none());
         assert!(app.engine.character().has_item("salve"));
+    }
+
+    const BARE_RULEBOOK: &str = r#"
+characteristics:
+  body: { name: Body, min: 1, max: 9, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+abilities:
+  might: { name: Might, characteristic: body }
+items:
+  cleaver:
+    name: Cleaver
+    effects:
+      damage: 2
+resources:
+  health: { name: Health, min: 0, max: 12 }
+combat:
+  hp_resource: health
+  attack_ability: might
+  player_defense: 20
+  damage_per_degree: 1
+enemies:
+  orc:
+    name: Orc
+    hp: 6
+    attack: { ability: might, level: 2 }
+    defense: 20
+    damage: 2
+starting_character:
+  abilities: { might: 1 }
+  inventory: [cleaver]
+  resources: { health: 12 }
+"#;
+
+    #[test]
+    fn an_empty_pick_list_notices_and_stays_on_the_menu() {
+        // The bare rulebook has no spells and no consumable, so both
+        // pick lists are empty.
+        let data = GameData::from_yaml("title: Test", BARE_RULEBOOK).unwrap();
+        let mut engine = Engine::new(COMBAT_STORY, data).unwrap();
+        engine.set_seed(7);
+        let mut app = App::new(engine, false, Presentation::default(), saves(), false).unwrap();
+
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.screen, Screen::Combat, "no pick screen opens");
+        assert!(app.combat_pick.is_none());
+        assert_eq!(app.notice.as_deref(), Some("Nothing to use."));
+
+        app.update(Action::Pick(2)).unwrap();
+        assert_eq!(app.screen, Screen::Combat, "no pick screen opens");
+        assert!(app.combat_pick.is_none());
+        assert_eq!(app.notice.as_deref(), Some("No spells."));
+
+        // Nothing was spent underneath: no round has resolved yet.
+        let view = app.combat.as_ref().expect("the fight is running");
+        assert!(view.round.is_empty());
+
+        // The fight is still playable from the menu.
+        app.update(Action::Pick(0)).unwrap();
+        assert_eq!(app.screen, Screen::Combat);
+        let view = app.combat.as_ref().expect("the fight is running");
+        assert!(!view.round.is_empty(), "one round has resolved");
     }
 
     #[test]
