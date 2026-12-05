@@ -2240,7 +2240,22 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
 
     #[test]
     fn combat_spell_effects_land_only_with_the_spell() {
+        // The flat profile has no face-based critical rule, so no roll
+        // can rescue a missed difficulty: with the built-in default
+        // profile a double six would land the Sputter as a critical
+        // success and make the test flaky.
         let yaml = r#"
+dice:
+  default: flat
+  profiles:
+    flat:
+      notation: "1d2"
+      direction: over
+      degrees: margin
+      passive: 2
+      outcomes:
+        - { margin_at_least: 0, outcome: success }
+        - { outcome: failure }
 characteristics:
   body: { name: Body, min: 1, max: 9, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
 abilities:
@@ -2295,7 +2310,7 @@ A rat blocks the path.
         let data = GameData::from_yaml("title: Test", yaml).unwrap();
         let mut engine = Engine::new(story, data).unwrap();
         engine.start().unwrap();
-        // Might 9 with 2d6 never reaches 100, so the Sputter always
+        // Might 9 with 1d2 never reaches 100, so the Sputter always
         // fizzles, and its effects must not touch the caster.
         let event = engine.combat_cast_spell("sputter").unwrap();
         let Event::Combat { round, .. } = &event else {
@@ -2312,7 +2327,7 @@ A rat blocks the path.
             Some(10),
             "a fizzled cast delivers no effects"
         );
-        // Might 9 with 2d6 always beats 1, so the Flare always lands,
+        // Might 9 with 1d2 always beats 1, so the Flare always lands,
         // and the rat answers and never beats the defense 30.
         let event = engine.combat_cast_spell("flare").unwrap();
         let Event::Combat { round, .. } = &event else {
