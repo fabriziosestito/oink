@@ -1030,6 +1030,39 @@ EXTERNAL use_item(item)
     }
 
     #[test]
+    fn an_item_with_effect_conditions_applies_them_when_used() {
+        // The salve carries its condition in the effects block only, so
+        // the use must read it from there, not from the legacy
+        // `applies_conditions` list.
+        let mut engine = example_engine(
+            r#"
+EXTERNAL use_item(item)
+EXTERNAL has_condition(condition)
+
+~ use_item("salve")
+{ has_condition("refreshed"):
+    Refreshed.
+- else:
+    Not refreshed.
+}
+-> END
+"#,
+        );
+
+        let event = engine.start().unwrap();
+        let Event::TheEnd { text, .. } = event else {
+            panic!("expected the end")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("Refreshed."), "{joined}");
+        assert!(engine.character().has_condition("refreshed"));
+        assert!(
+            !engine.character().has_item("salve"),
+            "the unit is consumed"
+        );
+    }
+
+    #[test]
     fn key_branch_grants_the_item() {
         let mut engine = fixture_engine();
         engine.start().unwrap();
@@ -2181,6 +2214,28 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
         };
         let joined = round.join(" ");
         assert!(joined.contains("You use the Salve."), "{joined}");
+    }
+
+    #[test]
+    fn an_item_used_in_combat_applies_its_effect_conditions() {
+        // The salve carries its condition in the effects block only, so
+        // the combat use must read it from there, not from the legacy
+        // `applies_conditions` list.
+        let mut engine = example_engine(FIGHT_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        let _ = engine.combat_use_item("salve").unwrap();
+        assert!(
+            engine.character().has_condition("refreshed"),
+            "the condition of the effects block lands on the player"
+        );
+        let changes = engine.take_changes();
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.to_string().contains("refreshed")),
+            "the condition reaches the change queue: {changes:?}"
+        );
     }
 
     #[test]

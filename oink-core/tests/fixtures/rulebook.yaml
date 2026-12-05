@@ -90,6 +90,8 @@ conditions:
     modifiers:
       characteristics: { mind: 2 }
     duration: 2
+  refreshed:
+    name: Refreshed
 
 environments:
   dark:
@@ -114,6 +116,7 @@ items:
     consumable: true
     effects:
       resources: { health: 5 }
+      conditions: [refreshed]
   cleaver:
     name: Cleaver
     effects:
