@@ -155,7 +155,7 @@ value does not overwrite a previous value.
 
 | Tag | Meaning |
 | --- | --- |
-| `mode: <id>` | Selects the page layout. The values are `prose` (the default), `dialog`, and `image`. |
+| `mode: <id>` | Selects the page layout. The values are `prose` (the default), `dialog`, `image`, and `combat`. |
 | `speaker: <id>` | Names the character that speaks. The player resolves the id against `ui.characters`. |
 | `mood: <id>` | Selects a mood variant of the speaker: its portrait and its prose style. The player resolves the id against the `moods` of the speaker. |
 | `portrait: <id>` | Overrides the portrait of a dialog scene. Without the tag, the scene shows the portrait of the speaker. |
@@ -165,7 +165,7 @@ value does not overwrite a previous value.
 | `alt: <text>` | Names the scene picture. A player that cannot draw the picture shows the text in its place. |
 | `dice: <id>` | Selects how the player shows the active checks of the scene. `overlay` draws the dice overlay and no check line. Without the tag, an active check draws no line by default; `oink run --debug` reveals the calculations. Passive checks keep their compact line in both cases. |
 
-The three layouts differ in what they draw:
+The four layouts differ in what they draw:
 
 - `prose` draws the text and the choices. It is the default and draws no
   picture, even when the scene has an `image` tag.
@@ -174,6 +174,9 @@ The three layouts differ in what they draw:
   prose style.
 - `image` draws the scene picture above the prose. The prose is the
   description of the picture. The `alt` tag names the picture.
+- `combat` draws the fight: both fighters, the round log, and the engine
+  action menu. The knot opens the fight with `start_combat`, and the engine
+  runs the rounds through its own menu. See [Combat](#combat).
 
 The map is not a layout. The `map` tag sets the active map that the fixed map
 page shows. See [UI configuration](ui.md#fixed-pages-and-modes). The map page

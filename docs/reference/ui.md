@@ -117,10 +117,10 @@ each from a key. The pages do not change between scenes. The map page shows
 the map of the active scene, which the `# map: <id>` tag sets.
 
 The scene layout is a story choice, not a configuration choice. The
-`# mode: <id>` tag picks one of three layouts: `prose` (the default),
-`dialog`, and `image`. The story picks the layout in Ink. The `ui` block
-cannot change it. See the [scene tags](ink-api.md#scene-tags) for the tags
-that each layout reads.
+`# mode: <id>` tag picks one of four layouts: `prose` (the default),
+`dialog`, `image`, and `combat`. The story picks the layout in Ink. The `ui`
+block cannot change it. See the [scene tags](ink-api.md#scene-tags) for the
+tags that each layout reads.
 
 ## Fixed player choices
 

@@ -101,6 +101,15 @@ pub enum Event {
         choices: Vec<Choice>,
     },
     TheEnd { dice: Option<String>, text: Vec<String> },
+    /// A fight is running. `text` and `dice` carry the paused scene.
+    Combat {
+        text: Vec<String>,
+        dice: Option<String>,
+        enemy: Combatant,
+        player: Combatant,
+        round: Vec<String>,
+        actions: Vec<CombatAction>,
+    },
 }
 
 pub enum EngineError {
@@ -111,8 +120,8 @@ pub enum EngineError {
 ```
 
 Text contains trimmed, nonempty output chunks. `Scene.mode` is the scene
-layout from the `# mode: <id>` knot tag: `prose`, `dialog`, or `image`, and
-`prose` without one. `Scene.speaker`, `mood`, `portrait`, `side`, and `map`
+layout from the `# mode: <id>` knot tag: `prose`, `dialog`, `image`, or
+`combat`, and `prose` without one. `Scene.speaker`, `mood`, `portrait`, `side`, and `map`
 carry the values of the other scene tags, or `None` without the tag.
 `Scene.image` carries the `# image: <path>` value, a file path relative to the
 bundle directory, or `None` without the tag. `Scene.alt` carries the
