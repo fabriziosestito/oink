@@ -195,11 +195,13 @@ pub fn run(
                     event = engine.choose(0)?;
                     continue;
                 }
-                let labels: Vec<String> = actions
+                let lines: Vec<String> = actions
                     .iter()
-                    .map(|action| action.label().to_string())
+                    .enumerate()
+                    .map(|(index, action)| format!("{}. {}", index + 1, action.label()))
                     .collect();
-                let Some(pick) = input.pick(labels.len(), out)? else {
+                print_numbered(out, &lines, details.width)?;
+                let Some(pick) = input.pick(lines.len(), out)? else {
                     return Ok(());
                 };
                 let next = match actions[pick] {
@@ -702,6 +704,12 @@ A goblin blocks the path.
         // critical there. The spells come out of a BTreeMap, so Bolt
         // lists first and Zap second.
         let text = combat_transcript(vec![2, 1, 0, 0]).unwrap();
+        // The action menu prints before the prompt, so an interactive
+        // player learns which number picks which action.
+        assert!(
+            text.contains("1. attack\n2. use item\n3. special\n\n> 3\n\n"),
+            "the menu labels the numbers: {text}"
+        );
         // The special pick, then the unaffordable Zap.
         assert!(
             text.contains("\n> 3\n\n1. Bolt\n2. Zap\n\n> 2\n\n"),
