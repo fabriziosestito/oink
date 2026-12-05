@@ -590,10 +590,16 @@ impl App {
                             .unwrap_or(0);
                         self.pick_selection = (self.pick_selection + 1).min(last);
                     }
-                    Action::Pick(index) => {
+                    Action::Pick(index)
+                        if self
+                            .combat_pick
+                            .as_ref()
+                            .is_some_and(|list| index < list.entries.len()) =>
+                    {
                         self.pick_selection = index;
                         self.combat_pick_confirm(kind)?;
                     }
+                    Action::Pick(_) => {}
                     Action::Confirm => self.combat_pick_confirm(kind)?,
                     Action::Click(position) => {
                         if let Some(id) = self.pick_at(position) {
@@ -2860,6 +2866,79 @@ starting_character:
   inventory: [cleaver]
   resources: { health: 12 }
 "#;
+
+    const PICK_RULEBOOK: &str = r#"
+characteristics:
+  body: { name: Body, min: 1, max: 9, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+abilities:
+  might: { name: Might, characteristic: body }
+items:
+  salve:
+    name: Salve
+    consumable: true
+    effects:
+      resources: { health: 5 }
+  bread:
+    name: Bread
+    consumable: true
+    effects:
+      resources: { health: 2 }
+resources:
+  health: { name: Health, min: 0, max: 12 }
+combat:
+  hp_resource: health
+  attack_ability: might
+  player_defense: 20
+  damage_per_degree: 1
+enemies:
+  orc:
+    name: Orc
+    hp: 6
+    attack: { ability: might, level: 2 }
+    defense: 20
+    damage: 2
+starting_character:
+  abilities: { might: 1 }
+  inventory: [salve, bread]
+  resources: { health: 12 }
+"#;
+
+    /// A fight whose item pick list holds two consumables, for the pick
+    /// screen tests.
+    pub(crate) fn pick_app() -> App {
+        let data = GameData::from_yaml("title: Test", PICK_RULEBOOK).unwrap();
+        let mut engine = Engine::new(COMBAT_STORY, data).unwrap();
+        engine.set_seed(7);
+        let mut app = App::new(engine, false, Presentation::default(), saves(), false).unwrap();
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.screen, Screen::CombatPick(PickKind::Item));
+        app
+    }
+
+    #[test]
+    fn out_of_range_number_picks_do_not_move_the_pick_selection() {
+        let mut app = pick_app();
+        // The list holds two entries. A number key beyond them changes
+        // nothing, and the silent confirm that follows corrupts no
+        // selection.
+        app.update(Action::Pick(9)).unwrap();
+        assert_eq!(
+            app.pick_selection, 0,
+            "the selection stays on the first row"
+        );
+        assert_eq!(
+            app.screen,
+            Screen::CombatPick(PickKind::Item),
+            "nothing was picked"
+        );
+        // An in-range number still picks: the spent entry leaves the pack.
+        let first = app.combat_pick.as_ref().expect("the list is open").entries[0]
+            .id
+            .clone();
+        app.update(Action::Pick(0)).unwrap();
+        assert_eq!(app.screen, Screen::Combat, "the pick resolved");
+        assert!(!app.engine.character().has_item(&first));
+    }
 
     #[test]
     fn an_empty_pick_list_notices_and_stays_on_the_menu() {
