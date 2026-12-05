@@ -695,10 +695,12 @@ A goblin blocks the path.
 
     #[test]
     fn an_unaffordable_combat_spell_notices_and_reprompts() {
-        // Might 9 always beats the goblin defense 1, the goblin never
-        // beats the player defense 30, and Bolt always fizzles at 100,
-        // so the walk is the same on every seed. The spells come out of
-        // a BTreeMap, so Bolt lists first and Zap second.
+        // The walk pins seed 7. Might 9 always beats the goblin
+        // defense 1, and the goblin never beats the player defense 30.
+        // Only the Bolt check is seed-bound: at difficulty 100 it
+        // fizzles unless the dice land a critical, and seed 7 rolls no
+        // critical there. The spells come out of a BTreeMap, so Bolt
+        // lists first and Zap second.
         let text = combat_transcript(vec![2, 1, 0, 0]).unwrap();
         // The special pick, then the unaffordable Zap.
         assert!(
