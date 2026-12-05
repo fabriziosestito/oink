@@ -214,14 +214,16 @@ fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
 }
 
 /// The state a mouse move can change while it only moves a highlight. The
-/// hovered record belongs to it: entering, switching, or leaving a record
-/// must repaint, or the debug tooltip never shows.
-fn highlight(app: &App) -> (Screen, usize, usize, usize, Option<usize>) {
+/// hovered record and the pick row belong to it: entering, switching, or
+/// leaving a record, and moving the combat pick highlight, must repaint,
+/// or the debug tooltip and the highlighted row never show.
+fn highlight(app: &App) -> (Screen, usize, usize, usize, usize, Option<usize>) {
     (
         app.screen,
         app.selected,
         app.menu_selection,
         app.item_selection,
+        app.pick_selection,
         app.hovered,
     )
 }
@@ -477,6 +479,26 @@ mod tests {
         assert!(
             apply(&mut app, TermEvent::Resize(80, 24)).unwrap(),
             "a resize always repaints"
+        );
+    }
+
+    #[test]
+    fn a_hover_that_moves_the_pick_highlight_repaints() {
+        let mut app = crate::tui::app::tests::pick_app();
+        let list = app.combat_pick.as_ref().expect("the list is open");
+        let rows = [
+            (list.entries[0].id.clone(), Rect::new(0, 10, 20, 1)),
+            (list.entries[1].id.clone(), Rect::new(0, 11, 20, 1)),
+        ];
+        app.pick_areas = rows.to_vec();
+        assert!(
+            apply(&mut app, moved(5, 11)).unwrap(),
+            "a hover over the second row must repaint, or the highlight stays behind"
+        );
+        assert_eq!(app.pick_selection, 1);
+        assert!(
+            !apply(&mut app, moved(5, 11)).unwrap(),
+            "the highlight is already there"
         );
     }
 
