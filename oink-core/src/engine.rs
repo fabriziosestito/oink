@@ -2347,6 +2347,40 @@ A rat blocks the path.
     }
 
     #[test]
+    fn a_rejected_item_pick_spends_no_round() {
+        let mut engine = example_engine(TROLL_STORY);
+        engine.set_seed(3);
+        engine.start().unwrap();
+        // One real round first, so the log holds its lines and the
+        // fight keeps running: the troll survives an attack at seed 3.
+        let _ = engine.choose(0).unwrap();
+        let before = engine.snapshot().unwrap();
+        let error = engine.combat_use_item("cleaver").unwrap_err();
+        assert!(error.to_string().contains("not consumable"), "{error}");
+        let after = engine.snapshot().unwrap();
+        assert_eq!(before, after, "the rejected pick leaves no trace");
+    }
+
+    #[test]
+    fn a_rejected_spell_pick_spends_no_round() {
+        let mut engine = example_engine(TROLL_STORY);
+        engine.set_seed(3);
+        engine.start().unwrap();
+        // Zap costs 2 of the 3 stamina, so one cast drains the balance
+        // and the second is rejected. The cast resolves a round, and
+        // the fight keeps running afterwards.
+        let event = engine.combat_cast_spell("zap").unwrap();
+        let Event::Combat { .. } = &event else {
+            panic!("the fight continues after the cast")
+        };
+        let before = engine.snapshot().unwrap();
+        let error = engine.combat_cast_spell("zap").unwrap_err();
+        assert!(error.to_string().contains("not enough stamina"), "{error}");
+        let after = engine.snapshot().unwrap();
+        assert_eq!(before, after, "the rejected pick leaves no trace");
+    }
+
+    #[test]
     fn combat_items_list_only_consumables() {
         let mut engine = example_engine(FIGHT_STORY);
         engine.set_seed(11);
