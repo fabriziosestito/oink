@@ -16,7 +16,7 @@ use crate::picture::{Art, Picture};
 use crate::wrap;
 use oink_bundle::THE_END;
 
-use super::app::{App, PickKind, Screen, Side, Status};
+use super::app::{App, Screen, Side, Status};
 use super::dice::{self, DiceArt};
 use super::text;
 use super::theme::Theme;
@@ -90,7 +90,7 @@ pub fn draw(
         Screen::Item => draw_item(frame, column, app, theme, image),
         Screen::Dice => draw_dice(frame, column, app, theme, dice),
         Screen::Combat => draw_combat(frame, column, app, theme),
-        Screen::CombatPick(kind) => draw_combat_pick(frame, column, app, theme, kind),
+        Screen::CombatPick(_) => draw_combat_pick(frame, column, app, theme),
         Screen::Page | Screen::End => draw_page(frame, column, body, app, theme, portrait, image),
     }
     if footer_height > 0 {
@@ -520,25 +520,13 @@ fn draw_combat(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
 
 /// The pick list of a fight: one row per item or spell, with the selected
 /// row inverted. Every row records its click target.
-fn draw_combat_pick(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme, kind: PickKind) {
+fn draw_combat_pick(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
     let Some(list) = app.combat_pick.as_ref() else {
         return;
     };
+    // The app never installs a pick screen with an empty list: an empty
+    // inventory or spellbook notices and stays on the action menu.
     app.pick_areas.clear();
-    if list.entries.is_empty() {
-        let empty = match kind {
-            PickKind::Item => "Nothing to use.",
-            PickKind::Spell => "No spells.",
-        };
-        frame.render_widget(
-            Paragraph::new(empty).style(theme.hint),
-            Rect {
-                height: 1,
-                ..column
-            },
-        );
-        return;
-    }
     let visible = column.height as usize;
     let first = if app.pick_selection < visible {
         0
