@@ -93,6 +93,7 @@ oink/
 │   │   ├── lib.rs
 │   │   ├── data.rs      # Config, GameData (rulebook-backed)
 │   │   ├── engine.rs    # Engine, Event, Choice + tests
+│   │   ├── combat.rs    # the fight state machine: rounds, actions, outcomes
 │   │   ├── external.rs  # external function bindings
 │   │   ├── tags.rs      # scene tag parsing: mode id from `# mode: <id>`
 │   │   └── markup.rs    # emphasis markup shared by players
@@ -175,11 +176,20 @@ oink/
   since the last call, dice and breakdown included, for the UI.
   `Engine::set_seed(seed)` makes rolls deterministic.
 - `Engine::start() -> Result<Event, EngineError>` /
-  `Engine::choose(index) -> Result<Event, EngineError>`.
+  `Engine::choose(index) -> Result<Event, EngineError>`. While a fight runs,
+  `choose(index)` resolves one action of the combat menu instead; on the last
+  screen of a finished fight, any pick hands the story back.
+  `Engine::combat_use_item(id)` / `Engine::combat_cast_spell(id)` resolve the
+  pick actions; `Engine::combat_item_ids()` lists the consumables of the
+  inventory and `Engine::combat_spell_ids()` the spells.
 - `Event::Scene { mode, text, choices, speaker, mood, portrait, side, map,
   image }` — prose paragraphs + choices to render, with the scene tags
   carried as `Option<String>`. `mode` is the `# mode: <id>` scene tag,
   `prose` by default.
+- `Event::Combat { text, dice, enemy, player, round, actions }` — a running
+  fight (see the `combat` layout in the tag contract). `actions` is empty on
+  the last screen of a finished fight. The state machine lives in
+  `oink-core/src/combat.rs`; the fight state joins save version 3.
 - `Event::TheEnd { text }` — story over. House flavor: the death/ending screen
   references the classic librogame line *"La tua vita e la tua missione
   terminano qui"* (Lupo Solitario). Fighting Fantasy trivia: those books had
@@ -191,7 +201,8 @@ oink/
   `has_item`, `add_item`, `remove_item`, `use_item`, `has_perk`, `add_perk`,
   `remove_perk`, `has_condition`, `add_condition`, `remove_condition`,
   `has_tag`, `ability_level`, `characteristic`, `characteristic_bonus`,
-  `resource`, `spend_resource`, `restore_resource`, `end_scene`, `cast_spell`.
+  `resource`, `spend_resource`, `restore_resource`, `end_scene`, `cast_spell`,
+  `start_combat`, `combat_outcome`, `enemy_hp`.
 
 ## Presentation modes: the tag contract
 
@@ -204,6 +215,7 @@ section updated as the single source of truth):
 | `# mode: prose` | knot | default full-text layout, no picture |
 | `# mode: dialog` | knot | speaker name, portrait column, and prose |
 | `# mode: image` | knot | scene picture above the prose description |
+| `# mode: combat` | knot | fight layout: both fighters, the round log, and the engine action menu |
 | `# speaker: <id>` | knot | character speaking (id defined in `ui.characters`) |
 | `# mood: <id>` | knot | portrait and prose style variant of the speaker |
 | `# portrait: <id>` | knot | explicit portrait override in a dialog scene |
@@ -216,12 +228,23 @@ section updated as the single source of truth):
 The tags configure the whole scene: read them at the top of a knot, and the
 value of the last knot wins when a scene crosses several knots. `oink-core/src/tags.rs`
 parses every key and `Event::Scene` returns `mode`, `speaker`, `mood`,
-`portrait`, `side`, `map`, `image`, `alt`, and `dice`; `mode` defaults to `prose`. The three
-layouts are `prose`, `dialog`, and `image`. The terminal player draws the
+`portrait`, `side`, `map`, `image`, `alt`, and `dice`; `mode` defaults to `prose`. The four
+layouts are `prose`, `dialog`, `image`, and `combat`. The terminal player draws the
 scene picture above the prose in `image`, the speaker name and portrait column
 in `dialog` (on the `side`), and the map label with location markers on the
 fixed map page. The map is not a layout: it is a fixed page that the bar
 buttons open, and `# map:` only sets its active map.
+
+The `combat` layout runs a fight. The knot calls `~ start_combat("<enemy id>")`
+(enemy defined in the `enemies:` section of `rulebook.yaml`), then ends with one
+placeholder choice that is also the first choice of the knot (e.g.
+`* [Fight]`): the engine takes choice index 0 when the fight ends, so the
+outcome branches in the choice body read `combat_outcome()`. The
+engine pauses the story pump, resolves the rounds through `Engine::choose`
+(which routes to the combat menu), shows `Event::Combat`, and the last round of
+the fight shows once with an empty menu before the story resumes. Enemies,
+combat defaults, and item/spell `effects:` live in the rulebook; tags only
+reference, they never carry values.
 Per-line tags stay open: `bladeink` exposes tags per line
 (`Story::get_current_tags`, `Choice::tags`) and per choice, so no runtime
 change is needed, but the engine reads them per scene for now.
@@ -361,6 +384,17 @@ theme, and deployment.
       scene picture, the title, the speaker name, and the item name for the
       rest. `--images auto|text|halfblocks` picks the behavior.
 - [ ] Terminal player extras: a help overlay and a journal of past scenes.
+- [x] Combat loop: `enemies:` and `combat:` in `rulebook.yaml` (hp resource,
+      attack ability, player defense, flee rule), item and spell `effects:`,
+      `start_combat` in a `# mode: combat` knot that ends with one placeholder
+      choice the engine takes when the fight ends, `Event::Combat` with both
+      columns and the action menu, the terminal combat screen with the item
+      and spell picks, the last round shown once before the story resumes,
+      and save version 3. The Kobo player waits for its own screen; until
+      then the shared content scene maps the combat menu to plain choices,
+      so a Kobo reader plays the fight with `Engine::choose(index)` (the
+      pick actions have no target list there and do nothing until
+      re-picked).
 - [x] Gamebook conversion skill: `.agents/skills/convert-gamebook` turns a
       PDF/EPUB gamebook into a bundle under a user ruleset and playtests it
       with the CLI.

@@ -433,3 +433,55 @@ fn a_reader_bar_takes_its_buttons_from_the_config() {
     let bar = ReaderBar::from_config(&config, Header::default());
     assert_eq!(bar.buttons, vec![BarButton::Sheet, BarButton::Log]);
 }
+
+#[test]
+fn the_combat_event_maps_the_action_menu_to_choices() {
+    use oink_core::CombatAction;
+    let combatant = |name: &str| oink_core::Combatant {
+        name: name.to_string(),
+        hp: 4,
+        hp_max: 4,
+        attack: "Might +2".to_string(),
+    };
+    let scene = Scene::from_event(
+        &Event::Combat {
+            text: vec!["The orc blocks the path.".to_string()],
+            dice: None,
+            enemy: combatant("Orc"),
+            player: combatant("You"),
+            round: vec!["You miss the Orc.".to_string()],
+            actions: vec![
+                CombatAction::Attack,
+                CombatAction::UseItem,
+                CombatAction::Special,
+            ],
+        },
+        Vec::new(),
+    );
+    assert!(scene
+        .paragraphs
+        .iter()
+        .flatten()
+        .any(|run| run.text == "The orc blocks the path."));
+    let labels: Vec<String> = scene
+        .choices
+        .iter()
+        .map(|runs| runs.iter().map(|run| run.text.as_str()).collect())
+        .collect();
+    assert_eq!(labels, vec!["attack", "use item", "special"]);
+
+    // The last screen of a fight keeps one choice, and a pick on it hands
+    // the story back.
+    let over = Scene::from_event(
+        &Event::Combat {
+            text: vec![],
+            dice: None,
+            enemy: combatant("Orc"),
+            player: combatant("You"),
+            round: vec![],
+            actions: Vec::new(),
+        },
+        Vec::new(),
+    );
+    assert_eq!(over.choices.len(), 1);
+}

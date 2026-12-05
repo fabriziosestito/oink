@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use oink_core::markup::{self, Emphasis, Run};
 use oink_core::oink_rulebook::{Character, Rulebook};
-use oink_core::{CheckRecord, Event};
+use oink_core::{CheckRecord, Combatant, Event};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::config::{Stat, StatKind};
@@ -137,6 +137,39 @@ impl Line {
     }
 }
 
+/// A running fight, projected for a player without a combat screen.
+///
+/// The terminal player draws its own two-column fight. Every other player
+/// reads the fight from this projection: the fighter status and the round
+/// log become ordinary scene blocks, so a resolved attack shows its text and
+/// its hit points instead of leaving the page unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CombatScene {
+    /// The player fighter.
+    pub player: Combatant,
+    /// The enemy fighter.
+    pub enemy: Combatant,
+    /// The lines of the last resolved round.
+    pub round: Vec<String>,
+}
+
+impl CombatScene {
+    /// The fighter status and the round log, in drawing order.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "{} {}/{} vs {} {}/{}",
+            self.player.name,
+            self.player.hp,
+            self.player.hp_max,
+            self.enemy.name,
+            self.enemy.hp,
+            self.enemy.hp_max,
+        )];
+        lines.extend(self.round.iter().cloned());
+        lines
+    }
+}
+
 /// One scene ready for the center zone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scene {
@@ -166,6 +199,8 @@ pub struct Scene {
     pub paragraphs: Vec<Vec<Run>>,
     /// Checks made since the previous step.
     pub checks: Vec<CheckRecord>,
+    /// The fight a combat scene shows, with its fighters and round log.
+    pub combat: Option<CombatScene>,
     /// Choice text, each parsed into emphasis runs.
     pub choices: Vec<Vec<Run>>,
     /// True for the story ending.
@@ -186,6 +221,7 @@ impl Default for Scene {
             dice: None,
             paragraphs: Vec::new(),
             checks: Vec::new(),
+            combat: None,
             choices: Vec::new(),
             ending: false,
         }
@@ -223,6 +259,7 @@ impl Scene {
                     .map(|paragraph| markup::parse(paragraph))
                     .collect(),
                 checks,
+                combat: None,
                 choices: choices
                     .iter()
                     .map(|choice| markup::parse(&choice.text))
@@ -240,17 +277,56 @@ impl Scene {
                 ending: true,
                 ..Self::default()
             },
+            // A running fight draws its own screen in players that have
+            // one. The shared scene keeps the paused prose and the dice tag,
+            // projects the fighters and the round log as ordinary blocks,
+            // and maps the action menu to plain choices in the same order,
+            // so a player without a combat screen still plays the fight
+            // with `Engine::choose(index)`. An empty menu is the last screen
+            // of the fight, and its one choice hands the story back.
+            Event::Combat {
+                text,
+                dice,
+                enemy,
+                player,
+                round,
+                actions,
+            } => Self {
+                dice: dice.clone(),
+                paragraphs: text
+                    .iter()
+                    .map(|paragraph| markup::parse(paragraph))
+                    .collect(),
+                checks,
+                combat: Some(CombatScene {
+                    player: player.clone(),
+                    enemy: enemy.clone(),
+                    round: round.clone(),
+                }),
+                choices: if actions.is_empty() {
+                    vec![markup::parse("continue")]
+                } else {
+                    actions
+                        .iter()
+                        .map(|action| markup::parse(action.label()))
+                        .collect()
+                },
+                ..Self::default()
+            },
         }
     }
 
-    /// The full page flow: prose, compact passive results, then numbered
-    /// choices.
+    /// The full page flow: prose, compact passive results, the fight status
+    /// and round log, then numbered choices.
     ///
     /// Blocks are separated by one blank line. A paragraph with no text adds
     /// nothing. The column count is clamped to at least one. Only passive
     /// checks reach the flow, as one compact line each with the ability name
     /// resolved from the rulebook: active checks belong to the dice overlay
-    /// or to the debug diagnostics, never to the shared reader flow.
+    /// or to the debug diagnostics, never to the shared reader flow. A
+    /// running fight adds its fighter status and the lines of the last round,
+    /// so a player without a combat screen still sees the result of each
+    /// action.
     pub fn lines(&self, rulebook: &Rulebook, columns: usize) -> Vec<Line> {
         let columns = columns.max(1);
         let mut lines = Vec::new();
@@ -281,6 +357,17 @@ impl Scene {
                     columns,
                     Tone::Dim,
                 ));
+            }
+        }
+        if let Some(combat) = &self.combat {
+            let combat_lines = combat.lines();
+            if !combat_lines.is_empty() {
+                if !lines.is_empty() {
+                    lines.push(Line::blank());
+                }
+                for text in combat_lines {
+                    lines.extend(wrap_text(&text, columns, Tone::Dim));
+                }
             }
         }
         if !self.choices.is_empty() {
@@ -1063,6 +1150,83 @@ abilities:
         let scene = Scene::from_event(&event, Vec::new());
         assert!(scene.ending);
         assert_eq!(scene.dice.as_deref(), Some("overlay"));
+    }
+
+    fn combat_event(actions: Vec<oink_core::CombatAction>) -> Event {
+        Event::Combat {
+            text: vec!["The orc blocks the pass.".to_string()],
+            dice: Some("overlay".to_string()),
+            enemy: oink_core::Combatant {
+                name: "Orc".to_string(),
+                hp: 4,
+                hp_max: 6,
+                attack: "Might +2".to_string(),
+            },
+            player: oink_core::Combatant {
+                name: "You".to_string(),
+                hp: 9,
+                hp_max: 12,
+                attack: "Might +5".to_string(),
+            },
+            round: vec![
+                "You hit the Orc for 2.".to_string(),
+                "The Orc misses you.".to_string(),
+            ],
+            actions,
+        }
+    }
+
+    #[test]
+    fn a_combat_scene_keeps_its_dice_tag_and_projects_the_fight() {
+        let event = combat_event(vec![
+            oink_core::CombatAction::Attack,
+            oink_core::CombatAction::UseItem,
+        ]);
+        let scene = Scene::from_event(&event, Vec::new());
+        // The overlay works inside a fight only when the tag survives the
+        // projection into the shared scene.
+        assert_eq!(scene.dice.as_deref(), Some("overlay"));
+        let combat = scene.combat.as_ref().expect("the fight is projected");
+        assert_eq!(combat.player.hp, 9);
+        assert_eq!(combat.enemy.hp, 4);
+
+        let lines = flow(&scene, 80);
+        let texts: Vec<String> = lines.iter().map(Line::text).collect();
+        assert!(
+            texts.contains(&"You 9/12 vs Orc 4/6".to_string()),
+            "the fighter status reaches the page: {texts:?}"
+        );
+        assert!(
+            texts.contains(&"You hit the Orc for 2.".to_string()),
+            "the round log reaches the page: {texts:?}"
+        );
+        assert!(
+            texts.contains(&"The Orc misses you.".to_string()),
+            "the round log reaches the page: {texts:?}"
+        );
+        // The action menu still maps to numbered choices, after the fight
+        // block and a blank separator.
+        let menu = texts
+            .iter()
+            .position(|text| text.starts_with("1. attack"))
+            .expect("the menu is a choice list");
+        assert!(texts[menu - 1].is_empty(), "{texts:?}");
+        assert_eq!(texts[menu + 1], "2. use item");
+    }
+
+    #[test]
+    fn the_last_combat_screen_keeps_the_fight_and_offers_continue() {
+        let event = combat_event(Vec::new());
+        let scene = Scene::from_event(&event, Vec::new());
+        assert!(scene.combat.is_some(), "the last round still shows");
+        assert_eq!(scene.choices.len(), 1);
+        let lines = flow(&scene, 80);
+        let texts: Vec<String> = lines.iter().map(Line::text).collect();
+        assert!(
+            texts.contains(&"You 9/12 vs Orc 4/6".to_string()),
+            "{texts:?}"
+        );
+        assert!(texts.iter().any(|text| text == "1. continue"), "{texts:?}");
     }
 
     fn check(outcome: &str) -> CheckRecord {

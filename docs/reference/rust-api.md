@@ -59,7 +59,7 @@ not the live character. `Rc` shares one rulebook allocation within a thread.
 | `set_seed(&mut self, seed: u64)` | `()` | Replaces the rulebook dice source with deterministic dice |
 | `take_changes(&mut self)` | `Vec<StateChange>` | Returns and empties mutation notices |
 | `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties check records |
-| `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, and the last event as one JSON save |
+| `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, and the last event as one JSON save |
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
 | `last_event(&self)` | `Option<&Event>` | The last event the story produced |
 
@@ -68,9 +68,12 @@ Drop a character borrow before advancing or mutating the engine.
 Queues accumulate until drained. `snapshot()` does not drain the queues;
 `restore()` clears them.
 
-The save envelope has the format version `SAVE_VERSION`, which is 2. The file
-holds the story state, the `Character`, the dice state, the last `Event`, and
-a checksum of that payload. A file with another version, a missing checksum,
+The save envelope has the format version `SAVE_VERSION`, which is 3. The file
+holds the story state, the `Character`, the dice state, the last `Event`, the
+fight state, and a checksum of that payload. The fight state covers the
+running `combat`, the `last_fight` with its outcome, and the `fight_over`
+flag, so a save made mid-fight restores the same round. A file with another
+version, a missing checksum,
 or a checksum that does not match the payload fails with `EngineError::Save`
 before the story runtime parses it. Restoring needs the same story source and
 rulebook: the engine keeps its compiled story and bindings and replaces only
@@ -101,6 +104,15 @@ pub enum Event {
         choices: Vec<Choice>,
     },
     TheEnd { dice: Option<String>, text: Vec<String> },
+    /// A fight is running. `text` and `dice` carry the paused scene.
+    Combat {
+        text: Vec<String>,
+        dice: Option<String>,
+        enemy: Combatant,
+        player: Combatant,
+        round: Vec<String>,
+        actions: Vec<CombatAction>,
+    },
 }
 
 pub enum EngineError {
@@ -111,8 +123,8 @@ pub enum EngineError {
 ```
 
 Text contains trimmed, nonempty output chunks. `Scene.mode` is the scene
-layout from the `# mode: <id>` knot tag: `prose`, `dialog`, or `image`, and
-`prose` without one. `Scene.speaker`, `mood`, `portrait`, `side`, and `map`
+layout from the `# mode: <id>` knot tag: `prose`, `dialog`, `image`, or
+`combat`, and `prose` without one. `Scene.speaker`, `mood`, `portrait`, `side`, and `map`
 carry the values of the other scene tags, or `None` without the tag.
 `Scene.image` carries the `# image: <path>` value, a file path relative to the
 bundle directory, or `None` without the tag. `Scene.alt` carries the
@@ -300,6 +312,61 @@ Errors include `UnknownSpell`, `UnknownDifficulty`, `UnknownResource`,
 dice sequence unchanged. Resolved casts pay even on failure.
 Direct Rust callers receive notices in `changes`; the engine binding queues them.
 
+## Combat
+
+The combat state machine lives in `oink-core/src/combat.rs`. The engine
+exposes a running fight through `Event::Combat` and routes picks to it:
+
+```rust
+impl Engine {
+    /// While a fight runs, the index picks one action of the menu.
+    pub fn choose(&mut self, index: usize) -> Result<Event, EngineError>;
+
+    /// The pick actions resolve one round each.
+    pub fn combat_use_item(&mut self, id: &str) -> Result<Event, EngineError>;
+    pub fn combat_cast_spell(&mut self, id: &str) -> Result<Event, EngineError>;
+
+    /// The pick targets the fight offers: the consumables of the
+    /// inventory, and the spells.
+    pub fn combat_item_ids(&self) -> Vec<String>;
+    pub fn combat_spell_ids(&self) -> Vec<String>;
+}
+
+pub enum CombatAction {
+    Attack,
+    UseItem,
+    Special,
+    Flee,
+    Bribe,
+}
+
+impl CombatAction {
+    /// The label a player draws on the action menu.
+    pub fn label(self) -> &'static str;
+}
+
+/// The view of one fighter, for the two-column combat screen.
+pub struct Combatant {
+    pub name: String,
+    pub hp: i32,
+    pub hp_max: i32,
+    pub attack: String,
+}
+
+/// The engine state of one fight: the enemy id, the hit points, the round,
+/// the round log, the action menu, and the scene the story had read when
+/// the fight paused it. It joins save version 3.
+pub struct Fight {
+    /* fields omitted */
+}
+```
+
+While a fight runs, `Event::Combat` replaces `Event::Scene`. Its `actions`
+list is the menu in order, and an `Event::Combat` with an empty `actions` list
+is the last screen of a finished fight: the next pick resumes the story. The
+outcomes are `won`, `lost`, `fled`, and `bribed`, read through the
+`combat_outcome()` binding.
+
 ## UI config
 
 `oink-ui` reads the `ui` block of `config.yaml` and owns the shared reader
@@ -344,6 +411,11 @@ let mut log = Log::default();
 log.push("item added: Brass Key");
 let panel = log.panel(40);
 ```
+
+`Scene::from_event` projects an engine event into the shared page. A running
+fight keeps its `# dice:` tag and carries the fighters and the lines of the
+last round in `Scene::combat`, so a player without a combat screen still shows
+each hit and the hit points.
 
 `Header::new` builds the flat bar values. `Panel::sheet`, `Panel::inventory`,
 and `Panel::log` wrap to a column count. `Pager` splits the lines by rows and

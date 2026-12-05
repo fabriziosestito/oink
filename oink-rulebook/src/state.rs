@@ -1,6 +1,6 @@
 //! Mutable character state and change events.
 
-use crate::model::{CreationPools, Rulebook};
+use crate::model::{CreationPools, Enemy, Rulebook};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -149,6 +149,29 @@ impl Character {
         }
 
         character.apply_grants(rulebook);
+        character
+    }
+
+    /// Build the sheet of one enemy for combat checks. Characteristics
+    /// come from the rulebook defaults, the sheet carries nothing else,
+    /// and the attack ability sits at its enemy level. The engine tracks
+    /// the enemy hit points on the combat state, not on this sheet.
+    pub fn from_enemy(rulebook: &Rulebook, enemy: &Enemy) -> Self {
+        let mut character = Self {
+            level: 1,
+            ..Default::default()
+        };
+        for (id, definition) in &rulebook.characteristics {
+            let value = definition.default.unwrap_or(definition.min);
+            character
+                .characteristics
+                .insert(id.clone(), value.clamp(definition.min, definition.max));
+        }
+        if rulebook.abilities.contains_key(&enemy.attack.ability) {
+            character
+                .abilities
+                .insert(enemy.attack.ability.clone(), enemy.attack.level.max(0));
+        }
         character
     }
 
@@ -814,6 +837,21 @@ impl Character {
         self.resource(id).is_some_and(|current| {
             amount >= 0 && i64::from(current) - i64::from(amount) >= i64::from(definition.min)
         })
+    }
+
+    /// Subtract `amount` from the resource, clamping at the floor. A hit
+    /// can take more than the current balance, so damage never refuses;
+    /// the floor stops the drop. Negative amounts change nothing.
+    pub fn damage_resource(
+        &mut self,
+        rulebook: &Rulebook,
+        id: &str,
+        amount: i32,
+    ) -> Vec<StateChange> {
+        if amount <= 0 {
+            return Vec::new();
+        }
+        self.change_resource(rulebook, id, -amount)
     }
 
     pub fn restore_resource(

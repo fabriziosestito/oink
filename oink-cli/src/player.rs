@@ -8,7 +8,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 
 use oink_core::markup;
 use oink_core::oink_rulebook::{Rulebook, StateChange};
-use oink_core::{CheckRecord, Choice, Event};
+use oink_core::{CheckRecord, Choice, CombatAction, EngineError, Event};
 use oink_ui::reader;
 use ratatui::crossterm::terminal;
 
@@ -167,8 +167,190 @@ pub fn run(
                 };
                 event = engine.choose(pick)?;
             }
+            Event::Combat { .. } => {
+                let Event::Combat {
+                    ref text,
+                    ref enemy,
+                    ref player,
+                    ref round,
+                    ref actions,
+                    ..
+                } = event
+                else {
+                    unreachable!("the arm matched a combat event")
+                };
+                print_scene(
+                    out,
+                    text,
+                    &checks,
+                    &changes,
+                    &details.rulebook,
+                    details.debug,
+                    details.width,
+                )?;
+                print_combat(out, player, enemy, round, details.width)?;
+                if actions.is_empty() {
+                    // The fight just ended: the last round shows once, and
+                    // the story continues without another prompt.
+                    event = engine.choose(0)?;
+                    continue;
+                }
+                let lines: Vec<String> = actions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, action)| format!("{}. {}", index + 1, action.label()))
+                    .collect();
+                print_numbered(out, &lines, details.width)?;
+                let Some(pick) = input.pick(lines.len(), out)? else {
+                    return Ok(());
+                };
+                let next = match actions[pick] {
+                    CombatAction::UseItem => {
+                        let items = engine.combat_item_ids();
+                        if items.is_empty() {
+                            // No consumable to use: back to the menu
+                            // without spending the round.
+                            writeln!(out, "Nothing to use.")?;
+                            writeln!(out)?;
+                            continue;
+                        }
+                        let names = |id: &str| {
+                            engine
+                                .data
+                                .rulebook
+                                .items
+                                .get(id)
+                                .map(|item| item.name.clone())
+                        };
+                        let lines = numbered(&items, names);
+                        let Some(event) = pick_until_resolved(
+                            out,
+                            &mut input,
+                            items.len(),
+                            &lines,
+                            details.width,
+                            |target| engine.combat_use_item(&items[target]),
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        event
+                    }
+                    CombatAction::Special => {
+                        let spells = engine.combat_spell_ids();
+                        if spells.is_empty() {
+                            writeln!(out, "No spells.")?;
+                            writeln!(out)?;
+                            continue;
+                        }
+                        let names = |id: &str| {
+                            engine
+                                .data
+                                .rulebook
+                                .spells
+                                .get(id)
+                                .map(|spell| spell.name.clone())
+                        };
+                        let lines = numbered(&spells, names);
+                        let Some(event) = pick_until_resolved(
+                            out,
+                            &mut input,
+                            spells.len(),
+                            &lines,
+                            details.width,
+                            |target| engine.combat_cast_spell(&spells[target]),
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        event
+                    }
+                    _ => engine.choose(pick)?,
+                };
+                event = next;
+            }
         }
     }
+}
+
+/// `id. name` lines for a pick list, in list order.
+fn numbered<N: Fn(&str) -> Option<String>>(ids: &[String], names: N) -> Vec<String> {
+    ids.iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let name = names(id).unwrap_or_else(|| id.clone());
+            format!("{}. {name}", index + 1)
+        })
+        .collect()
+}
+
+/// Ask for one entry of a pick list until the engine resolves it. A
+/// failed pick, for example a spell the balance cannot pay, is
+/// recoverable: the notice re-prompts the list, the way the
+/// full-screen player keeps the list open (app.rs). `None` returns
+/// when the input ends.
+fn pick_until_resolved(
+    out: &mut dyn Write,
+    input: &mut Input,
+    count: usize,
+    lines: &[String],
+    width: usize,
+    mut resolve: impl FnMut(usize) -> Result<Event, EngineError>,
+) -> Result<Option<Event>, Box<dyn Error>> {
+    loop {
+        print_numbered(out, lines, width)?;
+        let Some(target) = input.pick(count, out)? else {
+            return Ok(None);
+        };
+        match resolve(target) {
+            Ok(event) => return Ok(Some(event)),
+            Err(error) => {
+                writeln!(out, "{error}")?;
+                writeln!(out)?;
+            }
+        }
+    }
+}
+
+/// One combat status line, then the round log.
+fn print_combat(
+    out: &mut dyn Write,
+    player: &oink_core::Combatant,
+    enemy: &oink_core::Combatant,
+    round: &[String],
+    width: usize,
+) -> io::Result<()> {
+    let line = format!(
+        "[combat] {} {}/{} ({}) vs {} {}/{} ({})",
+        player.name,
+        player.hp,
+        player.hp_max,
+        player.attack,
+        enemy.name,
+        enemy.hp,
+        enemy.hp_max,
+        enemy.attack,
+    );
+    for line in wrap_plain(&line, width) {
+        writeln!(out, "{line}")?;
+    }
+    for line in round {
+        for wrapped in wrap_plain(line, width) {
+            writeln!(out, "{wrapped}")?;
+        }
+    }
+    writeln!(out)?;
+    Ok(())
+}
+
+fn print_numbered(out: &mut dyn Write, lines: &[String], width: usize) -> io::Result<()> {
+    for line in lines {
+        for wrapped in wrap_plain(line, width) {
+            writeln!(out, "{wrapped}")?;
+        }
+    }
+    writeln!(out)?;
+    Ok(())
 }
 
 fn text_width(terminal: bool) -> usize {
@@ -420,5 +602,131 @@ Inside.
             error.to_string(),
             "choice 3 is out of range: this scene has 2 choices"
         );
+    }
+
+    const COMBAT_RULEBOOK: &str = "
+characteristics:
+  body:
+    name: Body
+    min: 1
+    max: 9
+    default: 5
+    bonus:
+      thresholds:
+        - { at: 1, bonus: 0 }
+abilities:
+  might: { name: Might, characteristic: body }
+  spark: { name: Spark, characteristic: body }
+resources:
+  stamina: { name: Stamina, min: 0, max: 1 }
+  health: { name: Health, min: 0, max: 12 }
+items:
+  sword:
+    name: Sword
+    effects:
+      damage: 1
+spells:
+  zap:
+    name: Zap
+    ability: spark
+    cost: { resource: stamina, amount: 2 }
+    check: { difficulty: 8 }
+  bolt:
+    name: Bolt
+    ability: spark
+    cost: { resource: stamina, amount: 0 }
+    check: { difficulty: 100 }
+combat:
+  hp_resource: health
+  attack_ability: might
+  player_defense: 30
+  damage_per_degree: 1
+enemies:
+  goblin:
+    name: Goblin
+    hp: 1
+    attack: { ability: might, level: 0 }
+    defense: 1
+    damage: 0
+starting_character:
+  characteristics: { body: 5 }
+  abilities: { might: 9, spark: 1 }
+  inventory: [sword]
+  resources: { stamina: 1, health: 12 }
+";
+
+    const COMBAT_STORY: &str = r#"
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+-> fight
+
+=== fight ===
+# mode: combat
+A goblin blocks the path.
+~ start_combat("goblin")
+* [Fight]
+    { combat_outcome() == "won":
+        The goblin falls.
+    - else:
+        The goblin stands.
+    }
+    -> END
+"#;
+
+    fn combat_bundle() -> Bundle {
+        Bundle {
+            dir: PathBuf::new(),
+            config: "title: Spells".to_string(),
+            rulebook: COMBAT_RULEBOOK.to_string(),
+            story: Story::Ink(COMBAT_STORY.to_string()),
+        }
+    }
+
+    fn combat_transcript(picks: Vec<usize>) -> Result<String, Box<dyn Error>> {
+        let mut out = Vec::new();
+        run(
+            &combat_bundle(),
+            Some(7),
+            Input::Scripted(picks.into_iter()),
+            false,
+            80,
+            &mut out,
+        )?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn an_unaffordable_combat_spell_notices_and_reprompts() {
+        // The walk pins seed 7. Might 9 always beats the goblin
+        // defense 1, and the goblin never beats the player defense 30.
+        // Only the Bolt check is seed-bound: at difficulty 100 it
+        // fizzles unless the dice land a critical, and seed 7 rolls no
+        // critical there. The spells come out of a BTreeMap, so Bolt
+        // lists first and Zap second.
+        let text = combat_transcript(vec![2, 1, 0, 0]).unwrap();
+        // The action menu prints before the prompt, so an interactive
+        // player learns which number picks which action.
+        assert!(
+            text.contains("1. attack\n2. use item\n3. special\n\n> 3\n\n"),
+            "the menu labels the numbers: {text}"
+        );
+        // The special pick, then the unaffordable Zap.
+        assert!(
+            text.contains("\n> 3\n\n1. Bolt\n2. Zap\n\n> 2\n\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("not enough stamina: need 2, have 1\n\n"),
+            "the failed pick prints its notice: {text}"
+        );
+        // The notice re-prompts the same list, and the game goes on.
+        assert_eq!(
+            text.matches("1. Bolt\n2. Zap").count(),
+            2,
+            "the list asks again after the notice: {text}"
+        );
+        assert!(text.contains("The Bolt fizzles."), "{text}");
+        assert!(text.contains("The goblin falls."), "{text}");
+        assert!(text.ends_with(&format!("{THE_END}\n")), "{text}");
     }
 }

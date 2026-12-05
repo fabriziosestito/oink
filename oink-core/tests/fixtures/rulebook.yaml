@@ -90,6 +90,8 @@ conditions:
     modifiers:
       characteristics: { mind: 2 }
     duration: 2
+  refreshed:
+    name: Refreshed
 
 environments:
   dark:
@@ -109,9 +111,20 @@ items:
     name: Potion
     consumable: true
     applies_conditions: [buzzed]
+  salve:
+    name: Salve
+    consumable: true
+    effects:
+      resources: { health: 5 }
+      conditions: [refreshed]
+  cleaver:
+    name: Cleaver
+    effects:
+      damage: 2
 
 resources:
   stamina: { name: Stamina, min: 0, max: 5 }
+  health: { name: Health, min: 0, max: 12 }
 
 spells:
   zap:
@@ -119,13 +132,41 @@ spells:
     ability: spark
     cost: { resource: stamina, amount: 2 }
     check: { difficulty: 7 }
+    effects:
+      damage: 3
+      conditions: [tired]
+
+combat:
+  hp_resource: health
+  attack_ability: might
+  player_defense: 8
+  damage_per_degree: 1
+  flee: { ability: sneak, difficulty: 6 }
+
+enemies:
+  orc:
+    name: Orc
+    hp: 6
+    attack: { ability: might, level: 2 }
+    defense: 7
+    damage: 2
+    on_hit: [tired]
+    actions:
+      flee: true
+      bribe: { ability: wits, difficulty: 9 }
+  troll:
+    name: Troll
+    hp: 20
+    attack: { ability: might, level: 5 }
+    defense: 20
+    damage: 4
 
 starting_character:
   characteristics: { body: 2, mind: 5 }
   abilities: { might: 1, wits: 2, spark: 1 }
   perks: [keen]
-  inventory: [stick, potion]
-  resources: { stamina: 3 }
+  inventory: [stick, potion, cleaver, salve]
+  resources: { stamina: 3, health: 12 }
 
 character_creation:
   mode: pool

@@ -155,7 +155,7 @@ value does not overwrite a previous value.
 
 | Tag | Meaning |
 | --- | --- |
-| `mode: <id>` | Selects the page layout. The values are `prose` (the default), `dialog`, and `image`. |
+| `mode: <id>` | Selects the page layout. The values are `prose` (the default), `dialog`, `image`, and `combat`. |
 | `speaker: <id>` | Names the character that speaks. The player resolves the id against `ui.characters`. |
 | `mood: <id>` | Selects a mood variant of the speaker: its portrait and its prose style. The player resolves the id against the `moods` of the speaker. |
 | `portrait: <id>` | Overrides the portrait of a dialog scene. Without the tag, the scene shows the portrait of the speaker. |
@@ -165,7 +165,7 @@ value does not overwrite a previous value.
 | `alt: <text>` | Names the scene picture. A player that cannot draw the picture shows the text in its place. |
 | `dice: <id>` | Selects how the player shows the active checks of the scene. `overlay` draws the dice overlay and no check line. Without the tag, an active check draws no line by default; `oink run --debug` reveals the calculations. Passive checks keep their compact line in both cases. |
 
-The three layouts differ in what they draw:
+The four layouts differ in what they draw:
 
 - `prose` draws the text and the choices. It is the default and draws no
   picture, even when the scene has an `image` tag.
@@ -174,6 +174,9 @@ The three layouts differ in what they draw:
   prose style.
 - `image` draws the scene picture above the prose. The prose is the
   description of the picture. The `alt` tag names the picture.
+- `combat` draws the fight: both fighters, the round log, and the engine
+  action menu. The knot opens the fight with `start_combat`, and the engine
+  runs the rounds through its own menu. See [Combat](#combat).
 
 The map is not a layout. The `map` tag sets the active map that the fixed map
 page shows. See [UI configuration](ui.md#fixed-pages-and-modes). The map page
@@ -300,6 +303,61 @@ VAR result = ""
 
 This example uses the sample spell, whose cost is 2 Focus with a minimum of 0.
 The story owns all spell consequences beyond the resource cost.
+
+## Combat
+
+A fight opens with `start_combat(enemy)` in a knot tagged `# mode: combat`.
+The knot must end with one placeholder choice, and that choice must be the
+first choice of the knot, such as `* [Fight]`: the engine pauses the story
+there, runs the rounds through its own action menu, and takes choice index 0
+when the fight ends, so the outcome branches in the choice body read the
+final result.
+
+| Function | Return value | Behavior |
+| --- | --- | --- |
+| `start_combat(enemy)` | none | Opens the fight and pauses the story until it ends |
+| `combat_outcome()` | string | `won`, `lost`, `fled`, or `bribed` after a fight; empty before any fight has ended |
+| `enemy_hp()` | integer | Enemy hit points left, of the running or the last fight |
+
+The action menu is the engine's: attack, use item, special (a spell), flee,
+and bribe, with flee and bribe only when the enemy allows them. The menu
+resolves one round per pick, and a standing enemy answers with its own attack.
+A lost fight does not end the story: the story decides what a defeat means.
+
+```ink
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+-> bridge
+
+=== bridge ===
+# mode: combat
+# dice: overlay
+An orc holds the bridge.
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "won":
+        The orc falls. -> across
+    - else:
+        { combat_outcome() == "lost":
+            The bridge takes you. -> END
+        - else:
+            { combat_outcome() == "fled":
+                You slip past. -> across
+            - else:
+                The orc takes your coin. -> across
+            }
+        }
+    }
+}
+
+=== across ===
++ [Walk on]
+    -> END
+```
+
+The placeholder choice never shows in the player: the engine replaces the menu
+with the combat actions while the fight runs. Note that bladeink needs nested
+conditionals, as the demo story shows.
 
 ## Emphasis in prose
 
