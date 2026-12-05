@@ -59,7 +59,7 @@ not the live character. `Rc` shares one rulebook allocation within a thread.
 | `set_seed(&mut self, seed: u64)` | `()` | Replaces the rulebook dice source with deterministic dice |
 | `take_changes(&mut self)` | `Vec<StateChange>` | Returns and empties mutation notices |
 | `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties check records |
-| `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, and the last event as one JSON save |
+| `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, and the last event as one JSON save |
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
 | `last_event(&self)` | `Option<&Event>` | The last event the story produced |
 
@@ -68,9 +68,12 @@ Drop a character borrow before advancing or mutating the engine.
 Queues accumulate until drained. `snapshot()` does not drain the queues;
 `restore()` clears them.
 
-The save envelope has the format version `SAVE_VERSION`, which is 2. The file
-holds the story state, the `Character`, the dice state, the last `Event`, and
-a checksum of that payload. A file with another version, a missing checksum,
+The save envelope has the format version `SAVE_VERSION`, which is 3. The file
+holds the story state, the `Character`, the dice state, the last `Event`, the
+fight state, and a checksum of that payload. The fight state covers the
+running `combat`, the `last_fight` with its outcome, and the `fight_over`
+flag, so a save made mid-fight restores the same round. A file with another
+version, a missing checksum,
 or a checksum that does not match the payload fails with `EngineError::Save`
 before the story runtime parses it. Restoring needs the same story source and
 rulebook: the engine keeps its compiled story and bindings and replaces only
