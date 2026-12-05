@@ -554,7 +554,9 @@ impl Engine {
 
     /// The last screen of a finished fight: the final round and both
     /// fighters, with an empty menu. The next pick resumes the story.
-    fn combat_event_over(&self) -> Result<Event, EngineError> {
+    /// The event joins `last_event`, so a save made now restores this
+    /// screen and not the one before the fight.
+    fn combat_event_over(&mut self) -> Result<Event, EngineError> {
         let state = self.state.borrow();
         let fight = state
             .last_fight
@@ -595,7 +597,7 @@ impl Engine {
             .get(&enemy.attack.ability)
             .map(|ability| (ability.name.clone(), enemy.attack.level))
             .unwrap_or_else(|| ("attack".to_string(), enemy.attack.level));
-        Ok(Event::Combat {
+        let event = Event::Combat {
             text: fight.text.clone(),
             dice: dice_from_tags(&fight.tags),
             enemy: Combatant {
@@ -612,12 +614,15 @@ impl Engine {
             },
             round: fight.log.clone(),
             actions: Vec::new(),
-        })
+        };
+        self.last_event = Some(event.clone());
+        Ok(event)
     }
 
     /// The combat screen: the paused scene, both fighters, the last round,
-    /// and the action menu.
-    fn combat_event(&self) -> Result<Event, EngineError> {
+    /// and the action menu. The event joins `last_event`, so a save made
+    /// now restores this round and not the opening screen.
+    fn combat_event(&mut self) -> Result<Event, EngineError> {
         let state = self.state.borrow();
         let fight = state
             .combat
@@ -658,7 +663,7 @@ impl Engine {
             .get(&enemy.attack.ability)
             .map(|ability| (ability.name.clone(), enemy.attack.level))
             .unwrap_or_else(|| ("attack".to_string(), enemy.attack.level));
-        Ok(Event::Combat {
+        let event = Event::Combat {
             text: fight.text.clone(),
             dice: dice_from_tags(&fight.tags),
             enemy: Combatant {
@@ -675,7 +680,9 @@ impl Engine {
             },
             round: fight.log.clone(),
             actions: fight.actions.clone(),
-        })
+        };
+        self.last_event = Some(event.clone());
+        Ok(event)
     }
 
     fn resume(&mut self) -> Result<Event, EngineError> {
@@ -711,9 +718,9 @@ impl Engine {
                     fight.tags = tags.clone();
                 }
             }
-            let event = self.combat_event()?;
-            self.last_event = Some(event.clone());
-            return Ok(event);
+            // combat_event stores the fight screen in last_event, so a
+            // save made here restores it.
+            return self.combat_event();
         }
         let choices: Vec<Choice> = self
             .story
@@ -2332,23 +2339,37 @@ A troll blocks the path.
         let mut engine = example_engine(TROLL_STORY);
         engine.set_seed(3);
         engine.start().unwrap();
-        engine.choose(0).unwrap();
-        let snapshot = engine.snapshot().unwrap();
-        let Event::Combat { enemy, round, .. } = engine.last_event.clone().unwrap() else {
+        // The event choose returned: the round just resolved, with its
+        // log, not the opening screen with the empty one.
+        let saved = engine.choose(0).unwrap();
+        let Event::Combat {
+            enemy: saved_enemy,
+            player: saved_player,
+            round: saved_round,
+            actions: saved_actions,
+            ..
+        } = &saved
+        else {
             panic!("the fight is running")
         };
+        assert!(!saved_round.is_empty(), "one round has resolved");
+        let snapshot = engine.snapshot().unwrap();
 
         // Move the fight on, then step back into the snapshot.
         let _ = engine.choose(0).unwrap();
         let event = engine.restore(&snapshot).unwrap();
         match &event {
             Event::Combat {
-                enemy: restored,
-                round: restored_round,
+                enemy,
+                player,
+                round,
+                actions,
                 ..
             } => {
-                assert_eq!(&enemy, restored);
-                assert_eq!(&round, restored_round);
+                assert_eq!(enemy, saved_enemy);
+                assert_eq!(player, saved_player);
+                assert_eq!(round, saved_round);
+                assert_eq!(actions, saved_actions);
             }
             _ => panic!("the restore returns the fight"),
         }
