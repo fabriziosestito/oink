@@ -2239,6 +2239,95 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
     }
 
     #[test]
+    fn combat_spell_effects_land_only_with_the_spell() {
+        let yaml = r#"
+characteristics:
+  body: { name: Body, min: 1, max: 9, default: 5, bonus: { thresholds: [ { at: 1, bonus: 0 } ] } }
+abilities:
+  might: { name: Might, characteristic: body }
+resources:
+  health: { name: Health, min: 0, max: 20 }
+spells:
+  sputter:
+    name: Sputter
+    ability: might
+    cost: { resource: health, amount: 0 }
+    check: { difficulty: 100 }
+    effects:
+      resources: { health: 2 }
+      damage: 1
+  flare:
+    name: Flare
+    ability: might
+    cost: { resource: health, amount: 0 }
+    check: { difficulty: 1 }
+    effects:
+      resources: { health: 2 }
+      damage: 1
+combat:
+  hp_resource: health
+  attack_ability: might
+  player_defense: 30
+  damage_per_degree: 1
+enemies:
+  rat:
+    name: Rat
+    hp: 40
+    attack: { ability: might, level: 0 }
+    defense: 1
+    damage: 0
+starting_character:
+  characteristics: { body: 5 }
+  abilities: { might: 9 }
+  resources: { health: 10 }
+"#;
+        let story = r#"
+EXTERNAL start_combat(enemy)
+-> fight
+
+=== fight ===
+# mode: combat
+A rat blocks the path.
+~ start_combat("rat")
+* [Fight]
+    -> END
+"#;
+        let data = GameData::from_yaml("title: Test", yaml).unwrap();
+        let mut engine = Engine::new(story, data).unwrap();
+        engine.start().unwrap();
+        // Might 9 with 2d6 never reaches 100, so the Sputter always
+        // fizzles, and its effects must not touch the caster.
+        let event = engine.combat_cast_spell("sputter").unwrap();
+        let Event::Combat { round, .. } = &event else {
+            panic!("the fight continues after the fizzle")
+        };
+        assert!(
+            round
+                .iter()
+                .any(|line| line.contains("The Sputter fizzles.")),
+            "{round:?}"
+        );
+        assert_eq!(
+            engine.character().resource("health"),
+            Some(10),
+            "a fizzled cast delivers no effects"
+        );
+        // Might 9 with 2d6 always beats 1, so the Flare always lands,
+        // and the rat answers and never beats the defense 30.
+        let event = engine.combat_cast_spell("flare").unwrap();
+        let Event::Combat { round, .. } = &event else {
+            panic!("the fight continues after the landing spell")
+        };
+        let joined = round.join(" ");
+        assert!(joined.contains("The Flare hits the Rat for"), "{joined}");
+        assert_eq!(
+            engine.character().resource("health"),
+            Some(12),
+            "the landed spell restores its resource amount"
+        );
+    }
+
+    #[test]
     fn combat_picks_out_of_range_are_story_errors() {
         let mut engine = example_engine(FIGHT_STORY);
         engine.set_seed(11);
