@@ -123,8 +123,36 @@ fn check_error(error: oink_rulebook::CheckError) -> EngineError {
 }
 
 /// Resolve one player action and the enemy answer. The caller reads the
-/// fight state again afterwards: the fight may have ended.
+/// fight state again afterwards: the fight may have ended. A rejected
+/// action, for example a spell the balance cannot pay, leaves the fight
+/// untouched: the round and its log come back, so the pick costs
+/// nothing and the player tries again on the same round.
 pub(crate) fn resolve_action(
+    rulebook: &Rc<Rulebook>,
+    state: &mut RuleState,
+    action: CombatAction,
+    arg: Option<&str>,
+) -> Result<(), EngineError> {
+    let Some(fight) = state.combat.as_ref() else {
+        return Err(EngineError::Story("no combat is running".to_string()));
+    };
+    let (round, log) = (fight.round, fight.log.clone());
+    if let Err(error) = resolve_round(rulebook, state, action, arg) {
+        // The rejected pick had advanced the round and cleared the log
+        // before its validation failed; both come back.
+        if let Some(fight) = state.combat.as_mut() {
+            fight.round = round;
+            fight.log = log;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Resolve one round: the player action, then the enemy answer. The
+/// round advances here; the caller rolls it back when the action fails
+/// its validation.
+fn resolve_round(
     rulebook: &Rc<Rulebook>,
     state: &mut RuleState,
     action: CombatAction,
