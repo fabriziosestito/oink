@@ -402,13 +402,15 @@ fn dice_queue_for(scene: &Scene) -> VecDeque<CheckRecord> {
 }
 
 /// The scene as prose blocks: paragraphs first, then the compact passive
-/// results and the reader notices.
+/// results, the fight status and round log, and the reader notices.
 ///
 /// Active checks never add a block: a scene tagged `# dice: overlay` shows
 /// them through the dice overlay, and an untagged one hides their
 /// calculations, which are diagnostics. Passive checks have no dice and
-/// show one compact result each. Reader notices close the page, before the
-/// choices, so the paginator keeps everything reachable.
+/// show one compact result each. A running fight adds the fighter status
+/// and the lines of the last round, so a resolved attack changes the page.
+/// Reader notices close the page, before the choices, so the paginator
+/// keeps everything reachable.
 fn scene_blocks(scene: &Scene, changes: &[StateChange], rulebook: &Rulebook) -> Vec<Block> {
     let mut blocks: Vec<Block> = scene
         .paragraphs
@@ -419,6 +421,11 @@ fn scene_blocks(scene: &Scene, changes: &[StateChange], rulebook: &Rulebook) -> 
     for check in &scene.checks {
         if check.dice.is_none() {
             blocks.push(Block::plain(reader::passive_result(check, rulebook)));
+        }
+    }
+    if let Some(combat) = &scene.combat {
+        for line in combat.lines() {
+            blocks.push(Block::plain(line));
         }
     }
     for change in changes {
@@ -724,6 +731,40 @@ mod tests {
         assert!(
             scene_blocks(&scene, &[], &rulebook).is_empty(),
             "an untagged active check is hidden: its calculation is a diagnostic"
+        );
+    }
+
+    #[test]
+    fn a_combat_scene_projects_the_fighters_and_the_round() {
+        let rulebook = named_rulebook();
+        let scene = Scene {
+            paragraphs: vec![oink_core::markup::parse("The orc blocks the pass.")],
+            combat: Some(content::CombatScene {
+                player: oink_core::Combatant {
+                    name: "You".to_owned(),
+                    hp: 9,
+                    hp_max: 12,
+                    attack: "Might +5".to_owned(),
+                },
+                enemy: oink_core::Combatant {
+                    name: "Orc".to_owned(),
+                    hp: 4,
+                    hp_max: 6,
+                    attack: "Might +2".to_owned(),
+                },
+                round: vec!["You hit the Orc for 2.".to_owned()],
+            }),
+            ..Scene::default()
+        };
+        let blocks = scene_blocks(&scene, &[], &rulebook);
+        let texts: Vec<&str> = blocks.iter().map(|block| block.text.as_str()).collect();
+        assert!(
+            texts.contains(&"You 9/12 vs Orc 4/6"),
+            "the fighter status reaches the page: {texts:?}"
+        );
+        assert!(
+            texts.contains(&"You hit the Orc for 2."),
+            "the round log reaches the page: {texts:?}"
         );
     }
 
