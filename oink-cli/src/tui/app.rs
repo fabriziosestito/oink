@@ -319,6 +319,8 @@ pub struct App {
     pub dice_queue: VecDeque<CheckRecord>,
     /// The screen under the dice overlay.
     pub dice_return: Screen,
+    /// The screen the first event produced, under the cover.
+    cover_return: Screen,
     /// The running fight, ready to draw.
     pub combat: Option<CombatView>,
     /// The open pick list of the fight.
@@ -392,6 +394,7 @@ impl App {
             panel_return: Screen::Page,
             dice_queue: VecDeque::new(),
             dice_return: Screen::Page,
+            cover_return: Screen::Page,
             combat: None,
             combat_pick: None,
             pick_selection: 0,
@@ -402,6 +405,15 @@ impl App {
         };
         app.show(event);
         if has_cover {
+            // The cover sits in front of the screen the first event
+            // produced. The dice overlay may have opened on top of it:
+            // the base screen waits under the overlay, and the overlay
+            // reopens once the player leaves the cover.
+            app.cover_return = if app.screen == Screen::Dice {
+                app.dice_return
+            } else {
+                app.screen
+            };
             app.screen = Screen::Cover;
         }
         Ok(app)
@@ -415,11 +427,10 @@ impl App {
         match self.screen {
             Screen::Cover => {
                 if matches!(action, Action::Confirm | Action::Click(_)) {
-                    self.screen = if self.page.choices.is_empty() {
-                        Screen::End
-                    } else {
-                        Screen::Page
-                    };
+                    // Return to the screen the first event produced: a
+                    // scene, a fight, or the ending. The page cannot
+                    // tell a fight from an ending, so show() decides.
+                    self.screen = self.cover_return;
                     self.open_dice();
                 }
             }
@@ -2681,11 +2692,15 @@ An orc blocks the path.
     }
 "#;
 
-    fn combat_app() -> App {
+    fn combat_app_covered(has_cover: bool) -> App {
         let data = GameData::from_yaml("title: Test", COMBAT_RULEBOOK).unwrap();
         let mut engine = Engine::new(COMBAT_STORY, data).unwrap();
         engine.set_seed(7);
-        App::new(engine, false, Presentation::default(), saves(), false).unwrap()
+        App::new(engine, has_cover, Presentation::default(), saves(), false).unwrap()
+    }
+
+    fn combat_app() -> App {
+        combat_app_covered(false)
     }
 
     #[test]
@@ -2711,6 +2726,25 @@ An orc blocks the path.
             .iter()
             .flatten()
             .any(|run| run.text.contains("An orc blocks the path.")));
+    }
+
+    #[test]
+    fn a_cover_on_a_combat_opening_returns_to_the_fight() {
+        let mut app = combat_app_covered(true);
+        assert_eq!(app.screen, Screen::Cover);
+        assert!(
+            app.page.choices.is_empty(),
+            "the fight has no page choices to infer from"
+        );
+        // The confirm returns to the fight, not to a false ending.
+        app.update(Action::Confirm).unwrap();
+        assert_eq!(app.screen, Screen::Combat);
+        assert!(!app.quit);
+        // The fight is playable after the cover.
+        app.update(Action::Pick(0)).unwrap();
+        assert_eq!(app.screen, Screen::Combat);
+        let view = app.combat.as_ref().expect("the fight is running");
+        assert!(!view.round.is_empty(), "one round has resolved");
     }
 
     #[test]
