@@ -412,6 +412,11 @@ log.push("item added: Brass Key");
 let panel = log.panel(40);
 ```
 
+`Scene::from_event` projects an engine event into the shared page. A running
+fight keeps its `# dice:` tag and carries the fighters and the lines of the
+last round in `Scene::combat`, so a player without a combat screen still shows
+each hit and the hit points.
+
 `Header::new` builds the flat bar values. `Panel::sheet`, `Panel::inventory`,
 and `Panel::log` wrap to a column count. `Pager` splits the lines by rows and
 honors the panel's page breaks. `View` names the fixed pages a reader shows:
