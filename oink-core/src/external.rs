@@ -334,8 +334,11 @@ pub(crate) fn bind_external_functions(
                 .ok_or_else(|| external_error(format!("unknown item `{id}`")))?
                 .clone();
             let consumable = item.consumable;
-            let conditions = item.applies_conditions.clone();
             let effects = item.effects.clone();
+            // Both condition lists apply: the legacy `applies_conditions`
+            // and the `conditions` of the effects block.
+            let mut conditions = item.applies_conditions.clone();
+            conditions.extend(effects.conditions.iter().cloned());
             let mut used = false;
             if consumable && state.character.has_item(&id) {
                 for (resource, amount) in &effects.resources {

@@ -377,7 +377,13 @@ fn use_item(
         };
         state.changes.extend(changes);
     }
-    for condition in &item.applies_conditions {
+    // Both condition lists apply: the legacy `applies_conditions` and
+    // the `conditions` of the effects block.
+    for condition in item
+        .applies_conditions
+        .iter()
+        .chain(item.effects.conditions.iter())
+    {
         let changes = state.character.add_condition(rulebook, condition);
         state.changes.extend(changes);
     }
