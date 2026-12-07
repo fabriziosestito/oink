@@ -528,13 +528,22 @@ impl Rulebook {
         }
     }
 
-    /// Check one effects block: every resource exists, every condition
-    /// exists, and the damage is not negative.
+    /// Check one effects block: every resource exists, no resource amount
+    /// is the one value that cannot be negated, every condition exists, and
+    /// the damage is not negative.
     fn check_effects(&self, errors: &mut Vec<String>, effects: &Effects, context: &str) {
-        for resource in effects.resources.keys() {
+        for (resource, amount) in &effects.resources {
             if !self.resources.contains_key(resource) {
                 errors.push(format!(
                     "{context} effects name unknown resource `{resource}`"
+                ));
+            }
+            // The use sites spend a negative amount by negating it, and
+            // `-i32::MIN` overflows: a debug build panics and a release
+            // build wraps. Reject that one value before it can reach them.
+            if *amount == i32::MIN {
+                errors.push(format!(
+                    "{context} effects name an unrepresentable amount for resource `{resource}`"
                 ));
             }
         }

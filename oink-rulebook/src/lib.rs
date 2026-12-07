@@ -1502,6 +1502,47 @@ spells:
     }
 
     #[test]
+    fn loader_rejects_unrepresentable_resource_amount() {
+        // The use sites spend a negative amount by negating it, and
+        // `-i32::MIN` overflows. Reject the one value that cannot be
+        // negated; one above the minimum negates cleanly and still loads.
+        let yaml = EFFECTS_FIXTURE.replace(
+            "      resources: { health: 3 }",
+            "      resources: { health: -2147483648 }",
+        );
+        let error = Rulebook::load(&yaml).unwrap_err();
+        assert!(
+            error.to_string().contains(
+                "item `healing_potion` effects name an unrepresentable amount for resource `health`"
+            ),
+            "{error}"
+        );
+
+        // A spell effect takes the same path.
+        let yaml = EFFECTS_FIXTURE.replace(
+            "      resources: { health: -1 }",
+            "      resources: { health: -2147483648 }",
+        );
+        let error = Rulebook::load(&yaml).unwrap_err();
+        assert!(
+            error.to_string().contains(
+                "spell `firebolt` effects name an unrepresentable amount for resource `health`"
+            ),
+            "{error}"
+        );
+
+        let yaml = EFFECTS_FIXTURE.replace(
+            "      resources: { health: 3 }",
+            "      resources: { health: -2147483647 }",
+        );
+        let rulebook = Rulebook::load(&yaml).expect("a negatable amount loads");
+        assert_eq!(
+            rulebook.rulebook.items["healing_potion"].effects.resources["health"],
+            i32::MIN + 1
+        );
+    }
+
+    #[test]
     fn spend_point_enforces_prerequisites() {
         let (rulebook, _) = prereq_fixture();
         let mut created = Character::begin_creation(&rulebook);
