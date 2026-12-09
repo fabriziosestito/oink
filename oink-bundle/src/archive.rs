@@ -465,6 +465,28 @@ mod tests {
     }
 
     #[test]
+    fn decodes_an_envelope_without_pictures() {
+        // A player that carries the art beside the story (the 3DS, with
+        // its romfs textures) packs the demo this way: the envelope holds
+        // the story without the picture bytes.
+        let mut packed = archive();
+        packed.images.clear();
+        let back = Archive::decode(&packed.encode().unwrap()).unwrap();
+        assert!(back.images.is_empty());
+    }
+
+    #[test]
+    fn decodes_an_envelope_that_lacks_the_images_field() {
+        // The images field is optional: an envelope that leaves it out is
+        // an envelope with no pictures.
+        let text = archive().encode().unwrap();
+        let mut root: Value = serde_json::from_str(&text).unwrap();
+        root.as_object_mut().unwrap().remove("images");
+        let back = Archive::decode(&root.to_string()).unwrap();
+        assert!(back.images.is_empty());
+    }
+
+    #[test]
     fn refuses_content_over_the_limit() {
         let mut packed = archive();
         packed.story_json = "x".repeat(MAX_CONTENT + 1);
