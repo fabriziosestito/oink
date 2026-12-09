@@ -1,11 +1,16 @@
-//! Runtime PNG decoding and GPU texture upload.
+//! The pictures of the scenes and the items, and the two ways they load.
 //!
-//! lodepng decodes the PNG into a linear RGBA8 buffer; big pictures downscale
-//! to at most twice the page size before the upload. The pixels convert to
-//! RGBA5551 and the upload writes the 3DS texture layout: 8x8 tiles in
-//! row-major order, with the tile-internal order of tex3ds (a 4x2-subtile
-//! Morton, not the plain bit interleave). The texture pads to powers of two
-//! (the GPU requires them), and the subtexture carries the real size so the
+//! The fast path is a tex3ds texture converted at build time (`make
+//! 3ds-art`) and shipped in the romfs: `load_t3x_art` imports it into a
+//! linear-memory GPU texture in one call, and the tap that asks for the
+//! picture shows it. The games from the SD card carry PNGs instead: the
+//! decode runs on its own thread, and lodepng turns the PNG into a linear
+//! RGBA8 buffer; big pictures downscale to at most twice the page size
+//! before the upload. The pixels convert to RGBA5551 and the upload
+//! writes the 3DS texture layout: 8x8 tiles in row-major order, each tile
+//! in the classic Z-order Morton interleave, verified against a
+//! tex3ds-generated texture. The texture pads to powers of two (the GPU
+//! requires them), and the subtexture carries the real size so the
 //! drawing clips the padding away. The helper C functions in `c/images.c`
 //! drive citro3d's texture init and upload.
 
@@ -39,6 +44,7 @@ extern "C" {
     fn image_tex_new(w: c_int, h: c_int) -> C3D_Tex;
     fn image_tex_delete(tex: C3D_Tex);
     fn image_tex_load(tex: C3D_Tex, data: *const u16);
+    fn image_tex_import(data: *const u8, size: usize, subtex: *mut Tex3DS_SubTexture) -> C3D_Tex;
 }
 
 /// Morton order inside an 8x8 tile: the classic Z-order interleave, with the
@@ -144,6 +150,24 @@ pub unsafe fn upload_rgba(pixels: &[u8], w: u32, h: u32) -> Result<Image, String
         bottom: 1.0 - h as f32 / pot_h as f32,
     };
     Ok(Image { tex, subtex })
+}
+
+/// Imports a tex3ds texture from a file into a linear-memory GPU texture,
+/// with its subtexture read out by value. The payload inflates straight
+/// into the texture memory: no PNG walk, no per-pixel conversion, no
+/// decode thread. The demo's art ships this way (`make 3ds-art` writes
+/// the romfs textures); `None` when the file is missing or the import
+/// fails, which is the ordinary case for the games from the SD card.
+pub fn load_t3x_art(path: &str) -> Option<Image> {
+    let bytes = std::fs::read(path).ok()?;
+    unsafe {
+        let mut subtex: Tex3DS_SubTexture = std::mem::zeroed();
+        let tex = image_tex_import(bytes.as_ptr(), bytes.len(), &mut subtex);
+        if tex.is_null() {
+            return None;
+        }
+        Some(Image { tex, subtex })
+    }
 }
 
 /// The pictures of one session, uploaded lazily by bundle-relative path and

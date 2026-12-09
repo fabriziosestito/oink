@@ -78,6 +78,14 @@ devkitPro:
 make 3ds-dice             # players/assets/dice -> romfs textures
 ```
 
+The demo art converts the same way, so the console imports the scene and
+item pictures whole instead of decoding PNGs at runtime. Games from the
+SD card keep their PNGs and take the decode path:
+
+```sh
+make 3ds-art              # examples/high-pass art -> romfs textures
+```
+
 Artifacts land in `players/3ds/target/armv6k-nintendo-3ds/debug/`: the
 `.elf`, the `.3dsx` (the file the Homebrew Launcher runs), and the `.smdh`
 (title metadata).
@@ -108,6 +116,7 @@ cargo run -p oink-cli -- pack path/to/bundle -o my-story.oink
 - `make 3ds-test` builds the tests (running them needs 3dslink)
 - `make 3ds-copy SD=<mount>` copies the artifacts to an SD card
 - `make 3ds-demo` repacks the demo archive into the romfs
+- `make 3ds-art` converts the demo art to romfs textures
 - `make 3ds-dice` converts the dice photos to textures
 
 ## Limits

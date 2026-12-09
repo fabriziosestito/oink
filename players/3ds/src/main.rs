@@ -24,6 +24,8 @@
 
 #![allow(dead_code)] // temporary: the staged spike leaves items unused
 
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::sync::mpsc;
 
@@ -77,16 +79,27 @@ const ROW_X0: f32 = 16.0;
 const ROW_X1: f32 = 224.0;
 const CHOICES_PER_PAGE: usize = 4;
 
+// The touch debounce. The resistive panel drops samples while the stylus
+// stays down and bounces at the lift, and without this pair every dropout
+// would read as a fresh press and fire the row twice.
+/// The quiet frames that make a release real: a new press counts only
+/// after them, so a dropped sample mid-press is noise, and the debounced
+/// release closes the edge again for the same span.
+const RELEASE_FRAMES: u32 = 2;
+/// The frames the press edge stays closed after an action fires, while
+/// the panel settles under the stylus that just landed.
+const FIRE_COOLDOWN: u32 = 6;
+
 /// The views the shoulder buttons cycle: the scene first, then the menus
 /// and the library.
 const VIEWS: [&str; 7] = [
-    "Testo",
-    "Scheda",
-    "Mappa",
-    "Inventario",
-    "Diario",
-    "Salvataggi",
-    "Libreria",
+    "Text",
+    "Sheet",
+    "Map",
+    "Inventory",
+    "Log",
+    "Saves",
+    "Library",
 ];
 
 /// The touch entries, by action.
@@ -114,10 +127,22 @@ enum Action {
 }
 
 /// The text helpers: one buffer for the drawn text, one scratch buffer for
-/// the width measures.
+/// the width measures, and the widths seen so far, keyed by string.
 struct Rig {
     buf: C2D_TextBuf,
     measure: C2D_TextBuf,
+    /// The width of every measured string, at scale 1. citro2d measures a
+    /// string with one glyph-parse walk, the console CPU is slow, and
+    /// prose repeats words heavily, so each unique string parses once per
+    /// session: a scene wrap costs one walk per word never seen before,
+    /// and the scenes after the first are almost all cache hits.
+    /// citro2d multiplies the walk's result by the scale at the end
+    /// (`C2D_TextGetDimensions`), so the cached value times the scale is
+    /// the same number it returns.
+    widths: RefCell<BTreeMap<String, f32>>,
+    /// The advance of one space at scale 1, measured once. Negative until
+    /// the first wrap.
+    space: Cell<f32>,
 }
 
 impl Rig {
@@ -125,6 +150,8 @@ impl Rig {
         Self {
             buf: C2D_TextBufNew(16384),
             measure: C2D_TextBufNew(512),
+            widths: RefCell::new(BTreeMap::new()),
+            space: Cell::new(-1.0),
         }
     }
 
@@ -136,14 +163,37 @@ impl Rig {
         text
     }
 
+    /// The width of one text at a scale, through the cache.
     unsafe fn width(&self, s: &str, scale: f32) -> f32 {
+        if let Some(width) = self.widths.borrow().get(s) {
+            return width * scale;
+        }
+        let width = self.measure(s);
+        self.widths.borrow_mut().insert(s.to_owned(), width);
+        width * scale
+    }
+
+    /// The width of one text at scale 1, straight from citro2d.
+    unsafe fn measure(&self, s: &str) -> f32 {
         C2D_TextBufClear(self.measure);
         let c = CString::new(s).unwrap();
         let mut text: C2D_Text = std::mem::zeroed();
         C2D_TextFontParse(&mut text, std::ptr::null_mut(), self.measure, c.as_ptr());
         let mut width = 0.0;
-        C2D_TextGetDimensions(&text, scale, scale, &mut width, std::ptr::null_mut());
+        C2D_TextGetDimensions(&text, 1.0, 1.0, &mut width, std::ptr::null_mut());
         width
+    }
+
+    /// The advance of one space at scale 1. citro2d's parse drops leading
+    /// whitespace glyphs, so a lone space measures zero. The probe
+    /// measures "n n" against two "n" instead, once per session.
+    unsafe fn space_advance(&self) -> f32 {
+        if self.space.get() < 0.0 {
+            let n = self.measure("n");
+            let both = self.measure("n n");
+            self.space.set((both - 2.0 * n).max(0.0));
+        }
+        self.space.get()
     }
 
     unsafe fn clear(&self) {
@@ -151,16 +201,13 @@ impl Rig {
     }
 }
 
-/// Greedy word wrap at the real font metrics, measuring each word once and
-/// accumulating widths, so a paragraph costs one parse per word. Explicit
+/// Greedy word wrap at the real font metrics, over the cached widths: a
+/// paragraph costs one cache lookup per word, and the widths accumulate,
+/// so a scene re-wraps in the time its new words take to parse. Explicit
 /// newlines stay, and a single word wider than the page goes on its own
 /// line whole.
 unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
-    // citro2d's parse drops leading whitespace glyphs, so a lone space
-    // measures zero. The space advance comes from a probe instead: the
-    // width of "n n" minus two "n" widths.
-    let probe = rig.width("n", scale);
-    let space = (rig.width("n n", scale) - 2.0 * probe).max(0.0);
+    let space = rig.space_advance() * scale;
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();
@@ -315,9 +362,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut saves_error: Option<String> = None;
     let mut current_lines: Vec<(String, bool)> = Vec::new();
     let mut was_touching = false;
-    // The resistive panel can report a stray (0, 0) sample while the
-    // stylus stays down; every bounce would read as a new press. After a
-    // fired action, the press edge stays closed for a few frames.
+    // The frames since the last touch sample, and the cooldown that
+    // closes the press edge. The resistive panel drops stray samples
+    // while the stylus stays down and bounces at the lift: the quiet
+    // count turns both into noise, so one tap fires one action.
+    let mut quiet_frames: u32 = RELEASE_FRAMES;
     let mut touch_cooldown = 0u32;
     let mut dirty = true;
 
@@ -370,17 +419,17 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     5 => {
                         let mut lines = Vec::new();
                         if let Some(error) = saves_error.as_ref() {
-                            lines.push((format!("Errore: {error}"), true));
+                            lines.push((format!("Error: {error}"), true));
                             lines.push((String::new(), false));
                         }
                         for slot in 0..saves::SLOTS {
                             let label =
                                 saves::slot_info(&saves::slot_path(&current.save_key, slot))
-                                    .unwrap_or_else(|| String::from("vuoto"));
+                                    .unwrap_or_else(|| String::from("empty"));
                             lines.push((format!("Slot {}: {}", slot + 1, label), true));
                         }
                         let auto = saves::slot_info(&saves::autosave_path(&current.save_key))
-                            .unwrap_or_else(|| String::from("vuoto"));
+                            .unwrap_or_else(|| String::from("empty"));
                         lines.push((String::new(), false));
                         lines.push((format!("Autosave: {auto}"), true));
                         lines
@@ -432,15 +481,15 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                     lines.push((text.clone(), false));
                                     lines.push((String::new(), false));
                                 }
-                                lines.push((format!("Peso: {}", detail.weight), false));
+                                lines.push((format!("Weight: {}", detail.weight), false));
                                 if !detail.tags.is_empty() {
                                     lines.push((format!("Tag: {}", detail.tags.join(", ")), false));
                                 }
                                 if detail.consumable {
-                                    lines.push(("Consumabile".to_owned(), false));
+                                    lines.push(("Consumable".to_owned(), false));
                                 }
                                 if detail.count > 1 {
-                                    lines.push((format!("Quantità: x{}", detail.count), false));
+                                    lines.push((format!("Count: x{}", detail.count), false));
                                 }
                             }
                             lines
@@ -506,12 +555,29 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         };
         // The tap fires on the press edge only: a held stylus must not
         // repeat the action at 60 Hz, and after a choice the rebuilt rows
-        // would put another choice under the same finger. The cooldown
-        // absorbs the bounces of the resistive panel.
-        let touch_started = touch.is_some() && !was_touching && touch_cooldown == 0;
-        if touch.is_some() != was_touching {
-            was_touching = touch.is_some();
-            dirty = true; // the row highlight draws at the press and clears at the release
+        // would put another choice under the same finger. The resistive
+        // panel also drops stray samples while the stylus stays down and
+        // bounces at the lift, and a dropped sample must not read as a
+        // new press: a press counts only after the panel stayed quiet for
+        // RELEASE_FRAMES, and the debounced release closes the edge for
+        // the same span, so the page neither refires nor redraws on the
+        // noise.
+        let touching = touch.is_some();
+        let touch_started =
+            touching && !was_touching && touch_cooldown == 0 && quiet_frames >= RELEASE_FRAMES;
+        if touching {
+            quiet_frames = 0;
+            if !was_touching {
+                was_touching = true;
+                dirty = true; // the row highlight draws at the press
+            }
+        } else {
+            quiet_frames = quiet_frames.saturating_add(1);
+            if was_touching && quiet_frames >= RELEASE_FRAMES {
+                was_touching = false;
+                touch_cooldown = touch_cooldown.max(RELEASE_FRAMES);
+                dirty = true; // ...and clears at the debounced release
+            }
         }
         if touch_cooldown > 0 {
             touch_cooldown = touch_cooldown.saturating_sub(1);
@@ -562,129 +628,132 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         macro_rules! build_rows {
             () => {{
                 let mut rows: Vec<(String, Action)> = Vec::new();
-        match view {
-            0 if story.as_ref().is_some_and(|story| story.ended()) => {
-                rows.push(("Ricomincia".to_owned(), Action::Restart));
-            }
-            0 => {
-                let choices = story
-                    .as_ref()
-                    .map(|story| story.choice_texts())
-                    .unwrap_or_default();
-                let last_page = page + 1 >= pages;
-                if last_page {
-                    if page > 0 {
-                        rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
+                match view {
+                    0 if story.as_ref().is_some_and(|story| story.ended()) => {
+                        rows.push(("Restart".to_owned(), Action::Restart));
                     }
-                    let start = choice_page * CHOICES_PER_PAGE;
-                    for (i, choice) in choices
-                        .iter()
-                        .skip(start)
-                        .take(CHOICES_PER_PAGE)
-                        .enumerate()
-                    {
-                        rows.push((
-                            format!("{}. {}", start + i + 1, choice),
-                            Action::Choose(start + i),
-                        ));
-                    }
-                    if start + CHOICES_PER_PAGE < choices.len() {
-                        rows.push(("Altre scelte →".to_owned(), Action::MoreChoices));
-                    } else if choice_page > 0 {
-                        rows.push(("← Scelte precedenti".to_owned(), Action::LessChoices));
-                    }
-                    if story
-                        .as_ref()
-                        .is_some_and(|story| story.page_picture().is_some())
-                    {
-                        rows.push(("Mostra immagine".to_owned(), Action::ShowImage));
-                    }
-                } else {
-                    rows.push(("Pagina avanti →".to_owned(), Action::PageForward));
-                    if page > 0 {
-                        rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
-                    }
-                }
-            }
-            3 => {
-                if let Some(id) = &selected_item {
-                    // The item page: back, plus the picture entry when the
-                    // item carries one.
-                    if item_image {
-                        rows.push(("Torna ai dettagli".to_owned(), Action::BackToItemDetail));
-                    } else {
-                        if page > 0 {
-                            rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
-                        }
-                        if page + 1 < pages {
-                            rows.push(("Pagina avanti →".to_owned(), Action::PageForward));
-                        }
-                    }
-                    if !item_image
-                        && story
+                    0 => {
+                        let choices = story
                             .as_ref()
-                            .and_then(|story| story.item_detail(id))
-                            .is_some_and(|detail| detail.image.is_some())
-                    {
-                        rows.push(("Mostra immagine".to_owned(), Action::ShowItemImage));
+                            .map(|story| story.choice_texts())
+                            .unwrap_or_default();
+                        let last_page = page + 1 >= pages;
+                        if last_page {
+                            if page > 0 {
+                                rows.push(("← Previous page".to_owned(), Action::PageBack));
+                            }
+                            let start = choice_page * CHOICES_PER_PAGE;
+                            for (i, choice) in choices
+                                .iter()
+                                .skip(start)
+                                .take(CHOICES_PER_PAGE)
+                                .enumerate()
+                            {
+                                rows.push((
+                                    format!("{}. {}", start + i + 1, choice),
+                                    Action::Choose(start + i),
+                                ));
+                            }
+                            if start + CHOICES_PER_PAGE < choices.len() {
+                                rows.push(("More choices →".to_owned(), Action::MoreChoices));
+                            } else if choice_page > 0 {
+                                rows.push(("← Previous choices".to_owned(), Action::LessChoices));
+                            }
+                            if story
+                                .as_ref()
+                                .is_some_and(|story| story.page_picture().is_some())
+                            {
+                                rows.push(("Show picture".to_owned(), Action::ShowImage));
+                            }
+                        } else {
+                            rows.push(("Next page →".to_owned(), Action::PageForward));
+                            if page > 0 {
+                                rows.push(("← Previous page".to_owned(), Action::PageBack));
+                            }
+                        }
                     }
-                    rows.push(("Torna all'inventario".to_owned(), Action::ItemBack));
-                } else if let Some(story) = story.as_ref() {
-                    // The list: the item names, chunked, each one opens its
-                    // page.
-                    if page > 0 {
-                        rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
+                    3 => {
+                        if let Some(id) = &selected_item {
+                            // The item page: back, plus the picture entry when the
+                            // item carries one.
+                            if item_image {
+                                rows.push(("Back to details".to_owned(), Action::BackToItemDetail));
+                            } else {
+                                if page > 0 {
+                                    rows.push(("← Previous page".to_owned(), Action::PageBack));
+                                }
+                                if page + 1 < pages {
+                                    rows.push(("Next page →".to_owned(), Action::PageForward));
+                                }
+                            }
+                            if !item_image
+                                && story
+                                    .as_ref()
+                                    .and_then(|story| story.item_detail(id))
+                                    .is_some_and(|detail| detail.image.is_some())
+                            {
+                                rows.push(("Show picture".to_owned(), Action::ShowItemImage));
+                            }
+                            rows.push(("Back to inventory".to_owned(), Action::ItemBack));
+                        } else if let Some(story) = story.as_ref() {
+                            // The list: the item names, chunked, each one opens its
+                            // page.
+                            if page > 0 {
+                                rows.push(("← Previous page".to_owned(), Action::PageBack));
+                            }
+                            if page + 1 < pages {
+                                rows.push(("Next page →".to_owned(), Action::PageForward));
+                            }
+                            let ids = story.item_ids();
+                            let start = item_page * CHOICES_PER_PAGE;
+                            for (i, id) in ids.iter().skip(start).take(CHOICES_PER_PAGE).enumerate()
+                            {
+                                let name = story
+                                    .item_detail(id)
+                                    .map(|detail| detail.name)
+                                    .unwrap_or_else(|| id.clone());
+                                rows.push((name, Action::OpenItem(start + i)));
+                            }
+                            if start + CHOICES_PER_PAGE < ids.len() {
+                                rows.push(("More items →".to_owned(), Action::MoreItems));
+                            } else if item_page > 0 {
+                                rows.push(("← Previous items".to_owned(), Action::LessItems));
+                            }
+                        }
                     }
-                    if page + 1 < pages {
-                        rows.push(("Pagina avanti →".to_owned(), Action::PageForward));
+                    // The saves panel: three slots to save into, and the slots that
+                    // already hold a save to load from.
+                    5 if story.is_some() => {
+                        for slot in 0..saves::SLOTS {
+                            rows.push((
+                                format!("Save to slot {}", slot + 1),
+                                Action::SaveSlot(slot),
+                            ));
+                        }
+                        for slot in 0..saves::SLOTS {
+                            if saves::slot_info(&saves::slot_path(&current.save_key, slot))
+                                .is_some()
+                            {
+                                rows.push((
+                                    format!("Load from slot {}", slot + 1),
+                                    Action::LoadSlot(slot),
+                                ));
+                            }
+                        }
                     }
-                    let ids = story.item_ids();
-                    let start = item_page * CHOICES_PER_PAGE;
-                    for (i, id) in ids.iter().skip(start).take(CHOICES_PER_PAGE).enumerate() {
-                        let name = story
-                            .item_detail(id)
-                            .map(|detail| detail.name)
-                            .unwrap_or_else(|| id.clone());
-                        rows.push((name, Action::OpenItem(start + i)));
-                    }
-                    if start + CHOICES_PER_PAGE < ids.len() {
-                        rows.push(("Altri oggetti →".to_owned(), Action::MoreItems));
-                    } else if item_page > 0 {
-                        rows.push(("← Oggetti precedenti".to_owned(), Action::LessItems));
-                    }
+                    // The other menus take no touch interaction: the shoulder
+                    // buttons cycle the views, and the descriptions show on the
+                    // reading page.
+                    _ => {}
                 }
-            }
-            // The saves panel: three slots to save into, and the slots that
-            // already hold a save to load from.
-            5 if story.is_some() => {
-                for slot in 0..saves::SLOTS {
-                    rows.push((
-                        format!("Salva nello slot {}", slot + 1),
-                        Action::SaveSlot(slot),
-                    ));
+                if dice_shown {
+                    rows.clear();
+                    rows.push(("Continue".to_owned(), Action::NextDice));
+                } else if view == 0 && scene_image {
+                    rows.clear();
+                    rows.push(("Back to text".to_owned(), Action::BackToText));
                 }
-                for slot in 0..saves::SLOTS {
-                    if saves::slot_info(&saves::slot_path(&current.save_key, slot)).is_some() {
-                        rows.push((
-                            format!("Carica dallo slot {}", slot + 1),
-                            Action::LoadSlot(slot),
-                        ));
-                    }
-                }
-            }
-            // The other menus take no touch interaction: the shoulder
-            // buttons cycle the views, and the descriptions show on the
-            // reading page.
-            _ => {}
-        }
-        if dice_shown {
-            rows.clear();
-            rows.push(("Continua".to_owned(), Action::NextDice));
-        } else if view == 0 && scene_image {
-            rows.clear();
-            rows.push(("Torna al testo".to_owned(), Action::BackToText));
-        }
-        rows
+                rows
             }};
         }
         let mut rows = build_rows!();
@@ -703,9 +772,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     tapped = Some(*action);
                 }
             }
-            // One action per press: close the edge against the bounces.
+            // One action per press: close the edge while the panel
+            // settles under the stylus that just landed.
             if tapped.is_some() {
-                touch_cooldown = 5;
+                touch_cooldown = FIRE_COOLDOWN;
             }
         }
         match tapped {
@@ -991,9 +1061,13 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 );
             }
         } else if (view == 0 && scene_image) || (view == 3 && item_image) {
-            // The scene or item picture, fitted into the page. The decode
-            // runs on its own thread; the placeholder covers the wait and a
-            // missing or undecodable picture.
+            // The scene or item picture, fitted into the page. The demo's
+            // art ships as tex3ds textures in the romfs (converted at
+            // build time by `make 3ds-art`), so the first tap imports one
+            // whole and draws it in the same frame. The games from the SD
+            // card have no such file: their PNGs decode on a thread, and
+            // the placeholder covers the wait and a missing or
+            // undecodable picture.
             let name: Option<String> = if view == 0 {
                 story
                     .as_ref()
@@ -1006,6 +1080,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             };
             let mut drawn = false;
             if let Some(name) = &name {
+                if picture_cache.peek(name).is_none() {
+                    if let Some(image) = images::load_t3x_art(&format!("romfs:/art/{name}.t3x")) {
+                        picture_cache.insert(name, image);
+                    }
+                }
                 if let Some(image) = picture_cache.peek(name) {
                     let w = image.subtex.width as f32;
                     let h = image.subtex.height as f32;
@@ -1050,9 +1129,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     .as_ref()
                     .is_some_and(|(queued, _)| name.as_deref() == Some(queued.as_str()));
                 let caption = rig.parse(if loading {
-                    "Caricamento immagine…"
+                    "Loading picture…"
                 } else {
-                    "Immagine di prova"
+                    "No picture"
                 });
                 C2D_DrawText(
                     &caption,
@@ -1125,8 +1204,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         }
         rect_solid(0.0, 308.0, 0.5, 240.0, 12.0, BAR);
 
+        // SYNCDRAW blocks inside FrameBegin until the vblank, so the drawn
+        // frame already paces itself there. A second wait after FrameEnd
+        // would spend two vblanks on every answer; the idle path above
+        // keeps the loop ticking when nothing draws.
         C3D_FrameEnd(0);
-        gfx.wait_for_vblank();
     }
 }
 
