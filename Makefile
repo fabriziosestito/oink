@@ -92,9 +92,11 @@ kobo-install: kobo-demo
 	cd players/3ds && cargo 3ds build $(ARGS)
 	sh players/3ds/scripts/pack3ds.sh debug
 
-# Packs the demo story into the romfs archive the player embeds.
+# Packs the demo story into the romfs archive the player embeds. The demo
+# art ships as romfs textures (`make 3ds-art`), so the archive travels
+# without the pictures the console would parse for nothing at every start.
 3ds-demo:
-	cargo run -p oink-cli -- pack examples/high-pass -o players/3ds/romfs/high-pass.oink
+	cargo run -p oink-cli -- pack examples/high-pass --no-images -o players/3ds/romfs/high-pass.oink
 
 # Converts the demo art to tex3ds textures, which the player imports whole
 # instead of decoding PNGs on the console. tex3ds ships with devkitPro and

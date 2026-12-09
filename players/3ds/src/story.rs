@@ -8,7 +8,7 @@
 //! one. Pictures stay undecoded until M2; the reading page shows their
 //! placeholder.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use oink_bundle::Archive;
@@ -41,6 +41,28 @@ pub struct Story {
     /// The active map of the fixed map panel. It stays until a scene names
     /// another one.
     pub active_map: Option<String>,
+    /// The pictures the romfs carries as textures, by bundle-relative
+    /// path: the demo art converted at build time (`make 3ds-art`)
+    /// leaves a plain index beside the textures, so the game knows what
+    /// exists without walking the romfs. The demo archive travels
+    /// without pictures; a game from the SD card brings its own instead,
+    /// and the two sources join in [`Story::has_picture`].
+    pub romfs_art: BTreeSet<String>,
+}
+
+/// The pictures the romfs carries as textures, from the index the demo
+/// conversion (`make 3ds-art`) leaves beside the textures. Empty when the
+/// index is absent, the ordinary case of a game from the SD card.
+fn romfs_art() -> BTreeSet<String> {
+    std::fs::read_to_string("romfs:/art/index.txt")
+        .map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl Story {
@@ -76,6 +98,7 @@ impl Story {
             log: Log::new(oink_ui::LOG_ENTRIES),
             dice_queue: std::collections::VecDeque::new(),
             active_map: None,
+            romfs_art: romfs_art(),
         };
         let event = story
             .engine
@@ -112,7 +135,7 @@ impl Story {
     /// The picture the scene puts on the page: an image layout shows the
     /// scene picture, a dialog its portrait, and a prose layout nothing,
     /// even when the scene carries an `image` tag. The picture counts only
-    /// when the archive carries the file.
+    /// when the game carries the file.
     pub fn page_picture(&self) -> Option<&str> {
         match self.scene.mode.as_str() {
             "image" => self.scene_image(),
@@ -132,10 +155,17 @@ impl Story {
         !self.dice_queue.is_empty()
     }
 
-    /// The scene picture, when the mode names one the archive carries.
+    /// A picture exists when the archive carries it (the games from the
+    /// SD card) or the romfs art index names it (the demo, which travels
+    /// without pictures and keeps them as romfs textures).
+    pub fn has_picture(&self, name: &str) -> bool {
+        self.images.contains_key(name) || self.romfs_art.contains(name)
+    }
+
+    /// The scene picture, when the mode names one the game carries.
     fn scene_image(&self) -> Option<&str> {
         let name = self.scene.image.as_deref()?;
-        self.images.contains_key(name).then_some(name)
+        self.has_picture(name).then_some(name)
     }
 
     /// The portrait of a dialog scene, by the `ui` block's character ids.
@@ -153,7 +183,7 @@ impl Story {
             .and_then(|mood| character.moods.get(mood))
             .and_then(|mood| mood.portrait.as_deref());
         let name = mood.or(character.portrait.as_deref())?;
-        self.images.contains_key(name).then_some(name)
+        self.has_picture(name).then_some(name)
     }
 
     /// Read one engine event into the scene and the prose blocks. Active
@@ -321,7 +351,7 @@ impl Story {
             image: definition
                 .image
                 .clone()
-                .filter(|name| self.images.contains_key(name)),
+                .filter(|name| self.has_picture(name)),
         })
     }
 
@@ -360,6 +390,6 @@ pub struct ItemDetail {
     pub tags: Vec<String>,
     pub consumable: bool,
     pub count: u32,
-    /// The item picture, when the rulebook names one the archive carries.
+    /// The item picture, when the rulebook names one the game carries.
     pub image: Option<String>,
 }

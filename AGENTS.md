@@ -128,7 +128,7 @@ oink/
 │       └── archive.rs   # the .oink JSON envelope: pack, encode, decode, load
 ├── oink-cli/            # the `oink` command: `run` plays a bundle, `pack` writes a .oink archive
 │   ├── src/
-│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain] [--debug]; oink pack <BUNDLE_DIR> [-o FILE]
+│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain] [--debug]; oink pack <BUNDLE_DIR> [-o FILE] [--no-images]
 │   │   ├── saves.rs     # numbered save slots in a `saves` directory beside the bundle
 │   │   ├── markup.rs    # emphasis markup in prose: **bold**, *italic*, _italic_
 │   │   ├── wrap.rs      # word wrap over styled fragments
@@ -148,7 +148,7 @@ oink/
 │   ├── assets/dice/     # the dice face photos both players embed
 │   ├── 3ds/             # the Nintendo 3DS/2DS player: homebrew, own workspace
 │   │   ├── Cargo.toml   # own workspace, Apache-2.0, ctru-rs from git
-│   │   ├── romfs/       # the packed demo, the dice and art and logo .t3x
+│   │   ├── romfs/       # the picture-free demo pack, the dice, art, and logo .t3x
 │   │   ├── c/           # vendored lodepng and the citro3d texture helpers
 │   │   └── src/         # main (play loop), story, c2d (bindings),
 │   │                    # images (runtime PNG), dice (tex3ds faces), saves
