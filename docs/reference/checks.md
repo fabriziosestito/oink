@@ -187,6 +187,21 @@ the player HP is `combat.hp_resource`, and a hit can take the balance to the
 resource floor. Every attack roll lands in the `CheckRecord` queue, so the
 dice overlay and the debug details keep working inside a fight.
 
+A story event between rounds is a combat trigger, registered with
+`add_combat_trigger` before `start_combat`. After each round the engine checks
+them in this order:
+
+1. A player at zero hit points or less loses the fight.
+2. The first trigger with `continue_only` clear that holds interrupts the
+   fight, before the win test.
+3. An enemy at zero hit points or less is beaten.
+4. The first trigger with `continue_only` set that holds interrupts the fight,
+   and only while it still runs.
+
+A trigger ends the fight with the `interrupted` outcome. A successful flee or
+bribe ends the fight before the trigger check, and a rejected action fires no
+trigger. See [Combat triggers](ink-api.md#combat-triggers).
+
 The reading page shows reader feedback, not diagnostics. A passive check has
 one compact line, such as `Logic check: passed (7 vs 5)`, with the ability
 name from the rulebook and the score against the difficulty. Item, perk,

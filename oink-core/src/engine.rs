@@ -1,6 +1,6 @@
 //! Engine: wraps the Ink runtime, the rulebook, and player state.
 
-use crate::combat::{self, CombatAction, Combatant, Fight};
+use crate::combat::{self, CombatAction, CombatTrigger, Combatant, Fight};
 use crate::data::GameData;
 use crate::external::bind_external_functions;
 use crate::tags::{
@@ -20,7 +20,7 @@ use std::fmt;
 use std::rc::Rc;
 
 /// The save file format version. A file with another version is rejected.
-pub const SAVE_VERSION: u32 = 3;
+pub const SAVE_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Choice {
@@ -216,6 +216,9 @@ pub(crate) struct RuleState {
     /// Set when a fight just ended and its last round still waits for one
     /// screen before the story resumes.
     pub(crate) fight_over: bool,
+    /// The triggers registered since the last fight: `start_combat` moves
+    /// them into the new fight.
+    pub(crate) pending_triggers: Vec<CombatTrigger>,
 }
 
 pub(crate) type Shared = Rc<RefCell<RuleState>>;
@@ -232,6 +235,13 @@ struct SaveFile {
     /// A hash of the payload, so a truncated or hand-edited file fails
     /// before the story runtime parses its JSON.
     checksum: u64,
+    #[serde(flatten)]
+    payload: SavePayload,
+}
+
+/// The hashed part of a save file: everything the checksum covers.
+#[derive(Debug, Serialize, Deserialize)]
+struct SavePayload {
     story: String,
     character: Character,
     dice: Option<u64>,
@@ -245,22 +255,15 @@ struct SaveFile {
     /// Set when the save sits on the last screen of a finished fight.
     #[serde(default)]
     fight_over: bool,
+    /// The triggers registered but not yet moved into a fight.
+    #[serde(default)]
+    pending_triggers: Vec<CombatTrigger>,
 }
 
 /// A 64-bit FNV-1a hash of the save payload.
-fn save_checksum(
-    story: &str,
-    character: &Character,
-    dice: Option<u64>,
-    event: &Option<Event>,
-    combat: &Option<Fight>,
-    last_fight: &Option<Fight>,
-    fight_over: bool,
-) -> Result<u64, EngineError> {
-    let bytes = serde_json::to_vec(&(
-        story, character, dice, event, combat, last_fight, fight_over,
-    ))
-    .map_err(|error| EngineError::Save(error.to_string()))?;
+fn save_checksum(payload: &SavePayload) -> Result<u64, EngineError> {
+    let bytes =
+        serde_json::to_vec(payload).map_err(|error| EngineError::Save(error.to_string()))?;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in bytes {
         hash ^= u64::from(byte);
@@ -303,6 +306,7 @@ impl Engine {
             combat: None,
             last_fight: None,
             fight_over: false,
+            pending_triggers: Vec::new(),
         }));
         bind_external_functions(&mut story, &state)?;
         Ok(Self {
@@ -343,18 +347,7 @@ impl Engine {
         let state = self.state.borrow();
         let story = self.story.save_state()?;
         let dice = state.dice.state();
-        let checksum = save_checksum(
-            &story,
-            &state.character,
-            dice,
-            &self.last_event,
-            &state.combat,
-            &state.last_fight,
-            state.fight_over,
-        )?;
-        let file = SaveFile {
-            version: SAVE_VERSION,
-            checksum,
+        let payload = SavePayload {
             story,
             character: state.character.clone(),
             dice,
@@ -362,6 +355,13 @@ impl Engine {
             combat: state.combat.clone(),
             last_fight: state.last_fight.clone(),
             fight_over: state.fight_over,
+            pending_triggers: state.pending_triggers.clone(),
+        };
+        let checksum = save_checksum(&payload)?;
+        let file = SaveFile {
+            version: SAVE_VERSION,
+            checksum,
+            payload,
         };
         serde_json::to_string(&file).map_err(|error| EngineError::Save(error.to_string()))
     }
@@ -376,6 +376,20 @@ impl Engine {
         let SaveFile {
             version,
             checksum,
+            payload,
+        } = serde_json::from_str(snapshot).map_err(|error| EngineError::Save(error.to_string()))?;
+        if version != SAVE_VERSION {
+            return Err(EngineError::Save(format!(
+                "unsupported save version {version}, expected {SAVE_VERSION}"
+            )));
+        }
+        let expected = save_checksum(&payload)?;
+        if checksum != expected {
+            return Err(EngineError::Save(
+                "save file is corrupted (checksum mismatch)".to_string(),
+            ));
+        }
+        let SavePayload {
             story,
             character,
             dice,
@@ -383,26 +397,8 @@ impl Engine {
             combat,
             last_fight,
             fight_over,
-        } = serde_json::from_str(snapshot).map_err(|error| EngineError::Save(error.to_string()))?;
-        if version != SAVE_VERSION {
-            return Err(EngineError::Save(format!(
-                "unsupported save version {version}, expected {SAVE_VERSION}"
-            )));
-        }
-        let expected = save_checksum(
-            &story,
-            &character,
-            dice,
-            &event,
-            &combat,
-            &last_fight,
-            fight_over,
-        )?;
-        if checksum != expected {
-            return Err(EngineError::Save(
-                "save file is corrupted (checksum mismatch)".to_string(),
-            ));
-        }
+            pending_triggers,
+        } = payload;
         self.story.load_state(&story)?;
         {
             let mut state = self.state.borrow_mut();
@@ -413,6 +409,7 @@ impl Engine {
             state.combat = combat;
             state.last_fight = last_fight;
             state.fight_over = fight_over;
+            state.pending_triggers = pending_triggers;
             state.dice = match dice {
                 Some(seed) => Box::new(SeededDice::new(seed)),
                 None => Box::new(SystemDice::new()),
@@ -2581,5 +2578,618 @@ A troll blocks the path.
         let event = engine.start().unwrap();
         assert!(matches!(event, Event::Scene { .. }));
         assert!(matches!(engine.choose(0).unwrap(), Event::TheEnd { .. }));
+    }
+
+    // === Combat triggers ===
+
+    /// A fight story that registers one trigger before it starts, then
+    /// reports the outcome with the trigger name. `__KIND__`,
+    /// `__THRESHOLD__`, and `__CONTINUE__` fill the registration, and
+    /// `__ENEMY__` names the enemy.
+    const TRIGGER_STORY: &str = r#"
+EXTERNAL add_combat_trigger(name, kind, threshold, continue_only)
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL combat_trigger()
+EXTERNAL enemy_hp()
+EXTERNAL set_characteristic(id, value)
+EXTERNAL set_ability(id, level)
+~ set_characteristic("body", 9)
+~ set_ability("might", 5)
+~ add_combat_trigger("gate", "__KIND__", __THRESHOLD__, __CONTINUE__)
+-> fight
+
+=== fight ===
+# mode: combat
+The __ENEMY__ blocks the path.
+~ start_combat("__ENEMY__")
+* [Fight]
+    { combat_outcome() == "interrupted":
+        INTERRUPTED {combat_trigger()}. -> report
+    - else:
+        { combat_outcome() == "won":
+            WON. -> report
+        - else:
+            { combat_outcome() == "lost":
+                LOST. -> report
+            - else:
+                { combat_outcome() == "fled":
+                    FLED. -> report
+                - else:
+                    { combat_outcome() == "bribed":
+                        BRIBED. -> report
+                    - else:
+                        UNSETTLED. -> report
+                    }
+                }
+            }
+        }
+    }
+
+=== report ===
+Outcome {combat_outcome()}, hp {enemy_hp()}, trigger "{combat_trigger()}".
++ [Continue]
+    -> END
+"#;
+
+    /// The trigger story with its registration filled in.
+    fn trigger_story(kind: &str, threshold: i32, continue_only: bool, enemy: &str) -> String {
+        TRIGGER_STORY
+            .replace("__KIND__", kind)
+            .replace("__THRESHOLD__", &threshold.to_string())
+            .replace("__CONTINUE__", if continue_only { "1" } else { "0" })
+            .replace("__ENEMY__", enemy)
+    }
+
+    /// The trigger story with a second registration inserted before the
+    /// first one when `first` is clear, or after it when `first` is not.
+    fn two_trigger_story(first: bool, second: &str) -> String {
+        let registration = "~ add_combat_trigger(\"gate\", \"rounds\", 1, 0)";
+        let replacement = if first {
+            format!("{second}\n{registration}")
+        } else {
+            format!("{registration}\n{second}")
+        };
+        trigger_story("rounds", 1, false, "troll").replace(registration, &replacement)
+    }
+
+    /// The story text after a fight, joined for the assertions.
+    fn resumed_text(event: Event) -> String {
+        let text = match event {
+            Event::Scene { text, .. } => text,
+            Event::TheEnd { text, .. } => text,
+            other => panic!("the story resumes after the fight, got {other:?}"),
+        };
+        text.join(" ")
+    }
+
+    /// Attack until the fight ends, and report the player and enemy hp of
+    /// every resolved round plus the event that follows the fight.
+    fn attack_rounds(engine: &mut Engine, opened: Event) -> (Vec<(i32, i32)>, Event) {
+        assert!(matches!(opened, Event::Combat { .. }), "the fight opens");
+        let mut rounds = Vec::new();
+        loop {
+            let event = engine.choose(0).unwrap();
+            let Event::Combat {
+                player,
+                enemy,
+                actions,
+                ..
+            } = &event
+            else {
+                return (rounds, event);
+            };
+            rounds.push((player.hp, enemy.hp));
+            if actions.is_empty() {
+                // The last round of the fight waits for one more pick.
+                return (rounds, engine.choose(0).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_registered_trigger_wins() {
+        // Two override triggers both hold on the first round, so the fight
+        // reports the one registered first.
+        let story = two_trigger_story(
+            false,
+            "~ add_combat_trigger(\"weak\", \"player_hp\", 12, 0)",
+        );
+        let mut engine = example_engine(&story);
+        engine.set_seed(0);
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+
+        // The other registration order reports the other trigger.
+        let story = two_trigger_story(true, "~ add_combat_trigger(\"weak\", \"player_hp\", 12, 0)");
+        let mut engine = example_engine(&story);
+        engine.set_seed(0);
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED weak."), "{joined}");
+    }
+
+    #[test]
+    fn an_override_trigger_fires_before_a_continue_only_one() {
+        // Both hold on the first running round. The override class checks
+        // before the win test, and the continue-only class after it, so
+        // the override is the one that names the interrupt.
+        let story = two_trigger_story(false, "~ add_combat_trigger(\"web\", \"rounds\", 1, 1)");
+        let mut engine = example_engine(&story);
+        engine.set_seed(0);
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+    }
+
+    #[test]
+    fn a_round_trigger_interrupts_the_fight() {
+        let mut engine = example_engine(&trigger_story("rounds", 2, false, "troll"));
+        engine.set_seed(4);
+        let opened = engine.start().unwrap();
+        let (event, steps) = fight_until_story(&mut engine, opened, 0);
+        assert_eq!(steps, 2, "the trigger ends the fight on its round");
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+        assert!(joined.contains("Outcome interrupted,"), "{joined}");
+        assert!(joined.contains("trigger \"gate\""), "{joined}");
+    }
+
+    #[test]
+    fn an_override_trigger_beats_a_winning_round() {
+        // The enemy_hp kind holds on the round that kills the enemy, and
+        // an override trigger checks before the win test.
+        let mut engine = example_engine(&trigger_story("enemy_hp", 0, false, "orc"));
+        engine.set_seed(11);
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+        assert!(joined.contains("Outcome interrupted, hp 0,"), "{joined}");
+        assert!(joined.contains("trigger \"gate\""), "{joined}");
+    }
+
+    #[test]
+    fn a_continue_only_trigger_waits_for_a_running_fight() {
+        // On the killing round the win test comes first, so the trigger
+        // stays silent and the fight ends won.
+        let mut engine = example_engine(&trigger_story("enemy_hp", 0, true, "orc"));
+        engine.set_seed(11);
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let joined = resumed_text(event);
+        assert!(joined.contains("WON."), "{joined}");
+        assert!(joined.contains("trigger \"\""), "{joined}");
+
+        // While the fight still runs, the same class of trigger fires.
+        let mut engine = example_engine(&trigger_story("rounds", 1, true, "troll"));
+        engine.set_seed(11);
+        let opened = engine.start().unwrap();
+        let (event, steps) = fight_until_story(&mut engine, opened, 0);
+        assert_eq!(steps, 1, "the gate fires after a running round");
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+    }
+
+    #[test]
+    fn a_damage_trigger_interrupts_at_its_threshold() {
+        let mut engine = example_engine(&trigger_story("player_damage", 4, false, "troll"));
+        engine.set_seed(0);
+        // The baseline comes from the same resource the fight captures, so
+        // the expectation follows the fixture rather than a literal.
+        let hp_resource = engine.data.rulebook.combat.hp_resource.clone().unwrap();
+        let start = engine.character().resource(&hp_resource).unwrap();
+        let opened = engine.start().unwrap();
+        let (rounds, event) = attack_rounds(&mut engine, opened);
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+        // The interrupt lands on the first round whose damage reaches the
+        // threshold, so the earlier rounds saw less.
+        let crossing = rounds
+            .iter()
+            .position(|(player_hp, _)| start - player_hp >= 4)
+            .unwrap_or_else(|| panic!("the troll lands a hit: {rounds:?}"));
+        assert_eq!(
+            rounds.len(),
+            crossing + 1,
+            "the trigger waits for its round: {rounds:?}"
+        );
+    }
+
+    #[test]
+    fn an_enemy_hp_trigger_interrupts() {
+        let mut engine = example_engine(&trigger_story("enemy_hp", 5, false, "orc"));
+        engine.set_seed(0);
+        let opened = engine.start().unwrap();
+        let (rounds, event) = attack_rounds(&mut engine, opened);
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+        let crossing = rounds
+            .iter()
+            .position(|(_, enemy_hp)| *enemy_hp <= 5)
+            .unwrap_or_else(|| panic!("the enemy reaches the threshold: {rounds:?}"));
+        assert_eq!(
+            rounds.len(),
+            crossing + 1,
+            "the trigger waits for its round: {rounds:?}"
+        );
+        let (_, enemy_hp) = rounds[crossing];
+        assert!(enemy_hp > 0, "the enemy still stands: {rounds:?}");
+    }
+
+    #[test]
+    fn a_player_hp_trigger_interrupts() {
+        let mut engine = example_engine(&trigger_story("player_hp", 8, false, "troll"));
+        engine.set_seed(0);
+        let opened = engine.start().unwrap();
+        let (rounds, event) = attack_rounds(&mut engine, opened);
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+        let crossing = rounds
+            .iter()
+            .position(|(player_hp, _)| *player_hp <= 8)
+            .unwrap_or_else(|| panic!("the player drops to the threshold: {rounds:?}"));
+        assert_eq!(
+            rounds.len(),
+            crossing + 1,
+            "the trigger waits for its round: {rounds:?}"
+        );
+    }
+
+    #[test]
+    fn death_wins_over_a_trigger() {
+        // The player_hp kind holds on the round the player dies, and death
+        // checks first, so no trigger fires.
+        let mut engine = example_engine(&trigger_story("player_hp", 0, false, "troll"));
+        engine.set_seed(3);
+        let opened = engine.start().unwrap();
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let joined = resumed_text(event);
+        assert!(joined.contains("LOST."), "{joined}");
+        assert!(joined.contains("trigger \"\""), "{joined}");
+    }
+
+    #[test]
+    fn trigger_registration_is_gated() {
+        let data = fixture_data();
+        let rulebook = Rc::clone(&data.rulebook);
+        let mut state = RuleState {
+            character: Character::from_starting(&rulebook),
+            rulebook: Rc::clone(&rulebook),
+            dice: Box::new(SeededDice::new(1)),
+            changes: Vec::new(),
+            checks: Vec::new(),
+            last_check: None,
+            combat: Some(Fight::new(&rulebook, "orc").unwrap()),
+            last_fight: None,
+            fight_over: false,
+            pending_triggers: Vec::new(),
+        };
+        let error = combat::register_trigger(&mut state, "gate", "rounds", 1, false).unwrap_err();
+        assert!(error.to_string().contains("start_combat"), "{error}");
+        assert!(state.pending_triggers.is_empty());
+    }
+
+    #[test]
+    fn invalid_trigger_registrations_are_rejected() {
+        let mut engine = example_engine(&trigger_story("rounds_left", 1, false, "orc"));
+        let error = engine.start().unwrap_err();
+        assert!(error.to_string().contains("rounds_left"), "{error}");
+
+        let mut engine = example_engine(&trigger_story("rounds", -1, false, "orc"));
+        let error = engine.start().unwrap_err();
+        assert!(error.to_string().contains("nonnegative"), "{error}");
+
+        // An empty name would read back the same as no interrupt, so the
+        // registration refuses it.
+        let story = trigger_story("rounds", 1, false, "orc").replace("\"gate\"", "\"\"");
+        let mut engine = example_engine(&story);
+        let error = engine.start().unwrap_err();
+        assert!(error.to_string().contains("needs a name"), "{error}");
+
+        // A name of spaces has the same problem.
+        let story = trigger_story("rounds", 1, false, "orc").replace("\"gate\"", "\" \"");
+        let mut engine = example_engine(&story);
+        let error = engine.start().unwrap_err();
+        assert!(error.to_string().contains("needs a name"), "{error}");
+    }
+
+    #[test]
+    fn a_wide_hit_point_span_does_not_overflow_the_damage_trigger() {
+        // A rulebook may give its hit points the whole `i32` range, so the
+        // damage subtraction widens before it subtracts, and a heal is
+        // never damage.
+        let data = fixture_data();
+        let mut fight = Fight::new(&data.rulebook, "orc").unwrap();
+        fight.player_hp_start = -10;
+        let trigger = CombatTrigger {
+            name: "poison".to_string(),
+            kind: "player_damage".to_string(),
+            threshold: 1,
+            continue_only: false,
+        };
+        assert!(
+            !combat::trigger_holds(&trigger, &fight, i32::MAX),
+            "a huge heal is not damage"
+        );
+        assert!(combat::trigger_holds(&trigger, &fight, -11));
+    }
+
+    #[test]
+    fn combat_trigger_is_empty_before_an_interrupt() {
+        let mut engine = example_engine(
+            r#"
+EXTERNAL combat_trigger()
+Before "{combat_trigger()}".
++ [Go]
+    -> END
+"#,
+        );
+        let Event::Scene { text, .. } = engine.start().unwrap() else {
+            panic!("expected the opening scene")
+        };
+        assert!(text.join(" ").contains("Before \"\"."), "{text:?}");
+    }
+
+    /// Two fights in a row. The second knot offers a choice gated on the
+    /// trigger name, and Ink gathers that choice when the fight opens.
+    const TWO_FIGHT_STORY: &str = r#"
+EXTERNAL add_combat_trigger(name, kind, threshold, continue_only)
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL combat_trigger()
+EXTERNAL set_characteristic(id, value)
+EXTERNAL set_ability(id, level)
+~ set_characteristic("body", 9)
+~ set_ability("might", 5)
+~ add_combat_trigger("gate", "rounds", 1, 0)
+-> first
+
+=== first ===
+# mode: combat
+The first orc blocks the path.
+~ start_combat("orc")
+* [Fight]
+    FIRST {combat_outcome()} {combat_trigger()}. -> second
+
+=== second ===
+# mode: combat
+The second orc blocks the path.
+~ start_combat("orc")
+* { combat_trigger() == "gate" } [Stale]
+    STALE. -> report
+* [Real]
+    REAL {combat_outcome()}. -> report
+
+=== report ===
++ [Continue]
+    -> END
+"#;
+
+    #[test]
+    fn an_interrupt_name_does_not_leak_into_the_next_fight() {
+        // The name belongs to the fight that ended, and the choices of the
+        // knot are gathered when the new fight opens. The second fight
+        // fires no trigger of its own, so the ungated choice is index 0.
+        let mut engine = example_engine(TWO_FIGHT_STORY);
+        engine.set_seed(0);
+        engine.start().unwrap();
+        // The gate fires on the first round of the first fight.
+        let event = engine.choose(0).unwrap();
+        assert!(
+            matches!(&event, Event::Combat { actions, .. } if actions.is_empty()),
+            "the first fight ends"
+        );
+        // The next pick resumes the story, which opens the second fight.
+        let event = engine.choose(0).unwrap();
+        assert!(
+            matches!(&event, Event::Combat { actions, .. } if !actions.is_empty()),
+            "the second fight opens"
+        );
+        let (event, _) = fight_until_story(&mut engine, event, 0);
+        let joined = resumed_text(event);
+        assert!(joined.contains("REAL won."), "{joined}");
+        assert!(!joined.contains("STALE."), "{joined}");
+    }
+
+    #[test]
+    fn a_trigger_fight_survives_save_and_restore() {
+        let mut engine = example_engine(&trigger_story("rounds", 2, false, "troll"));
+        engine.set_seed(4);
+        engine.start().unwrap();
+        let first_round = engine.choose(0).unwrap();
+        let Event::Combat { actions, .. } = &first_round else {
+            panic!("the fight runs after one round")
+        };
+        assert!(!actions.is_empty(), "the trigger waits for its round");
+        let snapshot = engine.snapshot().unwrap();
+
+        // Move the fight on, then step back into the snapshot.
+        let _ = engine.choose(0).unwrap();
+        let event = engine.restore(&snapshot).unwrap();
+        assert!(matches!(event, Event::Combat { .. }));
+        let (event, steps) = fight_until_story(&mut engine, event, 0);
+        assert_eq!(steps, 1, "the restored trigger ends the fight on its round");
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+    }
+
+    #[test]
+    fn an_interrupt_survives_a_save_on_the_last_screen() {
+        // A player saves on the last screen of an interrupted fight. The
+        // restore keeps both the outcome and the trigger name the story
+        // branches on.
+        let mut engine = example_engine(&trigger_story("rounds", 1, false, "orc"));
+        engine.set_seed(0);
+        engine.start().unwrap();
+        let event = engine.choose(0).unwrap();
+        assert!(
+            matches!(&event, Event::Combat { actions, .. } if actions.is_empty()),
+            "the last screen of the interrupted fight"
+        );
+        let snapshot = engine.snapshot().unwrap();
+
+        // Step past the screen, then step back into the save.
+        let first = resumed_text(engine.choose(0).unwrap());
+        assert!(first.contains("INTERRUPTED gate."), "{first}");
+        engine.restore(&snapshot).unwrap();
+        let restored = resumed_text(engine.choose(0).unwrap());
+        assert_eq!(restored, first);
+    }
+
+    #[test]
+    fn save_version_is_four_and_three_is_rejected() {
+        let mut engine = example_engine("A scene.\n+ [Go]\n    -> END\n");
+        engine.start().unwrap();
+        let snapshot = engine.snapshot().unwrap();
+        let envelope: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        assert_eq!(envelope["version"], 4, "{snapshot}");
+
+        let older = snapshot.replace("\"version\":4", "\"version\":3");
+        assert_ne!(older, snapshot, "the version sits in the envelope");
+        let error = engine.restore(&older).unwrap_err();
+        assert!(
+            error.to_string().contains("unsupported save version 3"),
+            "{error}"
+        );
+    }
+
+    /// A story that registers a trigger in one scene and starts the fight
+    /// from the next, so a save can sit between the two.
+    const PENDING_STORY: &str = r#"
+EXTERNAL add_combat_trigger(name, kind, threshold, continue_only)
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL combat_trigger()
+~ add_combat_trigger("gate", "rounds", 1, 0)
+The ambush is ready.
++ [Fight]
+    -> fight
+
+=== fight ===
+# mode: combat
+A troll blocks the path.
+~ start_combat("troll")
+* [Fight]
+    { combat_outcome() == "interrupted":
+        INTERRUPTED {combat_trigger()}.
+    - else:
+        SETTLED.
+    }
+    -> END
+"#;
+
+    #[test]
+    fn pending_triggers_survive_save_and_restore() {
+        let mut engine = example_engine(PENDING_STORY);
+        engine.set_seed(11);
+        let Event::Scene { text, .. } = engine.start().unwrap() else {
+            panic!("the registration scene opens")
+        };
+        assert!(text.join(" ").contains("The ambush is ready."));
+        let snapshot = engine.snapshot().unwrap();
+
+        // Start the fight, which empties the pending list, then step back
+        // to the scene before it: the trigger comes from the save alone.
+        let opened = engine.choose(0).unwrap();
+        let _ = fight_until_story(&mut engine, opened, 0);
+        assert!(
+            engine.state.borrow().pending_triggers.is_empty(),
+            "the fight took the pending trigger"
+        );
+        assert!(matches!(
+            engine.restore(&snapshot).unwrap(),
+            Event::Scene { .. }
+        ));
+
+        let opened = engine.choose(0).unwrap();
+        let (event, steps) = fight_until_story(&mut engine, opened, 0);
+        assert_eq!(steps, 1, "the restored trigger ends the fight at once");
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+    }
+
+    #[test]
+    fn restore_replaces_pending_triggers() {
+        let mut engine = example_engine(PENDING_STORY);
+        engine.set_seed(11);
+        engine.start().unwrap();
+        let snapshot = engine.snapshot().unwrap();
+
+        // A pending list of the engine's own must not survive the restore.
+        engine
+            .state
+            .borrow_mut()
+            .pending_triggers
+            .push(CombatTrigger {
+                name: "stale".to_string(),
+                kind: "rounds".to_string(),
+                threshold: 3,
+                continue_only: false,
+            });
+        engine.restore(&snapshot).unwrap();
+        let names: Vec<String> = engine
+            .state
+            .borrow()
+            .pending_triggers
+            .iter()
+            .map(|trigger| trigger.name.clone())
+            .collect();
+        assert_eq!(names, vec!["gate".to_string()]);
+    }
+
+    #[test]
+    fn flee_and_bribe_bypass_triggers() {
+        // The orc allows both escapes, and the rounds trigger would fire
+        // after the first round. A deliberate escape wins.
+        let mut engine = example_engine(&trigger_story("rounds", 1, false, "orc"));
+        engine.set_seed(11);
+        engine.start().unwrap();
+        let event = engine.choose(3).unwrap();
+        let Event::Combat { actions, .. } = &event else {
+            panic!("the last round of the flight shows")
+        };
+        assert!(actions.is_empty(), "the menu closes when the flight ends");
+        let joined = resumed_text(engine.choose(0).unwrap());
+        assert!(joined.contains("FLED."), "{joined}");
+        assert!(joined.contains("trigger \"\""), "{joined}");
+
+        let mut engine = example_engine(&trigger_story("rounds", 1, false, "orc"));
+        engine.set_seed(11);
+        engine.start().unwrap();
+        let event = engine.choose(4).unwrap();
+        let Event::Combat { actions, .. } = &event else {
+            panic!("the last round of the bribe shows")
+        };
+        assert!(actions.is_empty(), "the menu closes when the bribe lands");
+        let joined = resumed_text(engine.choose(0).unwrap());
+        assert!(joined.contains("BRIBED."), "{joined}");
+        assert!(joined.contains("trigger \"\""), "{joined}");
+    }
+
+    #[test]
+    fn a_rejected_action_does_not_fire_a_round_trigger() {
+        // The stick is not consumable, so the pick is refused before the
+        // round resolves and the trigger stays armed.
+        let mut engine = example_engine(&trigger_story("rounds", 1, false, "orc"));
+        engine.set_seed(11);
+        engine.start().unwrap();
+        let error = engine.combat_use_item("stick").unwrap_err();
+        assert!(error.to_string().contains("not consumable"), "{error}");
+
+        let event = engine.start().unwrap();
+        let Event::Combat { round, .. } = &event else {
+            panic!("the fight still runs after the rejected pick")
+        };
+        assert!(round.is_empty(), "the rejected pick left no round log");
+
+        let (event, steps) = fight_until_story(&mut engine, event.clone(), 0);
+        assert_eq!(steps, 1, "the real action fires the trigger once");
+        let joined = resumed_text(event);
+        assert!(joined.contains("INTERRUPTED gate."), "{joined}");
     }
 }

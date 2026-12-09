@@ -704,6 +704,20 @@ pub(crate) fn bind_external_functions(
 
     {
         let state = Rc::clone(state);
+        bind(story, "add_combat_trigger", false, move |_name, args| {
+            let name = arg_string(args, 0);
+            let kind = arg_string(args, 1);
+            let threshold = arg_int(args, 2);
+            let continue_only = arg_int(args, 3) != 0;
+            let mut guard = state.borrow_mut();
+            crate::combat::register_trigger(&mut guard, &name, &kind, threshold, continue_only)
+                .map_err(external_error)?;
+            void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
         bind(story, "start_combat", false, move |_name, args| {
             let id = arg_string(args, 0);
             let mut guard = state.borrow_mut();
@@ -711,7 +725,25 @@ pub(crate) fn bind_external_functions(
             if state.combat.is_some() {
                 return Err(external_error("a combat is already running"));
             }
-            let fight = crate::combat::Fight::new(&state.rulebook, &id).map_err(external_error)?;
+            let mut fight =
+                crate::combat::Fight::new(&state.rulebook, &id).map_err(external_error)?;
+            // The fight takes the triggers registered since the last one,
+            // and the hp it starts from, so the damage kind counts from
+            // the first round.
+            let hp_resource = state
+                .rulebook
+                .combat
+                .hp_resource
+                .as_deref()
+                .ok_or_else(|| external_error("combat has no hp_resource"))?;
+            fight.player_hp_start = state.character.resource(hp_resource).unwrap_or(0);
+            fight.triggers = std::mem::take(&mut state.pending_triggers);
+            // Ink gathers the choices of the fight knot right after this
+            // call, so the name of an earlier interrupt must not reach
+            // them: it belongs to the fight that just ended.
+            if let Some(last) = state.last_fight.as_mut() {
+                last.fired = None;
+            }
             state.combat = Some(fight);
             void_result()
         })?;
@@ -725,6 +757,17 @@ pub(crate) fn bind_external_functions(
                 return Err(external_error("combat_outcome expects no arguments"));
             }
             string_result(&crate::combat::outcome_of(&guard))
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "combat_trigger", true, move |_name, args| {
+            let guard = state.borrow();
+            if !args.is_empty() {
+                return Err(external_error("combat_trigger expects no arguments"));
+            }
+            string_result(&crate::combat::trigger_of(&guard))
         })?;
     }
 
@@ -784,10 +827,12 @@ where
                     "spend_resource" | "restore_resource" => "si",
                     "spend_point" => "ss",
                     "set_characteristic" | "set_ability" => "si",
+                    "add_combat_trigger" => "ssii",
                     "check_die" | "add_xp" => "i",
                     "end_scene" | "check_roll" | "check_score" | "check_target"
                     | "check_margin" | "check_degrees" | "reset_character" | "xp" | "level"
-                    | "level_up_ready" | "level_up" | "combat_outcome" | "enemy_hp" => "",
+                    | "level_up_ready" | "level_up" | "combat_outcome" | "combat_trigger"
+                    | "enemy_hp" => "",
                     _ => "s",
                 };
                 if args.len() != signature.len() {

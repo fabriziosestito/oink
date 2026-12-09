@@ -68,11 +68,14 @@ Drop a character borrow before advancing or mutating the engine.
 Queues accumulate until drained. `snapshot()` does not drain the queues;
 `restore()` clears them.
 
-The save envelope has the format version `SAVE_VERSION`, which is 3. The file
+The save envelope has the format version `SAVE_VERSION`, which is 4. The file
 holds the story state, the `Character`, the dice state, the last `Event`, the
 fight state, and a checksum of that payload. The fight state covers the
-running `combat`, the `last_fight` with its outcome, and the `fight_over`
-flag, so a save made mid-fight restores the same round. A file with another
+running `combat`, the `last_fight` with its outcome, the `fight_over` flag,
+and the triggers waiting for the next fight, so a save made mid-fight
+restores the same round and a save made between a trigger registration and
+`start_combat` keeps the registration. A restore replaces the trigger list of
+the engine. A file with another
 version, a missing checksum,
 or a checksum that does not match the payload fails with `EngineError::Save`
 before the story runtime parses it. Restoring needs the same story source and
@@ -354,18 +357,29 @@ pub struct Combatant {
 }
 
 /// The engine state of one fight: the enemy id, the hit points, the round,
-/// the round log, the action menu, and the scene the story had read when
-/// the fight paused it. It joins save version 3.
+/// the round log, the action menu, the triggers, and the scene the story
+/// had read when the fight paused it. It joins save version 4.
 pub struct Fight {
     /* fields omitted */
+}
+
+/// One story event registered before a fight. The round pump checks it
+/// after every resolved round and ends the fight with `interrupted` when
+/// it holds.
+pub struct CombatTrigger {
+    pub name: String,
+    pub kind: String,
+    pub threshold: i32,
+    pub continue_only: bool,
 }
 ```
 
 While a fight runs, `Event::Combat` replaces `Event::Scene`. Its `actions`
 list is the menu in order, and an `Event::Combat` with an empty `actions` list
 is the last screen of a finished fight: the next pick resumes the story. The
-outcomes are `won`, `lost`, `fled`, and `bribed`, read through the
-`combat_outcome()` binding.
+outcomes are `won`, `lost`, `fled`, `bribed`, and `interrupted`, read through
+the `combat_outcome()` binding. The fight of an interrupt names its trigger
+through `combat_trigger()`.
 
 ## UI config
 

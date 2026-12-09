@@ -43,6 +43,27 @@ pub struct Combatant {
     pub attack: String,
 }
 
+/// One story event registered before a fight: the round pump checks the
+/// trigger after every resolved round and ends the fight with
+/// `interrupted` when it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CombatTrigger {
+    /// The name the story reads back through `combat_trigger()`.
+    pub name: String,
+    /// One of `rounds`, `player_damage`, `enemy_hp`, or `player_hp`.
+    pub kind: String,
+    /// The value the kind compares against. `add_combat_trigger` rejects a
+    /// negative threshold.
+    pub threshold: i32,
+    /// When set, the trigger fires only while the fight is still running,
+    /// after the win and loss tests. When clear, the trigger checks before
+    /// the win test and interrupts the round that would end the fight.
+    pub continue_only: bool,
+}
+
+/// The trigger kinds `add_combat_trigger` accepts.
+pub const TRIGGER_KINDS: [&str; 4] = ["rounds", "player_damage", "enemy_hp", "player_hp"];
+
 /// The engine state of one fight. The `text` and `tags` keep the scene the
 /// story had read when `start_combat` paused the pump, so every combat
 /// event redraws the same screen.
@@ -61,8 +82,16 @@ pub struct Fight {
     pub text: Vec<String>,
     /// The scene tags read before the fight paused the story.
     pub tags: Vec<String>,
-    /// Set when the fight ends: `won`, `lost`, `fled`, or `bribed`.
+    /// Set when the fight ends: `won`, `lost`, `fled`, `bribed`, or
+    /// `interrupted`.
     pub outcome: Option<String>,
+    /// The triggers the story registered before `start_combat`, in the
+    /// order they were registered.
+    pub triggers: Vec<CombatTrigger>,
+    /// The name of the trigger that ended the fight, when one did.
+    pub fired: Option<String>,
+    /// The hp balance with which the fight started, for the damage kind.
+    pub player_hp_start: i32,
 }
 
 impl Fight {
@@ -95,6 +124,9 @@ impl Fight {
             text: Vec::new(),
             tags: Vec::new(),
             outcome: None,
+            triggers: Vec::new(),
+            fired: None,
+            player_hp_start: 0,
         })
     }
 }
@@ -258,13 +290,26 @@ fn resolve_round(
     if alive {
         enemy_attack(state, rulebook, &enemy, hp_resource, damage_per_degree)?;
     }
+    let player_hp = state.character.resource(hp_resource).unwrap_or(0);
+    // Death always wins over a trigger.
+    if player_hp <= 0 {
+        finish(state, "lost");
+        return Ok(());
+    }
+    // An override trigger checks before the win test, so it can interrupt
+    // the round that would kill the enemy.
+    if let Some(name) = fire_trigger(state, false) {
+        finish_interrupted(state, &name);
+        return Ok(());
+    }
     if fight_of(state)?.hp <= 0 {
         finish(state, "won");
         return Ok(());
     }
-    let player_hp = state.character.resource(hp_resource).unwrap_or(0);
-    if player_hp <= 0 {
-        finish(state, "lost");
+    // A continue-only trigger fires only while the fight still runs: it
+    // stays silent on a round that already ended the fight.
+    if let Some(name) = fire_trigger(state, true) {
+        finish_interrupted(state, &name);
     }
     Ok(())
 }
@@ -502,6 +547,98 @@ fn finish(state: &mut RuleState, outcome: &str) {
     state.fight_over = true;
 }
 
+/// End the fight because one trigger held, and remember the trigger name
+/// so the story reads it back through `combat_trigger()`.
+fn finish_interrupted(state: &mut RuleState, name: &str) {
+    finish(state, "interrupted");
+    if let Some(fight) = state.last_fight.as_mut() {
+        fight.fired = Some(name.to_string());
+    }
+}
+
+/// Register one trigger for the next `start_combat`. A fight must not be
+/// running, and the kind and the threshold must be valid.
+pub(crate) fn register_trigger(
+    state: &mut RuleState,
+    name: &str,
+    kind: &str,
+    threshold: i32,
+    continue_only: bool,
+) -> Result<(), EngineError> {
+    if state.combat.is_some() {
+        return Err(EngineError::Story(
+            "register the combat trigger before start_combat".to_string(),
+        ));
+    }
+    if name.trim().is_empty() {
+        return Err(EngineError::Story(
+            "a combat trigger needs a name".to_string(),
+        ));
+    }
+    if !TRIGGER_KINDS.contains(&kind) {
+        return Err(EngineError::Story(format!(
+            "unknown combat trigger kind `{kind}`, expected one of {}",
+            TRIGGER_KINDS.join(", ")
+        )));
+    }
+    if threshold < 0 {
+        return Err(EngineError::Story(format!(
+            "combat trigger `{name}` needs a nonnegative threshold, got {threshold}"
+        )));
+    }
+    state.pending_triggers.push(CombatTrigger {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        threshold,
+        continue_only,
+    });
+    Ok(())
+}
+
+/// The first trigger of the running fight that holds, in registration
+/// order. `continue_only` selects the class of trigger to check.
+pub(crate) fn fire_trigger(state: &RuleState, continue_only: bool) -> Option<String> {
+    let fight = state.combat.as_ref()?;
+    // The fight cannot resolve a round without this resource, so reaching
+    // the pump means the rulebook names it.
+    let hp_resource = state
+        .rulebook
+        .combat
+        .hp_resource
+        .as_deref()
+        .unwrap_or_default();
+    let current_hp = state.character.resource(hp_resource).unwrap_or(0);
+    fight
+        .triggers
+        .iter()
+        .filter(|trigger| trigger.continue_only == continue_only)
+        .find(|trigger| trigger_holds(trigger, fight, current_hp))
+        .map(|trigger| trigger.name.clone())
+}
+
+/// Whether one trigger holds against the fight state after a round.
+pub(crate) fn trigger_holds(trigger: &CombatTrigger, fight: &Fight, current_hp: i32) -> bool {
+    // The round count is `u32` and the threshold `i32`; the hit points can
+    // span the whole `i32` range. Comparing as `i64` keeps all three
+    // honest, so a wide span cannot overflow the damage subtraction.
+    let threshold = i64::from(trigger.threshold);
+    match trigger.kind.as_str() {
+        "rounds" => i64::from(fight.round) >= threshold,
+        "player_damage" => {
+            let lost = i64::from(fight.player_hp_start) - i64::from(current_hp);
+            // A heal is negative damage, and the threshold is never
+            // negative, so it can never hold.
+            lost >= threshold
+        }
+        "enemy_hp" => i64::from(fight.hp) <= threshold,
+        "player_hp" => i64::from(current_hp) <= threshold,
+        // The registration rejects every other kind, and only this engine
+        // writes a save, so the fallback covers a hand-edited save alone.
+        // It keeps an unknown kind inert.
+        _ => false,
+    }
+}
+
 /// One ended fight, for the outcome queries.
 pub(crate) fn outcome_of(state: &RuleState) -> String {
     state
@@ -517,4 +654,14 @@ pub(crate) fn enemy_hp_of(state: &RuleState) -> i32 {
         return fight.hp;
     }
     state.last_fight.as_ref().map(|fight| fight.hp).unwrap_or(0)
+}
+
+/// The name of the trigger that interrupted the last fight, empty when no
+/// trigger fired.
+pub(crate) fn trigger_of(state: &RuleState) -> String {
+    state
+        .last_fight
+        .as_ref()
+        .and_then(|fight| fight.fired.clone())
+        .unwrap_or_default()
 }

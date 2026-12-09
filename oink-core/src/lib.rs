@@ -10,7 +10,7 @@ mod external;
 pub mod markup;
 pub mod tags;
 
-pub use combat::{CombatAction, Combatant, Fight};
+pub use combat::{CombatAction, CombatTrigger, Combatant, Fight};
 pub use engine::{CheckRecord, Choice, Engine, EngineError, Event};
 pub use oink_rulebook;
 pub use tags::DEFAULT_MODE;

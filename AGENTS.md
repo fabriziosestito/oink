@@ -189,7 +189,7 @@ oink/
 - `Event::Combat { text, dice, enemy, player, round, actions }` — a running
   fight (see the `combat` layout in the tag contract). `actions` is empty on
   the last screen of a finished fight. The state machine lives in
-  `oink-core/src/combat.rs`; the fight state joins save version 3.
+  `oink-core/src/combat.rs`; the fight state joins save version 4.
 - `Event::TheEnd { text }` — story over. House flavor: the death/ending screen
   references the classic librogame line *"La tua vita e la tua missione
   terminano qui"* (Lupo Solitario). Fighting Fantasy trivia: those books had
@@ -202,7 +202,8 @@ oink/
   `remove_perk`, `has_condition`, `add_condition`, `remove_condition`,
   `has_tag`, `ability_level`, `characteristic`, `characteristic_bonus`,
   `resource`, `spend_resource`, `restore_resource`, `end_scene`, `cast_spell`,
-  `start_combat`, `combat_outcome`, `enemy_hp`.
+  `start_combat`, `add_combat_trigger`, `combat_outcome`, `combat_trigger`,
+  `enemy_hp`.
 
 ## Presentation modes: the tag contract
 
@@ -242,7 +243,11 @@ placeholder choice that is also the first choice of the knot (e.g.
 outcome branches in the choice body read `combat_outcome()`. The
 engine pauses the story pump, resolves the rounds through `Engine::choose`
 (which routes to the combat menu), shows `Event::Combat`, and the last round of
-the fight shows once with an empty menu before the story resumes. Enemies,
+the fight shows once with an empty menu before the story resumes. A fight also
+ends with `interrupted`: the story registers a trigger with
+`~ add_combat_trigger("<name>", "<kind>", <threshold>, <continue_only>)` before
+`start_combat`, the round pump checks it after every round, and
+`combat_trigger()` names the trigger that fired. Enemies,
 combat defaults, and item/spell `effects:` live in the rulebook; tags only
 reference, they never carry values.
 Per-line tags stay open: `bladeink` exposes tags per line
@@ -390,7 +395,7 @@ theme, and deployment.
       choice the engine takes when the fight ends, `Event::Combat` with both
       columns and the action menu, the terminal combat screen with the item
       and spell picks, the last round shown once before the story resumes,
-      and save version 3. The Kobo player waits for its own screen; until
+      and save version 4. The Kobo player waits for its own screen; until
       then the shared content scene maps the combat menu to plain choices,
       so a Kobo reader plays the fight with `Engine::choose(index)` (the
       pick actions have no target list there and do nothing until
