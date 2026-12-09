@@ -1009,9 +1009,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 if let Some(image) = picture_cache.peek(name) {
                     let w = image.subtex.width as f32;
                     let h = image.subtex.height as f32;
+                    // The picture sits under the title bar, in the prose
+                    // area: it starts at PROSE_TOP and keeps the bottom
+                    // margin, so it never covers the bar.
                     let scale = (216.0 / w).min(330.0 / h).min(1.0);
                     let x = (240.0 - w * scale) / 2.0;
-                    let y = 12.0 + (330.0 - h * scale) / 2.0;
+                    let y = 40.0 + (330.0 - h * scale) / 2.0;
                     draw_image_at(
                         C2D_Image {
                             tex: image.tex,
