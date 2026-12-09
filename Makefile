@@ -79,6 +79,7 @@ kobo-install: kobo-demo
 #   make 3ds                  build the debug .3dsx
 #   make 3ds-release          build the release .3dsx
 #   make 3ds-demo             pack the demo story into the romfs
+#   make 3ds-art              convert the demo art to romfs textures
 #   make 3ds-dice             convert the dice photos to tex3ds textures
 #   make 3ds-fetch            download the crate dependencies
 #   make 3ds-lint             formatting and clippy
@@ -91,6 +92,12 @@ kobo-install: kobo-demo
 # Packs the demo story into the romfs archive the player embeds.
 3ds-demo:
 	cargo run -p oink-cli -- pack examples/high-pass -o players/3ds/romfs/high-pass.oink
+
+# Converts the demo art to tex3ds textures, which the player imports whole
+# instead of decoding PNGs on the console. tex3ds ships with devkitPro and
+# must be on the PATH.
+3ds-art:
+	sh players/3ds/scripts/art.sh
 
 # Converts the dice face photos to tex3ds textures, which the overlay loads
 # from the romfs. tex3ds ships with devkitPro and must be on the PATH.
