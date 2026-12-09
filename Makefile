@@ -77,9 +77,11 @@ kobo-install: kobo-demo
 # Install devkitPro and set DEVKITPRO and DEVKITARM before you build. See
 # https://devkitpro.org/wiki/Getting_Started and players/3ds/README.md.
 #   make 3ds                  build the debug .3dsx
+#   make 3ds                  build the .3dsx
 #   make 3ds-release          build the release .3dsx
 #   make 3ds-demo             pack the demo story into the romfs
 #   make 3ds-art              convert the demo art to romfs textures
+#   make 3ds-logo             convert the mascot logo to a romfs texture
 #   make 3ds-dice             convert the dice photos to tex3ds textures
 #   make 3ds-fetch            download the crate dependencies
 #   make 3ds-lint             formatting and clippy
@@ -88,6 +90,7 @@ kobo-install: kobo-demo
 
 3ds:
 	cd players/3ds && cargo 3ds build $(ARGS)
+	sh players/3ds/scripts/pack3ds.sh debug
 
 # Packs the demo story into the romfs archive the player embeds.
 3ds-demo:
@@ -99,6 +102,11 @@ kobo-install: kobo-demo
 3ds-art:
 	sh players/3ds/scripts/art.sh
 
+# Converts the mascot logo to the tex3ds texture the splash imports at
+# startup. tex3ds ships with devkitPro and must be on the PATH.
+3ds-logo:
+	sh players/3ds/scripts/logo.sh
+
 # Converts the dice face photos to tex3ds textures, which the overlay loads
 # from the romfs. tex3ds ships with devkitPro and must be on the PATH.
 3ds-dice:
@@ -109,6 +117,7 @@ kobo-install: kobo-demo
 
 3ds-release:
 	cd players/3ds && cargo 3ds build --release
+	sh players/3ds/scripts/pack3ds.sh release
 
 3ds-lint:
 	cd players/3ds && cargo fmt --check && cargo 3ds clippy -- -D warnings

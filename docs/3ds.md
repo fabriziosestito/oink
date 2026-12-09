@@ -51,13 +51,23 @@ component. bindgen needs clang with libclang for the ctru-sys bindings.
    ```
 
 The build writes the `.elf`, the `.3dsx`, and the `.smdh` to
-`players/3ds/target/armv6k-nintendo-3ds/debug/`. The Homebrew Launcher starts
-the `.3dsx` file.
+`players/3ds/target/armv6k-nintendo-3ds/debug/`. The build ends with
+`3dsxtool` re-packing the `.3dsx` with the oink icon and the title from
+`smdhtool`, so the Homebrew Launcher shows the mascot and the name Oink.
+It starts the `.3dsx` file.
 
 The dice face photos become textures with tex3ds, which ships with devkitPro:
 
 ```sh
 make 3ds-dice
+```
+
+The demo art and the mascot logo become romfs textures the same way, so the
+console imports the scene pictures and the splash with no PNG decode:
+
+```sh
+make 3ds-art
+make 3ds-logo
 ```
 
 ## Copy the player to the console
@@ -81,24 +91,25 @@ cargo run -p oink-cli -- pack path/to/game -o my-game.oink
 ```
 
 Copy the archive to `<card>/3ds/oink/`. Start oink and choose the game in the
-Libreria. Each game keeps its own saves. The demo is built into the player.
+Library. Each game keeps its own saves. The demo is built into the player.
 
 ## Controls
 
 Hold the console with the hinge on the right, like a book with the spine on
 the right. The reading page (top screen) shows the prose, the check records,
 the notices, the pictures, and every description. The touch page (bottom
-screen) shows the story choices.
+screen) shows the story choices. The startup shows the mascot with "powered
+by oink" while the story loads, for at least three seconds.
 
 - Tap a numbered choice to take it.
-- Press L or R to cycle the views: Testo, Scheda, Mappa, Inventario, Diario,
-  Salvataggi, and Libreria. New models also use ZL and ZR.
-- Tap an item in the Inventario to open its page on the reading page.
-- Tap a slot in the Salvataggi to save. A filled slot offers Carica.
-- A scene with a picture adds Mostra immagine to the touch page. Torna al
-  testo returns to the prose.
+- Press L or R to cycle the views: Text, Sheet, Map, Inventory, Log, Saves,
+  and Library. New models also use ZL and ZR.
+- Tap an item in the Inventory to open its page on the reading page.
+- Tap a slot in the Saves panel to save. A filled slot offers Load.
+- A scene with a picture adds Show picture to the touch page. Back to
+  text returns to the prose.
 - A scene tagged `# dice: overlay` shows its checks as the dice overlay, with
-  one real photo per die, the total, and the outcome. Tap Continua for the
+  one real photo per die, the total, and the outcome. Tap Continue for the
   next check.
 - Press START to exit to the Homebrew Launcher.
 
@@ -112,8 +123,9 @@ same snapshot format as the terminal player and the Kobo player.
 
 - The player ships as a `.3dsx` only. A `.cia` build needs makerom and
   bannertool, which the devkitPro repositories do not carry.
-- A panel longer than one page pages with the touch entries in the Inventario
-  and Salvataggi. The Scheda, the Mappa, and the Diario have no touch
-  interaction, so their overflows wait for physical paging.
-- The scene pictures decode at runtime with lodepng. A picture that does not
-  decode stays off the page.
+- A panel longer than one page pages with the touch entries in the Inventory
+  and Saves. The Sheet, the Map, and the Log have no touch interaction, so
+  their overflows wait for physical paging.
+- The demo art ships as romfs textures. The pictures of the games from the SD
+  card decode at runtime with lodepng. A picture that does not decode stays
+  off the page.

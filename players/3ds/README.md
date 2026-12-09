@@ -14,25 +14,27 @@ framebuffer coordinates are the book coordinates and the player applies no
 view rotation. On New models the player unlocks the 804 MHz CPU and the L2
 cache.
 
+- The startup shows the mascot with "powered by oink" while the story
+  loads, for at least three seconds.
 - The reading page shows the prose with its emphasis, the check records, the
   state notices, and every description: the panels included.
 - The touch page shows only the story choices. A scene with a picture adds
-  one entry: Mostra immagine, and Torna al testo while the picture shows.
+  one entry: Show picture, and Back to text while the picture shows.
 - The shoulder buttons (L and R, plus ZL and ZR on New models) cycle the
-  views: Testo, Scheda, Mappa, Inventario, Diario, Salvataggi, Libreria.
-- The Scheda, the Mappa, and the Diario show their panels; the Mappa marks
+  views: Text, Sheet, Map, Inventory, Log, Saves, Library.
+- The Sheet, the Map, and the Log show their panels; the Map marks
   the active map of the scene. These menus take no touch interaction.
-- The Inventario lists the carried items, and a tap on one opens its page
+- The Inventory lists the carried items, and a tap on one opens its page
   on the reading page: description, weight, tags, consumable flag, count,
   and picture when the game has one.
-- The Salvataggi holds three save slots on the SD card, plus the autosave
+- The Saves panel holds three save slots on the SD card, plus the autosave
   the player writes on every scene change. A tap saves into a slot, and a
-  filled slot offers Carica.
-- The Libreria lists the embedded demo plus every `.oink` archive found in
+  filled slot offers Load.
+- The Library lists the embedded demo plus every `.oink` archive found in
   `sdmc:/3ds/oink/`, and a tap opens one. Each game keeps its own saves.
 - A scene tagged `# dice: overlay` shows its checks as the dice overlay:
   one real photo per rolled die, with the total and the outcome. The touch
-  page carries Continua to the next check.
+  page carries Continue to the next check.
 - Interactions stay on the touch everywhere. START exits to the Homebrew
   Launcher.
 
@@ -86,9 +88,17 @@ SD card keep their PNGs and take the decode path:
 make 3ds-art              # examples/high-pass art -> romfs textures
 ```
 
+The mascot logo converts the same way for the startup splash:
+
+```sh
+make 3ds-logo             # assets/logo.png -> romfs texture
+```
+
 Artifacts land in `players/3ds/target/armv6k-nintendo-3ds/debug/`: the
-`.elf`, the `.3dsx` (the file the Homebrew Launcher runs), and the `.smdh`
-(title metadata).
+`.elf` and the `.3dsx` (the file the Homebrew Launcher runs). The build
+ends with `3dsxtool` re-packing the `.3dsx` with the oink icon and the
+title from `smdhtool`, so the launcher shows the mascot and the name
+Oink.
 
 ## Run on the console
 
@@ -117,13 +127,14 @@ cargo run -p oink-cli -- pack path/to/bundle -o my-story.oink
 - `make 3ds-copy SD=<mount>` copies the artifacts to an SD card
 - `make 3ds-demo` repacks the demo archive into the romfs
 - `make 3ds-art` converts the demo art to romfs textures
+- `make 3ds-logo` converts the mascot logo to a romfs texture
 - `make 3ds-dice` converts the dice photos to textures
 
 ## Limits
 
 - A `.cia` build needs makerom and bannertool, which the devkitPro repositories do not carry; they would come from their GitHub releases.
 - A panel longer than one page pages with the touch entries in the
-  Inventario and Salvataggi; the Scheda, the Mappa, and the Diario have no
+  Inventory and Saves; the Sheet, the Map, and the Log have no
   touch interaction, so their overflows wait for physical paging.
 
 ## Licence
