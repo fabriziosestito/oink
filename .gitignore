@@ -4,3 +4,13 @@ saves/
 .agents/skills/convert-gamebook/.venv/
 # The Kobo player is its own workspace with its own target directory.
 /players/kobo/target
+
+# The 3DS container build is local (Podman rootless, no devkitPro install).
+# Podman keeps its storage in ~/.local/share/containers, outside the
+# repository. Only these local artifacts can appear inside it.
+/players/3ds/Containerfile
+/players/3ds/.containerignore
+/players/3ds/.podman/
+/players/3ds/.cargo-cache/
+/players/3ds/*.tar
+/players/3ds/target

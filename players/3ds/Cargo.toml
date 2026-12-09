@@ -1,0 +1,43 @@
+[package]
+name = "oink-3ds"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "oink for 3DS: play gamebook bundles in book mode on the Nintendo 3DS"
+publish = false
+
+# A player, not a library. It builds with the devkitARM toolchain through
+# cargo-3ds and is not part of the oink workspace, which stays free of the
+# ctru dependency. The `ctru` crate is not on crates.io: it comes from git.
+[workspace]
+
+[build-dependencies]
+cc = "1"
+
+[features]
+# Staged spike builds for hardware bisection; no feature selects the full
+# spike. Pass exactly one stage feature when building a stage.
+spike0 = []
+spike1 = []
+
+[dependencies]
+# The `ctru` crate is not on crates.io: it comes from git. The package name
+# is `ctru-rs`, and its lib target is named `ctru`, which is what `use ctru`
+# imports. No explicit branch: an explicit one would make the git source
+# differ from the one `pthread-3ds` resolves, and cargo would pull two copies
+# of `ctru-sys` (the native lib cannot be linked twice).
+ctru-rs = { git = "https://github.com/rust3ds/ctru-rs" }
+
+# The engine and the shared reader layout. The player reads no bundle
+# directory: the game arrives as one `.oink` archive with the story already
+# compiled (`Archive::decode` plus `game::load_parts`), and only the `config`
+# and `content` modules of oink-ui build.
+oink-core = { path = "../../oink-core" }
+oink-bundle = { path = "../../oink-bundle", default-features = false }
+oink-ui = { path = "../../oink-ui", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The demo archive embedded in the romfs, packed by `make 3ds-demo`.
+[package.metadata.cargo-3ds]
+romfs_dir = "romfs"

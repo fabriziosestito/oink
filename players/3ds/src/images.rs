@@ -1,0 +1,181 @@
+//! Runtime PNG decoding and GPU texture upload.
+//!
+//! lodepng decodes the PNG into a linear RGBA8 buffer; big pictures downscale
+//! to at most twice the page size before the upload. The pixels convert to
+//! RGBA5551 and the upload writes the 3DS texture layout: 8x8 tiles in
+//! row-major order, with the tile-internal order of tex3ds (a 4x2-subtile
+//! Morton, not the plain bit interleave). The texture pads to powers of two
+//! (the GPU requires them), and the subtexture carries the real size so the
+//! drawing clips the padding away. The helper C functions in `c/images.c`
+//! drive citro3d's texture init and upload.
+
+use core::ffi::{c_int, c_uint, c_void};
+use std::collections::BTreeMap;
+
+use crate::c2d::*;
+
+/// One decoded picture: the GPU texture with the real size in the
+/// subtexture.
+pub struct Image {
+    pub tex: C3D_Tex,
+    pub subtex: Tex3DS_SubTexture,
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        unsafe { image_tex_delete(self.tex) };
+    }
+}
+
+extern "C" {
+    fn lodepng_decode32(
+        out: *mut *mut u8,
+        w: *mut c_uint,
+        h: *mut c_uint,
+        data: *const u8,
+        insize: usize,
+    ) -> c_int;
+    fn free(ptr: *mut c_void);
+    fn image_tex_new(w: c_int, h: c_int) -> C3D_Tex;
+    fn image_tex_delete(tex: C3D_Tex);
+    fn image_tex_load(tex: C3D_Tex, data: *const u16);
+}
+
+/// Morton order inside an 8x8 tile, in the PICA's subtile arrangement: x0
+/// lands on bit 0, x1 on bit 3, x2 on bit 1; y0 on bit 4, y1 on bit 2, y2 on
+/// bit 5. Verified against the permutation tex3ds applies.
+const fn morton(x: u32, y: u32) -> usize {
+    ((x & 1) | ((x & 2) << 2) | ((x & 4) >> 1) | ((y & 1) << 4) | ((y & 2) << 1) | ((y & 4) << 3))
+        as usize
+}
+
+/// The inverse of `morton`: the tile-array position (as y*8+x) that holds
+/// the image pixel at linear index L. The texture layout follows tex3ds,
+/// whose swizzled tile position (x, y) carries the pixel at linear index
+/// morton(x, y), so the upload needs the inverse mapping.
+const INV: [usize; 64] = {
+    let mut inv = [0usize; 64];
+    let mut y = 0;
+    while y < 8 {
+        let mut x = 0;
+        while x < 8 {
+            inv[morton(x as u32, y as u32)] = (y * 8 + x) as usize;
+            x += 1;
+        }
+        y += 1;
+    }
+    inv
+};
+
+/// The linear RGBA8 pixels of one PNG, decoded by lodepng. This is the slow
+/// part (the inflate), and it runs on the decode thread.
+pub unsafe fn decode_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    let mut out: *mut u8 = std::ptr::null_mut();
+    let mut w: c_uint = 0;
+    let mut h: c_uint = 0;
+    let error = lodepng_decode32(&mut out, &mut w, &mut h, bytes.as_ptr(), bytes.len());
+    if error != 0 {
+        return Err(format!("the PNG does not decode (error {error})"));
+    }
+    let (w, h) = (w as u32, h as u32);
+    let mut pixels = Vec::from(std::slice::from_raw_parts(
+        out,
+        (w as usize) * (h as usize) * 4,
+    ));
+    free(out as *mut c_void);
+
+    // Downscale pictures far beyond the page size: the display is 240 px
+    // wide, so double that is plenty for the linear filter, and the
+    // decimation is much cheaper than uploading full-size textures.
+    let factor = w.div_ceil(432).max(h.div_ceil(660)).max(1);
+    if factor > 1 {
+        let (nw, nh) = (w.div_ceil(factor), h.div_ceil(factor));
+        let mut small = Vec::with_capacity((nw * nh * 4) as usize);
+        for y in 0..nh {
+            for x in 0..nw {
+                let base = (((y * factor).min(h - 1) * w + (x * factor).min(w - 1)) * 4) as usize;
+                small.extend_from_slice(&pixels[base..base + 4]);
+            }
+        }
+        pixels = small;
+        return Ok((pixels, nw, nh));
+    }
+    Ok((pixels, w, h))
+}
+
+/// Uploads linear RGBA8 pixels as a GPU texture, padded to powers of two.
+/// Pixels outside the picture stay transparent.
+pub unsafe fn upload_rgba(pixels: &[u8], w: u32, h: u32) -> Result<Image, String> {
+    let pot_w = w.next_power_of_two().max(8);
+    let pot_h = h.next_power_of_two().max(8);
+    let tiles_x = pot_w / 8;
+    let tiles_y = pot_h / 8;
+    let mut tiled = vec![0u16; (pot_w * pot_h) as usize];
+    for ty in 0..tiles_y {
+        for tx in 0..tiles_x {
+            for py in 0..8u32 {
+                for px in 0..8u32 {
+                    let x = tx * 8 + px;
+                    let y = ty * 8 + py;
+                    let (r, g, b, a) = if x < w && y < h {
+                        let base = ((y * w + x) * 4) as usize;
+                        (
+                            pixels[base],
+                            pixels[base + 1],
+                            pixels[base + 2],
+                            pixels[base + 3],
+                        )
+                    } else {
+                        (0, 0, 0, 0)
+                    };
+                    let value = ((r >> 3) as u16)
+                        | (((g >> 3) as u16) << 5)
+                        | (((b >> 3) as u16) << 10)
+                        | (u16::from(a >= 128) << 15);
+                    let tile = (ty * tiles_x + tx) as usize;
+                    tiled[tile * 64 + INV[(py * 8 + px) as usize]] = value;
+                }
+            }
+        }
+    }
+
+    let tex = image_tex_new(pot_w as c_int, pot_h as c_int);
+    if tex.is_null() {
+        return Err(String::from("the texture does not allocate"));
+    }
+    image_tex_load(tex, tiled.as_ptr());
+    let subtex = Tex3DS_SubTexture {
+        width: w as u16,
+        height: h as u16,
+        left: 0.0,
+        top: 0.0,
+        right: w as f32 / pot_w as f32,
+        bottom: h as f32 / pot_h as f32,
+    };
+    Ok(Image { tex, subtex })
+}
+
+/// The pictures of one session, uploaded lazily by bundle-relative path and
+/// kept alive until the story closes.
+pub struct Cache {
+    images: BTreeMap<String, Image>,
+}
+
+impl Cache {
+    pub fn new() -> Self {
+        Self {
+            images: BTreeMap::new(),
+        }
+    }
+
+    /// The picture by name, if it is already uploaded. The upload happens
+    /// outside, because the decode runs on its own thread.
+    pub fn peek(&self, name: &str) -> Option<&Image> {
+        self.images.get(name)
+    }
+
+    /// Inserts an uploaded picture.
+    pub fn insert(&mut self, name: &str, image: Image) {
+        self.images.insert(name.to_owned(), image);
+    }
+}
