@@ -30,11 +30,26 @@ use std::sync::mpsc;
 use ctru::prelude::*;
 
 mod c2d;
+mod dice;
 mod images;
 mod saves;
 mod story;
 use c2d::*;
 use story::Story;
+
+extern "C" {
+    // libctru: unlocks the 804 MHz CPU and the L2 cache on New models, and
+    // does nothing on the old ones.
+    fn osSetSpeedupEnable(enable: bool);
+}
+
+/// The game the player has open: where the archive lives and the key of its
+/// save directory.
+#[derive(Clone)]
+struct GameRef {
+    path: String,
+    save_key: String,
+}
 
 // The Gray4 paper of the other players, as 32-bit RGBA.
 const PAPER: u32 = color32(0xEA, 0xE8, 0xE1, 0xFF);
@@ -62,16 +77,16 @@ const ROW_X0: f32 = 16.0;
 const ROW_X1: f32 = 224.0;
 const CHOICES_PER_PAGE: usize = 4;
 
-/// The views the shoulder buttons cycle: the scene first, then the menus.
-/// The real panels arrive in M2; a menu page today shows its title and a
-/// hint.
-const VIEWS: [&str; 6] = [
+/// The views the shoulder buttons cycle: the scene first, then the menus
+/// and the library.
+const VIEWS: [&str; 7] = [
     "Testo",
     "Scheda",
     "Mappa",
     "Inventario",
     "Diario",
     "Salvataggi",
+    "Libreria",
 ];
 
 /// The touch entries, by action.
@@ -92,6 +107,8 @@ enum Action {
     BackToItemDetail,
     MoreItems,
     LessItems,
+    NextDice,
+    OpenGame(usize),
     SaveSlot(usize),
     LoadSlot(usize),
 }
@@ -134,25 +151,37 @@ impl Rig {
     }
 }
 
-/// Greedy word wrap at the real font metrics. Explicit newlines stay, and a
-/// single word wider than the page goes on its own line whole.
+/// Greedy word wrap at the real font metrics, measuring each word once and
+/// accumulating widths, so a paragraph costs one parse per word. Explicit
+/// newlines stay, and a single word wider than the page goes on its own
+/// line whole.
 unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
+    // citro2d's parse drops leading whitespace glyphs, so a lone space
+    // measures zero. The space advance comes from a probe instead: the
+    // width of "n n" minus two "n" widths.
+    let probe = rig.width("n", scale);
+    let space = (rig.width("n n", scale) - 2.0 * probe).max(0.0);
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();
+        let mut line_w = 0.0f32;
         for word in paragraph.split_whitespace() {
-            let candidate = if line.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{line} {word}")
-            };
-            if rig.width(&candidate, scale) <= max_w {
-                line = candidate;
-            } else if !line.is_empty() {
+            let word_w = rig.width(word, scale);
+            if !line.is_empty() && line_w + space + word_w > max_w {
                 lines.push(std::mem::take(&mut line));
-                line = word.to_owned();
+                line_w = 0.0;
+            }
+            if line.is_empty() {
+                line.push_str(word);
+                line_w = word_w;
+                if word_w > max_w {
+                    lines.push(std::mem::take(&mut line));
+                    line_w = 0.0;
+                }
             } else {
-                lines.push(word.to_owned());
+                line.push(' ');
+                line.push_str(word);
+                line_w += space + word_w;
             }
         }
         lines.push(line);
@@ -251,11 +280,18 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let rig = Rig::new();
 
     // The state: one open story, or the error that stopped it. `view` is 0
-    // for the scene and 1 to 4 for the menus; `scene_image` swaps the
-    // reading page between the prose and the scene picture.
-    let opened = open_demo();
+    // for the scene and 1 to 6 for the menus and the library; `scene_image`
+    // swaps the reading page between the prose and the scene picture.
+    let opened = open_demo(&GameRef {
+        path: String::from("romfs:/high-pass.oink"),
+        save_key: String::from("demo"),
+    });
     let mut load_error: Option<String> = opened.as_ref().err().cloned();
     let mut story: Option<Story> = opened.ok();
+    let mut current = GameRef {
+        path: String::from("romfs:/high-pass.oink"),
+        save_key: String::from("demo"),
+    };
     let mut view = 0usize;
     let mut scene_image = false;
     let mut page = 0usize;
@@ -265,11 +301,24 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut selected_item: Option<String> = None;
     let mut item_image = false;
     let mut picture_cache = images::Cache::new();
+    let mut dice_faces = dice::Faces::new();
     // The picture decoding on its own thread: one name at a time, with the
     // channel reporting the decoded pixels back to the loop.
     let mut pending: Option<(String, mpsc::Receiver<Decoded>)> = None;
+    // The library entries, rebuilt when the library view lays out: the
+    // display name, the archive path, and the save key.
+    let mut library: Vec<(String, String, String)> = Vec::new();
+    // The wrapped scene, cached until the story changes: the shoulder
+    // cycling returns to the scene without re-wrapping the prose.
+    let mut scene_lines: Option<Vec<(String, bool)>> = None;
+    // The last save or load failure, shown in the saves panel.
+    let mut saves_error: Option<String> = None;
     let mut current_lines: Vec<(String, bool)> = Vec::new();
     let mut was_touching = false;
+    // The resistive panel can report a stray (0, 0) sample while the
+    // stylus stays down; every bounce would read as a new press. After a
+    // fired action, the press edge stays closed for a few frames.
+    let mut touch_cooldown = 0u32;
     let mut dirty = true;
 
     // Wraps the lines of the current view and counts the pages. The scene
@@ -279,19 +328,24 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         () => {
             current_lines.clear();
             if view == 0 {
-                if let Some(story) = story.as_ref() {
-                    for (i, block) in story.blocks.iter().enumerate() {
-                        if i > 0 {
-                            current_lines.push((String::new(), false));
+                if let Some(cached) = scene_lines.as_ref() {
+                    current_lines.clone_from(cached);
+                } else {
+                    if let Some(story) = story.as_ref() {
+                        for (i, block) in story.blocks.iter().enumerate() {
+                            if i > 0 {
+                                current_lines.push((String::new(), false));
+                            }
+                            for line in wrap(&rig, block, SCALE, PROSE_MAX_W) {
+                                current_lines.push((line, false));
+                            }
                         }
-                        for line in wrap(&rig, block, SCALE, PROSE_MAX_W) {
+                    } else if let Some(error) = load_error.as_ref() {
+                        for line in wrap(&rig, error, SCALE, PROSE_MAX_W) {
                             current_lines.push((line, false));
                         }
                     }
-                } else if let Some(error) = load_error.as_ref() {
-                    for line in wrap(&rig, error, SCALE, PROSE_MAX_W) {
-                        current_lines.push((line, false));
-                    }
+                    scene_lines = Some(current_lines.clone());
                 }
             } else if let Some(story) = story.as_ref() {
                 let panel: Vec<(String, bool)> = match view {
@@ -310,19 +364,61 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         .into_iter()
                         .map(|line| (line.text, line.heading))
                         .collect(),
-                    // The saves panel: what each slot and the autosave hold.
+                    // The saves panel: what each slot and the autosave hold,
+                    // and the last save or load error, so a failure on the
+                    // card never hides behind a silent row.
                     5 => {
                         let mut lines = Vec::new();
+                        if let Some(error) = saves_error.as_ref() {
+                            lines.push((format!("Errore: {error}"), true));
+                            lines.push((String::new(), false));
+                        }
                         for slot in 0..saves::SLOTS {
-                            let label = saves::slot_info(&saves::slot_path(slot))
-                                .unwrap_or_else(|| String::from("vuoto"));
+                            let label =
+                                saves::slot_info(&saves::slot_path(&current.save_key, slot))
+                                    .unwrap_or_else(|| String::from("vuoto"));
                             lines.push((format!("Slot {}: {}", slot + 1, label), true));
                         }
-                        let auto = saves::slot_info(&saves::autosave_path())
+                        let auto = saves::slot_info(&saves::autosave_path(&current.save_key))
                             .unwrap_or_else(|| String::from("vuoto"));
                         lines.push((String::new(), false));
                         lines.push((format!("Autosave: {auto}"), true));
                         lines
+                    }
+                    // The library: the demo plus the game archives on the
+                    // SD card, with the open game marked.
+                    6 => {
+                        library.clear();
+                        let demo_label = story.title.clone();
+                        library.push((
+                            demo_label,
+                            String::from("romfs:/high-pass.oink"),
+                            String::from("demo"),
+                        ));
+                        if let Ok(entries) = std::fs::read_dir("sdmc:/3ds/oink") {
+                            let mut names: Vec<String> = entries
+                                .flatten()
+                                .filter_map(|entry| entry.file_name().into_string().ok())
+                                .filter(|name| name.ends_with(".oink"))
+                                .collect();
+                            names.sort();
+                            for name in names {
+                                let stem = name.trim_end_matches(".oink").to_owned();
+                                library.push((
+                                    stem.clone(),
+                                    format!("sdmc:/3ds/oink/{name}"),
+                                    stem,
+                                ));
+                            }
+                        }
+                        for (label, _, key) in &library {
+                            let mark = if *key == current.save_key { "* " } else { "  " };
+                            current_lines.push((format!("{mark}{label}"), true));
+                        }
+                        if library.len() <= 1 {
+                            current_lines.push((String::from("Nessun archivio su SD."), false));
+                        }
+                        Vec::new()
                     }
                     _ => match &selected_item {
                         // The item page: name, description, weight, tags,
@@ -408,9 +504,17 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         } else {
             Some((240.0 - ty as f32, tx as f32))
         };
+        // The tap fires on the press edge only: a held stylus must not
+        // repeat the action at 60 Hz, and after a choice the rebuilt rows
+        // would put another choice under the same finger. The cooldown
+        // absorbs the bounces of the resistive panel.
+        let touch_started = touch.is_some() && !was_touching && touch_cooldown == 0;
         if touch.is_some() != was_touching {
             was_touching = touch.is_some();
-            dirty = true; // the row highlight follows the stylus
+            dirty = true; // the row highlight draws at the press and clears at the release
+        }
+        if touch_cooldown > 0 {
+            touch_cooldown = touch_cooldown.saturating_sub(1);
         }
 
         // The decode thread reports back: upload the picture and show it.
@@ -435,10 +539,29 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             dirty = true;
         }
 
-        // The rows of the touch page for the current state, with their
+        // One iteration per state change: the loop idles at the vblank
+        // until something happens, like on e-ink, and the rows below (with
+        // their SD reads) run only when the state actually changed.
+        if !dirty {
+            gfx.wait_for_vblank();
+            continue;
+        }
+        dirty = false;
+
+        // The dice overlay owns the touch while it shows: one Continua
+        // per check.
+        let dice_shown = view == 0
+            && story
+                .as_ref()
+                .is_some_and(|story| story.dice_check().is_some());
+
+        // The rows of the touch page for the state being shown, with their
         // actions. An ended story offers a restart; a menu offers only the
-        // close entry.
-        let mut rows: Vec<(String, Action)> = Vec::new();
+        // close entry. Built as a macro so an action can rebuild them after
+        // it mutates the state.
+        macro_rules! build_rows {
+            () => {{
+                let mut rows: Vec<(String, Action)> = Vec::new();
         match view {
             0 if story.as_ref().is_some_and(|story| story.ended()) => {
                 rows.push(("Ricomincia".to_owned(), Action::Restart));
@@ -541,7 +664,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     ));
                 }
                 for slot in 0..saves::SLOTS {
-                    if saves::slot_info(&saves::slot_path(slot)).is_some() {
+                    if saves::slot_info(&saves::slot_path(&current.save_key, slot)).is_some() {
                         rows.push((
                             format!("Carica dallo slot {}", slot + 1),
                             Action::LoadSlot(slot),
@@ -554,20 +677,35 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             // reading page.
             _ => {}
         }
-        if view == 0 && scene_image {
+        if dice_shown {
+            rows.clear();
+            rows.push(("Continua".to_owned(), Action::NextDice));
+        } else if view == 0 && scene_image {
             rows.clear();
             rows.push(("Torna al testo".to_owned(), Action::BackToText));
         }
+        rows
+            }};
+        }
+        let mut rows = build_rows!();
 
-        // The tap: the row hit by the stylus, and the action it runs.
+        // The tap: the row hit by the stylus at the press edge, and the
+        // action it runs. A held stylus does not repeat: after a choice the
+        // rebuilt rows would put another choice under the same finger.
         let hit_row = |bx: f32, by: f32, row: usize| {
             let y = 30.0 + ROW_H * row as f32;
             (ROW_X0..=ROW_X1).contains(&bx) && (y..=(y + 32.0)).contains(&by)
         };
         let mut tapped: Option<Action> = None;
-        for (row, (_, action)) in rows.iter().enumerate() {
-            if touch.is_some_and(|(bx, by)| hit_row(bx, by, row)) {
-                tapped = Some(*action);
+        if touch_started {
+            for (row, (_, action)) in rows.iter().enumerate() {
+                if touch.is_some_and(|(bx, by)| hit_row(bx, by, row)) {
+                    tapped = Some(*action);
+                }
+            }
+            // One action per press: close the edge against the bounces.
+            if tapped.is_some() {
+                touch_cooldown = 5;
             }
         }
         match tapped {
@@ -588,6 +726,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         selected_item = None;
                         item_image = false;
                         item_page = 0;
+                        page = 0;
+                        scene_lines = None;
                         dirty = true;
                         relayout!();
                         advanced = true;
@@ -596,13 +736,13 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 if advanced {
                     // The autosave on every scene change, best effort.
                     if let Some(story) = story.as_ref() {
-                        if let Ok(engine) = story.snapshot() {
+                        if let Ok(engine) = story.engine.snapshot() {
                             let state = saves::SaveState {
                                 engine,
                                 active_map: story.active_map.clone(),
                                 label: scene_label(story),
                             };
-                            let _ = saves::write(&saves::autosave_path(), &state);
+                            let _ = saves::write(&saves::autosave_path(&current.save_key), &state);
                         }
                     }
                 }
@@ -658,15 +798,58 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 item_page = item_page.saturating_sub(1);
                 dirty = true;
             }
+            Some(Action::NextDice) => {
+                if let Some(story) = story.as_mut() {
+                    story.next_dice();
+                }
+                dirty = true;
+            }
+            Some(Action::OpenGame(index)) => {
+                if let Some((_, path, save_key)) = library.get(index).cloned() {
+                    let game = GameRef { path, save_key };
+                    let opened = open_demo(&game);
+                    load_error = opened.as_ref().err().cloned();
+                    story = opened.ok();
+                    current = game;
+                    view = 0;
+                    scene_image = false;
+                    selected_item = None;
+                    item_image = false;
+                    page = 0;
+                    choice_page = 0;
+                    item_page = 0;
+                    scene_lines = None;
+                    dirty = true;
+                    relayout!();
+                }
+            }
             Some(Action::SaveSlot(slot)) => {
                 if let Some(story) = story.as_ref() {
-                    if let Ok(engine) = story.snapshot() {
-                        let state = saves::SaveState {
-                            engine,
-                            active_map: story.active_map.clone(),
-                            label: scene_label(story),
-                        };
-                        if saves::write(&saves::slot_path(slot), &state).is_ok() {
+                    // The envelope takes the RAW engine snapshot: wrapping it
+                    // again would put the wrong JSON in the engine field, and
+                    // the restore would find no version.
+                    match story.engine.snapshot() {
+                        Ok(engine) => {
+                            let state = saves::SaveState {
+                                engine,
+                                active_map: story.active_map.clone(),
+                                label: scene_label(story),
+                            };
+                            match saves::write(&saves::slot_path(&current.save_key, slot), &state) {
+                                Ok(()) => {
+                                    saves_error = None;
+                                    dirty = true;
+                                    relayout!();
+                                }
+                                Err(error) => {
+                                    saves_error = Some(error);
+                                    dirty = true;
+                                    relayout!();
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            saves_error = Some(error.to_string());
                             dirty = true;
                             relayout!();
                         }
@@ -674,12 +857,16 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
             }
             Some(Action::LoadSlot(slot)) => {
-                if let Ok(text) = std::fs::read_to_string(saves::slot_path(slot)) {
-                    let mut restored = false;
-                    if let Some(story) = story.as_mut() {
-                        restored = story.restore(&text).is_ok();
-                    }
-                    if restored {
+                let path = saves::slot_path(&current.save_key, slot);
+                let outcome = std::fs::read_to_string(&path)
+                    .map_err(|error| format!("the save does not read: {error}"))
+                    .and_then(|text| match story.as_mut() {
+                        Some(story) => story.restore(&text),
+                        None => Err(String::from("no story is open")),
+                    });
+                match outcome {
+                    Ok(()) => {
+                        saves_error = None;
                         view = 0;
                         scene_image = false;
                         selected_item = None;
@@ -687,6 +874,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         page = 0;
                         choice_page = 0;
                         item_page = 0;
+                        scene_lines = None;
+                        dirty = true;
+                        relayout!();
+                    }
+                    Err(error) => {
+                        saves_error = Some(error);
                         dirty = true;
                         relayout!();
                     }
@@ -697,9 +890,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 dirty = true;
             }
             Some(Action::Restart) => {
-                let reopen = open_demo();
+                let reopen = open_demo(&current);
                 load_error = reopen.as_ref().err().cloned();
                 story = reopen.ok();
+                scene_lines = None;
                 view = 0;
                 scene_image = false;
                 page = 0;
@@ -713,11 +907,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             None => {}
         }
 
-        if !dirty {
-            gfx.wait_for_vblank();
-            continue;
+        // An action changed the state: rebuild the rows the render shows.
+        if dirty {
+            rows = build_rows!();
+            dirty = false;
         }
-        dirty = false;
 
         // One render: the reading page and the touch page, with the text
         // parsed fresh into a cleared buffer.
@@ -749,7 +943,54 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             INK,
         );
 
-        if (view == 0 && scene_image) || (view == 3 && item_image) {
+        if dice_shown {
+            // The dice overlay: one photo per rolled die in a centered row,
+            // with the total and the outcome under it.
+            let check = story.as_ref().and_then(|story| story.dice_check());
+            let roll = check.and_then(|check| check.dice.as_ref());
+            if let Some(roll) = roll {
+                let tile = 64.0f32;
+                let gap = 8.0f32;
+                let count = roll.dice.len() as f32;
+                let mut x = (240.0 - (count * tile + (count - 1.0) * gap)) / 2.0;
+                for (index, face) in roll.dice.iter().enumerate() {
+                    if let Some(stem) = dice::face_stem(roll.kind, roll.die, index, *face) {
+                        if let Some(face_image) = dice_faces.get(&stem) {
+                            let w = (*face_image.image.subtex).width as f32;
+                            let h = (*face_image.image.subtex).height as f32;
+                            let scale = (tile / w).min(tile / h);
+                            let y = 110.0 + (tile - h * scale) / 2.0;
+                            draw_image_at(face_image.image, x, y, 0.6, scale, scale);
+                        }
+                    }
+                    x += tile + gap;
+                }
+                let total = rig.parse(&format!("Totale: {}", roll.total));
+                C2D_DrawText(
+                    &total,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    220.0,
+                    0.6,
+                    SCALE_TITLE,
+                    SCALE_TITLE,
+                    INK,
+                );
+            }
+            if let Some(check) = check {
+                let outcome = rig.parse(&oink_ui::reader::outcome_word(&check.outcome));
+                C2D_DrawText(
+                    &outcome,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    250.0,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    INK,
+                );
+            }
+        } else if (view == 0 && scene_image) || (view == 3 && item_image) {
             // The scene or item picture, fitted into the page. The decode
             // runs on its own thread; the placeholder covers the wait and a
             // missing or undecodable picture.
@@ -903,12 +1144,12 @@ fn scene_label(story: &Story) -> String {
     }
 }
 
-/// Opens the demo archive from the romfs. The seed stays free, like on the
+/// Opens the archive of the current game. The seed stays free, like on the
 /// other players.
-unsafe fn open_demo() -> Result<Story, String> {
-    let archive_text = std::fs::read_to_string("romfs:/high-pass.oink")
-        .map_err(|error| format!("the demo archive does not read: {error}"))?;
+unsafe fn open_demo(game: &GameRef) -> Result<Story, String> {
+    let archive_text = std::fs::read_to_string(&game.path)
+        .map_err(|error| format!("the archive does not read: {error}"))?;
     let archive = oink_bundle::Archive::decode(&archive_text)
-        .map_err(|error| format!("the demo archive does not decode: {error}"))?;
+        .map_err(|error| format!("the archive does not decode: {error}"))?;
     Story::open(archive, None)
 }
