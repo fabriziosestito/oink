@@ -1,0 +1,914 @@
+//! oink for 3DS: gamebook bundles in book mode on the Nintendo 3DS.
+//!
+//! The player reads one `.oink` archive from its romfs (the demo, packed by
+//! `make 3ds-demo`), builds the engine through `oink-bundle`, and plays the
+//! story. The reading page shows the prose and the descriptions; the touch
+//! page shows the story choices, the paging entries, and the picture entry.
+//! The shoulder buttons cycle the views: the scene, then the menus (their
+//! real panels arrive in M2).
+//!
+//! The console reads correctly held with the hinge on the right, like a book
+//! with the spine on the right: the reading page (top screen) sits on the
+//! right, the touch page on the left. The 3DS framebuffer is natively
+//! portrait (240 wide, 400 tall on the top screen), and the LCD scans it
+//! sideways for the standard landscape hold, so the framebuffer coordinates
+//! ARE the book coordinates: no view rotation is applied, and the scenes
+//! match the framebuffer sizes. Text drawn along the framebuffer x axis
+//! reads horizontally in book view, along the short side as the layout
+//! requires. The touch mapping follows the same hold: native tap
+//! coordinates are 320x240, and book x = 240 - ty, book y = tx.
+//!
+//! Two debug stages of the M0 spike remain behind cargo features:
+//! - `spike0`: services only, a ctru console on the top screen.
+//! - `spike1`: citro2d frames with rectangles, no text.
+
+#![allow(dead_code)] // temporary: the staged spike leaves items unused
+
+use std::ffi::CString;
+use std::sync::mpsc;
+
+use ctru::prelude::*;
+
+mod c2d;
+mod images;
+mod saves;
+mod story;
+use c2d::*;
+use story::Story;
+
+// The Gray4 paper of the other players, as 32-bit RGBA.
+const PAPER: u32 = color32(0xEA, 0xE8, 0xE1, 0xFF);
+const INK: u32 = color32(0x2E, 0x2B, 0x27, 0xFF);
+const BODY: u32 = color32(0x4A, 0x46, 0x41, 0xFF);
+const BAR: u32 = color32(0xB7, 0xB4, 0xAD, 0xFF);
+const BUTTON: u32 = color32(0xD6, 0xD3, 0xCD, 0xFF);
+const BUTTON_TAP: u32 = color32(0x8F, 0x8C, 0x85, 0xFF);
+
+// The page metrics, in framebuffer (book) coordinates. The system font at
+// scale 0.5 draws 15 px lines, so the prose area holds 22 lines under the
+// bar.
+const SCALE: f32 = 0.5;
+const SCALE_TITLE: f32 = 0.6;
+const SCALE_HINT: f32 = 0.4;
+const LINE_H: f32 = 15.0;
+const BAR_H: f32 = 28.0;
+const PROSE_TOP: f32 = 40.0;
+const PROSE_MAX_W: f32 = 216.0;
+const LINES_PER_PAGE: usize = 22;
+
+// The touch page rows: up to seven fit over the bottom bar.
+const ROW_H: f32 = 40.0;
+const ROW_X0: f32 = 16.0;
+const ROW_X1: f32 = 224.0;
+const CHOICES_PER_PAGE: usize = 4;
+
+/// The views the shoulder buttons cycle: the scene first, then the menus.
+/// The real panels arrive in M2; a menu page today shows its title and a
+/// hint.
+const VIEWS: [&str; 6] = [
+    "Testo",
+    "Scheda",
+    "Mappa",
+    "Inventario",
+    "Diario",
+    "Salvataggi",
+];
+
+/// The touch entries, by action.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    PageForward,
+    PageBack,
+    Choose(usize),
+    ShowImage,
+    BackToText,
+    MoreChoices,
+    LessChoices,
+    CloseMenu,
+    Restart,
+    OpenItem(usize),
+    ItemBack,
+    ShowItemImage,
+    BackToItemDetail,
+    MoreItems,
+    LessItems,
+    SaveSlot(usize),
+    LoadSlot(usize),
+}
+
+/// The text helpers: one buffer for the drawn text, one scratch buffer for
+/// the width measures.
+struct Rig {
+    buf: C2D_TextBuf,
+    measure: C2D_TextBuf,
+}
+
+impl Rig {
+    unsafe fn new() -> Self {
+        Self {
+            buf: C2D_TextBufNew(16384),
+            measure: C2D_TextBufNew(512),
+        }
+    }
+
+    unsafe fn parse(&self, s: &str) -> C2D_Text {
+        let c = CString::new(s).unwrap();
+        let mut text: C2D_Text = std::mem::zeroed();
+        C2D_TextFontParse(&mut text, std::ptr::null_mut(), self.buf, c.as_ptr());
+        C2D_TextOptimize(&text);
+        text
+    }
+
+    unsafe fn width(&self, s: &str, scale: f32) -> f32 {
+        C2D_TextBufClear(self.measure);
+        let c = CString::new(s).unwrap();
+        let mut text: C2D_Text = std::mem::zeroed();
+        C2D_TextFontParse(&mut text, std::ptr::null_mut(), self.measure, c.as_ptr());
+        let mut width = 0.0;
+        C2D_TextGetDimensions(&text, scale, scale, &mut width, std::ptr::null_mut());
+        width
+    }
+
+    unsafe fn clear(&self) {
+        C2D_TextBufClear(self.buf);
+    }
+}
+
+/// Greedy word wrap at the real font metrics. Explicit newlines stay, and a
+/// single word wider than the page goes on its own line whole.
+unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            if rig.width(&candidate, scale) <= max_w {
+                line = candidate;
+            } else if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                line = word.to_owned();
+            } else {
+                lines.push(word.to_owned());
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+fn main() {
+    let apt = Apt::new().unwrap();
+    let mut hid = Hid::new().unwrap();
+    let gfx = Gfx::new().unwrap();
+
+    // Rust panics show through the error applet instead of a bare abort.
+    ctru::set_panic_hook(true);
+
+    #[cfg(feature = "spike0")]
+    spike0(&apt, &mut hid, &gfx);
+    #[cfg(all(feature = "spike1", not(feature = "spike0")))]
+    spike1(&apt, &mut hid, &gfx);
+    #[cfg(not(any(feature = "spike0", feature = "spike1")))]
+    unsafe {
+        play(&apt, &mut hid, &gfx);
+    }
+}
+
+/// Stage 0: services and link only. No citro2d call anywhere.
+#[cfg(feature = "spike0")]
+fn spike0(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
+    let _console = Console::new(gfx.top_screen.borrow_mut());
+    println!("oink spike stage 0: services and link OK");
+    println!("std, ctru, and the loader work if you read this.");
+    println!("Press START to exit.");
+    while apt.main_loop() {
+        gfx.wait_for_vblank();
+        hid.scan_input();
+        if hid.keys_down().contains(KeyPad::START) {
+            break;
+        }
+    }
+}
+
+/// Stage 1: the citro2d frame path with rectangles only, no text.
+#[cfg(all(feature = "spike1", not(feature = "spike0")))]
+fn spike1(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
+    unsafe {
+        assert!(C3D_Init(C3D_DEFAULT_CMDBUF_SIZE), "C3D_Init failed");
+        assert!(C2D_Init(4096), "C2D_Init failed");
+        C2D_Prepare();
+
+        let top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+        let bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+        assert!(!top.is_null() && !bottom.is_null(), "screen targets failed");
+
+        while apt.main_loop() {
+            hid.scan_input();
+            let exit = hid.keys_down().contains(KeyPad::START);
+
+            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+            C2D_TargetClear(top, PAPER);
+            C2D_TargetClear(bottom, PAPER);
+
+            scene_begin(top, 240, 400);
+            C2D_ViewReset();
+            rect_solid(0.0, 0.0, 0.5, 240.0, 28.0, BAR);
+            rect_solid(16.0, 150.0, 0.5, 208.0, 100.0, BUTTON);
+
+            scene_begin(bottom, 240, 320);
+            C2D_ViewReset();
+            rect_solid(0.0, 0.0, 0.5, 240.0, 28.0, BAR);
+
+            C3D_FrameEnd(0);
+
+            gfx.wait_for_vblank();
+            if exit {
+                break;
+            }
+        }
+    }
+}
+
+/// The decoded pixels of one PNG, reported by the decode thread.
+type Decoded = Result<(Vec<u8>, u32, u32), String>;
+
+/// The player. The loop renders only when the state changes: one render per
+/// interaction, like on e-ink.
+unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
+    assert!(C3D_Init(C3D_DEFAULT_CMDBUF_SIZE), "C3D_Init failed");
+    assert!(C2D_Init(4096), "C2D_Init failed");
+    C2D_Prepare();
+
+    let top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+    let bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+    assert!(!top.is_null() && !bottom.is_null(), "screen targets failed");
+
+    let _romfs = ctru::services::romfs::RomFS::new().expect("the romfs does not mount");
+    let rig = Rig::new();
+
+    // The state: one open story, or the error that stopped it. `view` is 0
+    // for the scene and 1 to 4 for the menus; `scene_image` swaps the
+    // reading page between the prose and the scene picture.
+    let opened = open_demo();
+    let mut load_error: Option<String> = opened.as_ref().err().cloned();
+    let mut story: Option<Story> = opened.ok();
+    let mut view = 0usize;
+    let mut scene_image = false;
+    let mut page = 0usize;
+    let mut pages;
+    let mut choice_page = 0usize;
+    let mut item_page = 0usize;
+    let mut selected_item: Option<String> = None;
+    let mut item_image = false;
+    let mut picture_cache = images::Cache::new();
+    // The picture decoding on its own thread: one name at a time, with the
+    // channel reporting the decoded pixels back to the loop.
+    let mut pending: Option<(String, mpsc::Receiver<Decoded>)> = None;
+    let mut current_lines: Vec<(String, bool)> = Vec::new();
+    let mut was_touching = false;
+    let mut dirty = true;
+
+    // Wraps the lines of the current view and counts the pages. The scene
+    // view shows the prose blocks, or the load error; a menu view shows its
+    // panel. Runs after every story change and every view switch.
+    macro_rules! relayout {
+        () => {
+            current_lines.clear();
+            if view == 0 {
+                if let Some(story) = story.as_ref() {
+                    for (i, block) in story.blocks.iter().enumerate() {
+                        if i > 0 {
+                            current_lines.push((String::new(), false));
+                        }
+                        for line in wrap(&rig, block, SCALE, PROSE_MAX_W) {
+                            current_lines.push((line, false));
+                        }
+                    }
+                } else if let Some(error) = load_error.as_ref() {
+                    for line in wrap(&rig, error, SCALE, PROSE_MAX_W) {
+                        current_lines.push((line, false));
+                    }
+                }
+            } else if let Some(story) = story.as_ref() {
+                let panel: Vec<(String, bool)> = match view {
+                    1 => story
+                        .sheet_lines()
+                        .into_iter()
+                        .map(|line| (line.text, line.heading))
+                        .collect(),
+                    2 => story
+                        .map_lines()
+                        .into_iter()
+                        .map(|line| (line.text, line.heading))
+                        .collect(),
+                    4 => story
+                        .log_lines()
+                        .into_iter()
+                        .map(|line| (line.text, line.heading))
+                        .collect(),
+                    // The saves panel: what each slot and the autosave hold.
+                    5 => {
+                        let mut lines = Vec::new();
+                        for slot in 0..saves::SLOTS {
+                            let label = saves::slot_info(&saves::slot_path(slot))
+                                .unwrap_or_else(|| String::from("vuoto"));
+                            lines.push((format!("Slot {}: {}", slot + 1, label), true));
+                        }
+                        let auto = saves::slot_info(&saves::autosave_path())
+                            .unwrap_or_else(|| String::from("vuoto"));
+                        lines.push((String::new(), false));
+                        lines.push((format!("Autosave: {auto}"), true));
+                        lines
+                    }
+                    _ => match &selected_item {
+                        // The item page: name, description, weight, tags,
+                        // and count, from the rulebook and the character.
+                        Some(id) => {
+                            let mut lines: Vec<(String, bool)> = Vec::new();
+                            if let Some(detail) = story.item_detail(id) {
+                                lines.push((detail.name.clone(), true));
+                                lines.push((String::new(), false));
+                                if let Some(text) = &detail.description {
+                                    lines.push((text.clone(), false));
+                                    lines.push((String::new(), false));
+                                }
+                                lines.push((format!("Peso: {}", detail.weight), false));
+                                if !detail.tags.is_empty() {
+                                    lines.push((format!("Tag: {}", detail.tags.join(", ")), false));
+                                }
+                                if detail.consumable {
+                                    lines.push(("Consumabile".to_owned(), false));
+                                }
+                                if detail.count > 1 {
+                                    lines.push((format!("Quantità: x{}", detail.count), false));
+                                }
+                            }
+                            lines
+                        }
+                        None => story
+                            .inventory_lines()
+                            .into_iter()
+                            .map(|line| (line.text, line.heading))
+                            .collect(),
+                    },
+                };
+                for (text, heading) in panel {
+                    for wrapped in wrap(&rig, &text, SCALE, PROSE_MAX_W) {
+                        current_lines.push((wrapped, heading));
+                    }
+                }
+            }
+            pages = current_lines.len().div_ceil(LINES_PER_PAGE).max(1);
+            page = page.min(pages - 1);
+        };
+    }
+    relayout!();
+
+    while apt.main_loop() {
+        hid.scan_input();
+        let keys = hid.keys_down();
+        if keys.contains(KeyPad::START) {
+            break;
+        }
+
+        // The shoulder buttons cycle the views. hidKeysDown is the press
+        // edge, so one press steps once. ZL and ZR join on New models.
+        let cycle = if keys.contains(KeyPad::R) || keys.contains(KeyPad::ZR) {
+            1usize
+        } else if keys.contains(KeyPad::L) || keys.contains(KeyPad::ZL) {
+            4usize
+        } else {
+            0usize
+        };
+        if cycle != 0 {
+            view = (view + cycle) % VIEWS.len();
+            if view != 0 {
+                scene_image = false;
+            }
+            if view != 3 {
+                selected_item = None;
+                item_image = false;
+                item_page = 0;
+            }
+            page = 0;
+            dirty = true;
+            relayout!();
+        }
+
+        // Native tap coordinates are 320x240, with (0, 0) meaning no touch.
+        // In the hinge-right hold, native +x points down the page and native
+        // +y points left, so book x = 240 - ty, book y = tx.
+        let (tx, ty) = hid.touch_position();
+        let touch: Option<(f32, f32)> = if tx == 0 && ty == 0 {
+            None
+        } else {
+            Some((240.0 - ty as f32, tx as f32))
+        };
+        if touch.is_some() != was_touching {
+            was_touching = touch.is_some();
+            dirty = true; // the row highlight follows the stylus
+        }
+
+        // The decode thread reports back: upload the picture and show it.
+        let mut finished: Option<Decoded> = None;
+        if let Some((_, receiver)) = pending.as_ref() {
+            match receiver.try_recv() {
+                Ok(result) => finished = Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err(String::from("the decode thread died")))
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(result) = finished {
+            if let Some((name, _)) = pending.take() {
+                if let Ok((pixels, w, h)) = result {
+                    if let Ok(image) = unsafe { images::upload_rgba(&pixels, w, h) } {
+                        picture_cache.insert(&name, image);
+                    }
+                }
+            }
+            dirty = true;
+        }
+
+        // The rows of the touch page for the current state, with their
+        // actions. An ended story offers a restart; a menu offers only the
+        // close entry.
+        let mut rows: Vec<(String, Action)> = Vec::new();
+        match view {
+            0 if story.as_ref().is_some_and(|story| story.ended()) => {
+                rows.push(("Ricomincia".to_owned(), Action::Restart));
+            }
+            0 => {
+                let choices = story
+                    .as_ref()
+                    .map(|story| story.choice_texts())
+                    .unwrap_or_default();
+                let last_page = page + 1 >= pages;
+                if last_page {
+                    if page > 0 {
+                        rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
+                    }
+                    let start = choice_page * CHOICES_PER_PAGE;
+                    for (i, choice) in choices
+                        .iter()
+                        .skip(start)
+                        .take(CHOICES_PER_PAGE)
+                        .enumerate()
+                    {
+                        rows.push((
+                            format!("{}. {}", start + i + 1, choice),
+                            Action::Choose(start + i),
+                        ));
+                    }
+                    if start + CHOICES_PER_PAGE < choices.len() {
+                        rows.push(("Altre scelte →".to_owned(), Action::MoreChoices));
+                    } else if choice_page > 0 {
+                        rows.push(("← Scelte precedenti".to_owned(), Action::LessChoices));
+                    }
+                    if story
+                        .as_ref()
+                        .is_some_and(|story| story.page_picture().is_some())
+                    {
+                        rows.push(("Mostra immagine".to_owned(), Action::ShowImage));
+                    }
+                } else {
+                    rows.push(("Pagina avanti →".to_owned(), Action::PageForward));
+                    if page > 0 {
+                        rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
+                    }
+                }
+            }
+            3 => {
+                if let Some(id) = &selected_item {
+                    // The item page: back, plus the picture entry when the
+                    // item carries one.
+                    if item_image {
+                        rows.push(("Torna ai dettagli".to_owned(), Action::BackToItemDetail));
+                    } else {
+                        if page > 0 {
+                            rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
+                        }
+                        if page + 1 < pages {
+                            rows.push(("Pagina avanti →".to_owned(), Action::PageForward));
+                        }
+                    }
+                    if !item_image
+                        && story
+                            .as_ref()
+                            .and_then(|story| story.item_detail(id))
+                            .is_some_and(|detail| detail.image.is_some())
+                    {
+                        rows.push(("Mostra immagine".to_owned(), Action::ShowItemImage));
+                    }
+                    rows.push(("Torna all'inventario".to_owned(), Action::ItemBack));
+                } else if let Some(story) = story.as_ref() {
+                    // The list: the item names, chunked, each one opens its
+                    // page.
+                    if page > 0 {
+                        rows.push(("← Pagina indietro".to_owned(), Action::PageBack));
+                    }
+                    if page + 1 < pages {
+                        rows.push(("Pagina avanti →".to_owned(), Action::PageForward));
+                    }
+                    let ids = story.item_ids();
+                    let start = item_page * CHOICES_PER_PAGE;
+                    for (i, id) in ids.iter().skip(start).take(CHOICES_PER_PAGE).enumerate() {
+                        let name = story
+                            .item_detail(id)
+                            .map(|detail| detail.name)
+                            .unwrap_or_else(|| id.clone());
+                        rows.push((name, Action::OpenItem(start + i)));
+                    }
+                    if start + CHOICES_PER_PAGE < ids.len() {
+                        rows.push(("Altri oggetti →".to_owned(), Action::MoreItems));
+                    } else if item_page > 0 {
+                        rows.push(("← Oggetti precedenti".to_owned(), Action::LessItems));
+                    }
+                }
+            }
+            // The saves panel: three slots to save into, and the slots that
+            // already hold a save to load from.
+            5 if story.is_some() => {
+                for slot in 0..saves::SLOTS {
+                    rows.push((
+                        format!("Salva nello slot {}", slot + 1),
+                        Action::SaveSlot(slot),
+                    ));
+                }
+                for slot in 0..saves::SLOTS {
+                    if saves::slot_info(&saves::slot_path(slot)).is_some() {
+                        rows.push((
+                            format!("Carica dallo slot {}", slot + 1),
+                            Action::LoadSlot(slot),
+                        ));
+                    }
+                }
+            }
+            // The other menus take no touch interaction: the shoulder
+            // buttons cycle the views, and the descriptions show on the
+            // reading page.
+            _ => {}
+        }
+        if view == 0 && scene_image {
+            rows.clear();
+            rows.push(("Torna al testo".to_owned(), Action::BackToText));
+        }
+
+        // The tap: the row hit by the stylus, and the action it runs.
+        let hit_row = |bx: f32, by: f32, row: usize| {
+            let y = 30.0 + ROW_H * row as f32;
+            (ROW_X0..=ROW_X1).contains(&bx) && (y..=(y + 32.0)).contains(&by)
+        };
+        let mut tapped: Option<Action> = None;
+        for (row, (_, action)) in rows.iter().enumerate() {
+            if touch.is_some_and(|(bx, by)| hit_row(bx, by, row)) {
+                tapped = Some(*action);
+            }
+        }
+        match tapped {
+            Some(Action::PageForward) => {
+                page = (page + 1).min(pages - 1);
+                dirty = true;
+            }
+            Some(Action::PageBack) => {
+                page = page.saturating_sub(1);
+                dirty = true;
+            }
+            Some(Action::Choose(index)) => {
+                let mut advanced = false;
+                if let Some(story) = story.as_mut() {
+                    if story.choose(index).is_ok() {
+                        choice_page = 0;
+                        scene_image = false;
+                        selected_item = None;
+                        item_image = false;
+                        item_page = 0;
+                        dirty = true;
+                        relayout!();
+                        advanced = true;
+                    }
+                }
+                if advanced {
+                    // The autosave on every scene change, best effort.
+                    if let Some(story) = story.as_ref() {
+                        if let Ok(engine) = story.snapshot() {
+                            let state = saves::SaveState {
+                                engine,
+                                active_map: story.active_map.clone(),
+                                label: scene_label(story),
+                            };
+                            let _ = saves::write(&saves::autosave_path(), &state);
+                        }
+                    }
+                }
+            }
+            Some(Action::ShowImage) => {
+                scene_image = true;
+                dirty = true;
+            }
+            Some(Action::BackToText) => {
+                scene_image = false;
+                dirty = true;
+            }
+            Some(Action::MoreChoices) => {
+                choice_page += 1;
+                dirty = true;
+            }
+            Some(Action::LessChoices) => {
+                choice_page = choice_page.saturating_sub(1);
+                dirty = true;
+            }
+            Some(Action::OpenItem(index)) => {
+                if let Some(story) = story.as_ref() {
+                    let ids = story.item_ids();
+                    if let Some(id) = ids.get(index) {
+                        selected_item = Some(id.clone());
+                        item_image = false;
+                        page = 0;
+                        dirty = true;
+                        relayout!();
+                    }
+                }
+            }
+            Some(Action::ItemBack) => {
+                selected_item = None;
+                item_image = false;
+                page = 0;
+                dirty = true;
+                relayout!();
+            }
+            Some(Action::ShowItemImage) => {
+                item_image = true;
+                dirty = true;
+            }
+            Some(Action::BackToItemDetail) => {
+                item_image = false;
+                dirty = true;
+            }
+            Some(Action::MoreItems) => {
+                item_page += 1;
+                dirty = true;
+            }
+            Some(Action::LessItems) => {
+                item_page = item_page.saturating_sub(1);
+                dirty = true;
+            }
+            Some(Action::SaveSlot(slot)) => {
+                if let Some(story) = story.as_ref() {
+                    if let Ok(engine) = story.snapshot() {
+                        let state = saves::SaveState {
+                            engine,
+                            active_map: story.active_map.clone(),
+                            label: scene_label(story),
+                        };
+                        if saves::write(&saves::slot_path(slot), &state).is_ok() {
+                            dirty = true;
+                            relayout!();
+                        }
+                    }
+                }
+            }
+            Some(Action::LoadSlot(slot)) => {
+                if let Ok(text) = std::fs::read_to_string(saves::slot_path(slot)) {
+                    let mut restored = false;
+                    if let Some(story) = story.as_mut() {
+                        restored = story.restore(&text).is_ok();
+                    }
+                    if restored {
+                        view = 0;
+                        scene_image = false;
+                        selected_item = None;
+                        item_image = false;
+                        page = 0;
+                        choice_page = 0;
+                        item_page = 0;
+                        dirty = true;
+                        relayout!();
+                    }
+                }
+            }
+            Some(Action::CloseMenu) => {
+                view = 0;
+                dirty = true;
+            }
+            Some(Action::Restart) => {
+                let reopen = open_demo();
+                load_error = reopen.as_ref().err().cloned();
+                story = reopen.ok();
+                view = 0;
+                scene_image = false;
+                page = 0;
+                choice_page = 0;
+                item_page = 0;
+                selected_item = None;
+                item_image = false;
+                dirty = true;
+                relayout!();
+            }
+            None => {}
+        }
+
+        if !dirty {
+            gfx.wait_for_vblank();
+            continue;
+        }
+        dirty = false;
+
+        // One render: the reading page and the touch page, with the text
+        // parsed fresh into a cleared buffer.
+        rig.clear();
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C2D_TargetClear(top, PAPER);
+        C2D_TargetClear(bottom, PAPER);
+
+        scene_begin(top, 240, 400);
+        C2D_ViewReset();
+        rect_solid(0.0, 0.0, 0.5, 240.0, BAR_H, BAR);
+        let title_text = if view != 0 {
+            VIEWS[view].to_owned()
+        } else {
+            match story.as_ref() {
+                Some(story) => story.title.clone(),
+                None => String::from("oink"),
+            }
+        };
+        let title = rig.parse(&title_text);
+        C2D_DrawText(
+            &title,
+            C2D_WITH_COLOR,
+            10.0,
+            4.0,
+            0.6,
+            SCALE_TITLE,
+            SCALE_TITLE,
+            INK,
+        );
+
+        if (view == 0 && scene_image) || (view == 3 && item_image) {
+            // The scene or item picture, fitted into the page. The decode
+            // runs on its own thread; the placeholder covers the wait and a
+            // missing or undecodable picture.
+            let name: Option<String> = if view == 0 {
+                story
+                    .as_ref()
+                    .and_then(|story| story.page_picture().map(str::to_owned))
+            } else {
+                selected_item
+                    .as_ref()
+                    .and_then(|id| story.as_ref().and_then(|story| story.item_detail(id)))
+                    .and_then(|detail| detail.image)
+            };
+            let mut drawn = false;
+            if let Some(name) = &name {
+                if let Some(image) = picture_cache.peek(name) {
+                    let w = image.subtex.width as f32;
+                    let h = image.subtex.height as f32;
+                    let scale = (216.0 / w).min(330.0 / h).min(1.0);
+                    let x = (240.0 - w * scale) / 2.0;
+                    let y = 12.0 + (330.0 - h * scale) / 2.0;
+                    draw_image_at(
+                        C2D_Image {
+                            tex: image.tex,
+                            subtex: &image.subtex,
+                        },
+                        x,
+                        y,
+                        0.6,
+                        scale,
+                        scale,
+                    );
+                    drawn = true;
+                } else {
+                    let queued = pending.as_ref().is_some_and(|(q, _)| q == name);
+                    if !queued {
+                        if let Some(bytes) = story
+                            .as_ref()
+                            .and_then(|story| story.images.get(name))
+                            .cloned()
+                        {
+                            let (sender, receiver) = mpsc::channel();
+                            std::thread::spawn(move || {
+                                let _ = sender.send(unsafe { images::decode_rgba(&bytes) });
+                            });
+                            pending = Some((name.clone(), receiver));
+                        }
+                    }
+                }
+            }
+            if !drawn {
+                rect_solid(12.0, 12.0, 0.5, 216.0, 320.0, BUTTON);
+                let loading = pending
+                    .as_ref()
+                    .is_some_and(|(queued, _)| name.as_deref() == Some(queued.as_str()));
+                let caption = rig.parse(if loading {
+                    "Caricamento immagine…"
+                } else {
+                    "Immagine di prova"
+                });
+                C2D_DrawText(
+                    &caption,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    160.0,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    INK,
+                );
+            }
+        } else {
+            let first = page * LINES_PER_PAGE;
+            for (i, (line, heading)) in current_lines
+                .iter()
+                .skip(first)
+                .take(LINES_PER_PAGE)
+                .enumerate()
+            {
+                if line.is_empty() {
+                    continue;
+                }
+                let text = rig.parse(line);
+                let color = if *heading { INK } else { BODY };
+                C2D_DrawText(
+                    &text,
+                    C2D_WITH_COLOR,
+                    12.0,
+                    PROSE_TOP + LINE_H * i as f32,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    color,
+                );
+            }
+            if pages > 1 {
+                let indicator = rig.parse(&format!("pagina {} di {}", page + 1, pages));
+                C2D_DrawText(
+                    &indicator,
+                    C2D_WITH_COLOR,
+                    12.0,
+                    380.0,
+                    0.6,
+                    SCALE_HINT,
+                    SCALE_HINT,
+                    INK,
+                );
+            }
+        }
+
+        scene_begin(bottom, 240, 320);
+        C2D_ViewReset();
+        for (row, (label, _)) in rows.iter().enumerate() {
+            let y = 30.0 + ROW_H * row as f32;
+            let hit = touch.is_some_and(|(bx, by)| hit_row(bx, by, row));
+            let fill = if hit { BUTTON_TAP } else { BUTTON };
+            rect_solid(ROW_X0, y, 0.5, ROW_X1 - ROW_X0, 32.0, fill);
+            let text = rig.parse(label);
+            C2D_DrawText(
+                &text,
+                C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                120.0,
+                y + 7.0,
+                0.6,
+                SCALE,
+                SCALE,
+                INK,
+            );
+        }
+        rect_solid(0.0, 308.0, 0.5, 240.0, 12.0, BAR);
+
+        C3D_FrameEnd(0);
+        gfx.wait_for_vblank();
+    }
+}
+
+/// The label of a save: the first line of the scene, trimmed short.
+fn scene_label(story: &Story) -> String {
+    let text = story
+        .blocks
+        .first()
+        .map(String::as_str)
+        .unwrap_or(story.title.as_str());
+    let text = text.trim();
+    if text.chars().count() > 40 {
+        let mut out: String = text.chars().take(40).collect();
+        out.push('…');
+        out
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Opens the demo archive from the romfs. The seed stays free, like on the
+/// other players.
+unsafe fn open_demo() -> Result<Story, String> {
+    let archive_text = std::fs::read_to_string("romfs:/high-pass.oink")
+        .map_err(|error| format!("the demo archive does not read: {error}"))?;
+    let archive = oink_bundle::Archive::decode(&archive_text)
+        .map_err(|error| format!("the demo archive does not decode: {error}"))?;
+    Story::open(archive, None)
+}
