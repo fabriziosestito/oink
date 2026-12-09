@@ -130,13 +130,18 @@ pub unsafe fn upload_rgba(pixels: &[u8], w: u32, h: u32) -> Result<Image, String
         return Err(String::from("the texture does not allocate"));
     }
     image_tex_load(tex, tiled.as_ptr());
+    // The subtexture follows the tex3ds convention: `top` must stay above
+    // `bottom` (v=1 at the image's first row, v=1-h/pot at the last), or
+    // citro2d renders the picture rotated a quarter turn. The `.t3x`
+    // textures of the dice carry these same values, which is why they
+    // always showed upright.
     let subtex = Tex3DS_SubTexture {
         width: w as u16,
         height: h as u16,
         left: 0.0,
-        top: 0.0,
+        top: 1.0,
         right: w as f32 / pot_w as f32,
-        bottom: h as f32 / pot_h as f32,
+        bottom: 1.0 - h as f32 / pot_h as f32,
     };
     Ok(Image { tex, subtex })
 }
