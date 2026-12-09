@@ -88,6 +88,10 @@ SD card keep their PNGs and take the decode path:
 make 3ds-art              # examples/high-pass art -> romfs textures
 ```
 
+The demo archive packs without its pictures (`make 3ds-demo` runs
+`oink pack --no-images`), so the console parses the story alone at startup;
+the art lives in the romfs textures beside it.
+
 The mascot logo converts the same way for the startup splash:
 
 ```sh

@@ -72,6 +72,12 @@ struct PackArgs {
     /// Output file. Defaults to <bundle name>.oink beside the bundle.
     #[arg(short, long, value_name = "FILE")]
     out: Option<PathBuf>,
+    /// Leave the pictures out of the archive. The tags still reference
+    /// them, and the pack still checks that every referenced picture
+    /// exists, but the archive carries no bytes: for a player that ships
+    /// the art beside the story, as a folder of converted textures.
+    #[arg(long)]
+    no_images: bool,
 }
 
 fn main() -> ExitCode {
@@ -111,7 +117,14 @@ fn run(args: RunArgs) -> Result<(), Box<dyn Error>> {
 }
 
 fn pack(args: PackArgs) -> Result<(), Box<dyn Error>> {
-    let archive = Archive::pack(&args.bundle)?;
+    let mut archive = Archive::pack(&args.bundle)?;
+    // --no-images keeps the existence checks on the writer side (the pack
+    // read and validated every referenced picture) and drops the bytes, so
+    // the archive carries the story without the weight the player stores
+    // somewhere else.
+    if args.no_images {
+        archive.images.clear();
+    }
     let text = archive.encode()?;
     let out = args.out.unwrap_or_else(|| {
         let name = args

@@ -70,6 +70,16 @@ make 3ds-art
 make 3ds-logo
 ```
 
+The demo archive packs without its pictures, because the console loads them
+from the romfs textures; the startup parses the story alone:
+
+```sh
+make 3ds-demo
+```
+
+A game you pack yourself keeps its pictures inside the archive, as every
+device player expects.
+
 ## Copy the player to the console
 
 Put the SD card in the computer and find its mount point. Then run:
