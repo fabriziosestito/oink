@@ -43,6 +43,8 @@ extern "C" {
     // libctru: unlocks the 804 MHz CPU and the L2 cache on New models, and
     // does nothing on the old ones.
     fn osSetSpeedupEnable(enable: bool);
+    // libctru: milliseconds since boot, the clock of the splash hold.
+    fn osGetTime() -> u64;
 }
 
 /// The game the player has open: where the archive lives and the key of its
@@ -312,9 +314,62 @@ fn spike1(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
 /// The decoded pixels of one PNG, reported by the decode thread.
 type Decoded = Result<(Vec<u8>, u32, u32), String>;
 
+/// The splash: the mascot with "powered by oink" on the reading page, and
+/// a blank touch page. Drawn once, before the story loads: the LCD keeps
+/// the frame until the first page replaces it, so the load happens behind
+/// the logo. The logo comes from the romfs (`make 3ds-logo`) and the
+/// CALLER owns it: citro2d bakes the quad into the command buffer here,
+/// but the GPU reads the texture pixels only when it runs the frame,
+/// after `C3D_FrameEnd` — so the Image must outlive this function, or its
+/// drop frees the texture under the pending draw.
+unsafe fn splash(
+    rig: &Rig,
+    top: C3D_RenderTarget,
+    bottom: C3D_RenderTarget,
+    logo: Option<&images::Image>,
+) {
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C2D_TargetClear(top, PAPER);
+    C2D_TargetClear(bottom, PAPER);
+    scene_begin(top, 240, 400);
+    C2D_ViewReset();
+    if let Some(image) = logo {
+        let w = image.subtex.width as f32;
+        let h = image.subtex.height as f32;
+        let scale = (216.0 / w).min(280.0 / h).min(1.0);
+        draw_image_at(
+            C2D_Image {
+                tex: image.tex,
+                subtex: &image.subtex,
+            },
+            (240.0 - w * scale) / 2.0,
+            (400.0 - h * scale) / 2.0 - 20.0,
+            0.6,
+            scale,
+            scale,
+        );
+    }
+    let caption = rig.parse("powered by oink");
+    C2D_DrawText(
+        &caption,
+        C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+        120.0,
+        330.0,
+        0.6,
+        SCALE,
+        SCALE,
+        INK,
+    );
+    C3D_FrameEnd(0);
+}
+
 /// The player. The loop renders only when the state changes: one render per
 /// interaction, like on e-ink.
 unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
+    // The 804 MHz speedup runs before anything heavy: it does nothing on
+    // the old models and roughly doubles the pace of the load on the new
+    // ones.
+    osSetSpeedupEnable(true);
     assert!(C3D_Init(C3D_DEFAULT_CMDBUF_SIZE), "C3D_Init failed");
     assert!(C2D_Init(4096), "C2D_Init failed");
     C2D_Prepare();
@@ -326,6 +381,15 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let _romfs = ctru::services::romfs::RomFS::new().expect("the romfs does not mount");
     let rig = Rig::new();
 
+    // The splash goes up before the load, and the load happens behind it:
+    // the LCD keeps the frame until the first page of the story replaces
+    // it. The clock starts here, so the three seconds cover the load
+    // itself. The logo lives for the whole session, like the dice faces
+    // and the scene art: the GPU reads its pixels after the frame ends.
+    let splash_logo = images::load_t3x_art("romfs:/logo.t3x");
+    splash(&rig, top, bottom, splash_logo.as_ref());
+    let splash_start = osGetTime();
+
     // The state: one open story, or the error that stopped it. `view` is 0
     // for the scene and 1 to 6 for the menus and the library; `scene_image`
     // swaps the reading page between the prose and the scene picture.
@@ -333,6 +397,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         path: String::from("romfs:/high-pass.oink"),
         save_key: String::from("demo"),
     });
+    while osGetTime().saturating_sub(splash_start) < 3000 {
+        gfx.wait_for_vblank();
+    }
     let mut load_error: Option<String> = opened.as_ref().err().cloned();
     let mut story: Option<Story> = opened.ok();
     let mut current = GameRef {
@@ -1169,7 +1236,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 );
             }
             if pages > 1 {
-                let indicator = rig.parse(&format!("pagina {} di {}", page + 1, pages));
+                let indicator = rig.parse(&format!("page {} of {}", page + 1, pages));
                 C2D_DrawText(
                     &indicator,
                     C2D_WITH_COLOR,
