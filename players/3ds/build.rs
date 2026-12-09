@@ -1,13 +1,12 @@
 //! Links the citro2d stack and compiles the C helpers. Runs on the host:
-//! DEVKITPRO and DEVKITARM point at the devkitPro installation (local, or
-//! /opt/devkitpro inside the oink-3ds container).
+//! DEVKITPRO and DEVKITARM point at the local devkitPro installation.
 
 fn main() {
     let dkp = match std::env::var("DEVKITPRO") {
         Ok(dkp) => dkp,
         Err(_) => panic!(
-            "DEVKITPRO is not set: the oink-3ds build needs devkitPro \
-             (locally, or inside the container with make 3ds PODMAN=1)"
+            "DEVKITPRO is not set: the oink-3ds build needs a devkitPro \
+             install. Set DEVKITPRO and DEVKITARM first."
         ),
     };
     let dka = std::env::var("DEVKITARM")

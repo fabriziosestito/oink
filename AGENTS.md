@@ -36,6 +36,9 @@ show. Do not add feature descriptions, API lists, or plans here.
 - The workspace commands skip `players/kobo`. If you change `oink-core`,
   `oink-bundle`, or `oink-ui`, also run `make kobo-test`. It needs a Cobalt
   checkout at `../Cobalt`. If there is none, report that you did not run it.
+- The workspace commands also skip `players/3ds`. If you change it or one of those
+  crates, run `make 3ds-lint` and `make 3ds-test`. They need devkitPro. If it is
+  not installed, report that you did not run them.
 - Do not run `make kobo-install` without a request from the user. It replaces the
   Cobalt runtime on the connected reader.
 
