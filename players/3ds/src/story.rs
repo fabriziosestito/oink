@@ -1,0 +1,340 @@
+//! One open bundle: the engine and the scene.
+//!
+//! The engine comes from `oink-core` and the scene shape from
+//! `oink-ui::content`, the same modules the terminal and the Kobo players
+//! read, so the three players show the same tags, the same checks, and the
+//! same choices. This module keeps the page state plain: the prose as text
+//! blocks, the choices as text, and the picture name when the scene has
+//! one. Pictures stay undecoded until M2; the reading page shows their
+//! placeholder.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use oink_bundle::Archive;
+use oink_core::data::GameData;
+use oink_core::oink_rulebook::Rulebook;
+use oink_core::Engine;
+use oink_ui::config::UiConfig;
+use oink_ui::content;
+use oink_ui::content::{Log, Scene};
+use oink_ui::reader;
+
+pub struct Story {
+    /// The title from `config.yaml`.
+    pub title: String,
+    /// The pictures the archive carries, by bundle-relative path.
+    pub images: BTreeMap<String, Vec<u8>>,
+    pub engine: Engine,
+    pub rulebook: Rc<Rulebook>,
+    pub ui: UiConfig,
+    pub scene: Scene,
+    /// The prose of the page as plain text blocks: the paragraphs first,
+    /// then the compact passive results, the fight lines, and the reader
+    /// notices.
+    pub blocks: Vec<String>,
+    /// The session log, newest first: the reader notices of the scenes.
+    pub log: Log,
+    /// The active map of the fixed map panel. It stays until a scene names
+    /// another one.
+    pub active_map: Option<String>,
+}
+
+impl Story {
+    /// Build the engine from a decoded archive and start the story.
+    pub fn open(archive: Archive, seed: Option<u64>) -> Result<Self, String> {
+        let data = GameData::from_yaml(&archive.config, &archive.rulebook)
+            .map_err(|error| format!("the rulebook does not load: {error}"))?;
+        let rulebook = Rc::clone(&data.rulebook);
+        let title = if data.config.title.trim().is_empty() {
+            archive.title.clone()
+        } else {
+            data.config.title.clone()
+        };
+        let mut engine = Engine::from_json(&archive.story_json, data)
+            .map_err(|error| format!("the story does not load: {error}"))?;
+        if let Some(seed) = seed {
+            engine.set_seed(seed);
+        }
+        // A bad `ui` block must fail the same way in every player, not open
+        // with the defaults and different controls.
+        let ui = UiConfig::from_config(&archive.config)
+            .map_err(|error| format!("the ui block does not load: {error}"))?;
+        ui.validate(&rulebook)
+            .map_err(|error| format!("the ui block is not valid: {error}"))?;
+        let mut story = Self {
+            title,
+            images: archive.images,
+            engine,
+            rulebook,
+            ui,
+            scene: Scene::default(),
+            blocks: Vec::new(),
+            log: Log::new(oink_ui::LOG_ENTRIES),
+            active_map: None,
+        };
+        let event = story
+            .engine
+            .start()
+            .map_err(|error| format!("the story does not start: {error}"))?;
+        story.after(event);
+        Ok(story)
+    }
+
+    /// Take a choice and move to its scene.
+    pub fn choose(&mut self, index: usize) -> Result<(), String> {
+        let event = self
+            .engine
+            .choose(index)
+            .map_err(|error| format!("that choice does not work: {error}"))?;
+        self.after(event);
+        Ok(())
+    }
+
+    /// Plain choice text, for the rows.
+    pub fn choice_texts(&self) -> Vec<String> {
+        self.scene
+            .choices
+            .iter()
+            .map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>())
+            .collect()
+    }
+
+    /// True when the story has ended.
+    pub fn ended(&self) -> bool {
+        self.scene.ending
+    }
+
+    /// The picture the scene puts on the page: an image layout shows the
+    /// scene picture, a dialog its portrait, and a prose layout nothing,
+    /// even when the scene carries an `image` tag. The picture counts only
+    /// when the archive carries the file.
+    pub fn page_picture(&self) -> Option<&str> {
+        match self.scene.mode.as_str() {
+            "image" => self.scene_image(),
+            "dialog" => self.portrait_image(),
+            _ => None,
+        }
+    }
+
+    /// The scene picture, when the mode names one the archive carries.
+    fn scene_image(&self) -> Option<&str> {
+        let name = self.scene.image.as_deref()?;
+        self.images.contains_key(name).then_some(name)
+    }
+
+    /// The portrait of a dialog scene, by the `ui` block's character ids.
+    fn portrait_image(&self) -> Option<&str> {
+        let id = self
+            .scene
+            .portrait
+            .as_deref()
+            .or(self.scene.speaker.as_deref())?;
+        let character = self.ui.characters.get(id)?;
+        let mood = self
+            .scene
+            .mood
+            .as_deref()
+            .and_then(|mood| character.moods.get(mood))
+            .and_then(|mood| mood.portrait.as_deref());
+        let name = mood.or(character.portrait.as_deref())?;
+        self.images.contains_key(name).then_some(name)
+    }
+
+    /// Read one engine event into the scene and the prose blocks. Active
+    /// checks with dice add no block: their rolls reach the dice overlay in
+    /// M2, and a check without dice stays hidden, its calculation being a
+    /// diagnostic. Passive checks show one compact result each, and the
+    /// reader notices close the page.
+    fn after(&mut self, event: oink_core::Event) {
+        let checks = self.engine.take_checks();
+        let changes = self.engine.take_changes();
+        self.scene = Scene::from_event(&event, checks);
+        self.blocks = Vec::new();
+        for paragraph in &self.scene.paragraphs {
+            let text: String = paragraph.iter().map(|span| span.text.as_str()).collect();
+            if !text.trim().is_empty() {
+                self.blocks.push(text);
+            }
+        }
+        for check in &self.scene.checks {
+            if check.dice.is_none() {
+                self.blocks
+                    .push(reader::passive_result(check, &self.rulebook));
+            }
+        }
+        if let Some(combat) = &self.scene.combat {
+            for line in combat.lines() {
+                self.blocks.push(line);
+            }
+        }
+        for change in &changes {
+            if let Some(notice) = reader::notice(change, &self.rulebook) {
+                self.log.push(notice.text.clone());
+                self.blocks.push(notice.text);
+            }
+        }
+        if self.scene.ending {
+            self.log.push(oink_bundle::THE_END.to_owned());
+            self.blocks.push(oink_bundle::THE_END.to_owned());
+        }
+    }
+}
+
+/// One line of a fixed panel, and whether it is a group heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelLine {
+    pub text: String,
+    pub heading: bool,
+}
+
+impl PanelLine {
+    /// A body line.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            heading: false,
+        }
+    }
+}
+
+/// Panel lines, with the group headings marked.
+fn panel_lines(lines: Vec<content::Line>) -> Vec<PanelLine> {
+    lines
+        .into_iter()
+        .filter(|line| !line.text().trim().is_empty())
+        .map(|line| {
+            let heading = !line.spans.is_empty()
+                && line
+                    .spans
+                    .iter()
+                    .all(|span| span.tone == content::Tone::Accent);
+            PanelLine {
+                text: line.text(),
+                heading,
+            }
+        })
+        .collect()
+}
+
+impl Story {
+    /// The character sheet as panel lines.
+    pub fn sheet_lines(&self) -> Vec<PanelLine> {
+        let character = self.engine.character();
+        panel_lines(content::Panel::sheet(&self.rulebook, &character, 1000).lines)
+    }
+
+    /// The carried items as panel lines.
+    pub fn inventory_lines(&self) -> Vec<PanelLine> {
+        let character = self.engine.character();
+        panel_lines(content::Panel::inventory(&self.rulebook, &character, 1000).lines)
+    }
+
+    /// The session log, newest first, as panel lines.
+    pub fn log_lines(&self) -> Vec<PanelLine> {
+        let entries: Vec<&str> = self.log.entries().collect();
+        panel_lines(content::Panel::log(entries, 1000).lines)
+    }
+
+    /// The configured maps, with the active one marked.
+    pub fn map_lines(&self) -> Vec<PanelLine> {
+        let active = self.active_map.as_deref();
+        let mut lines = Vec::new();
+        for (id, map) in &self.ui.maps {
+            let mark = if Some(id.as_str()) == active {
+                "* "
+            } else {
+                "  "
+            };
+            lines.push(PanelLine::text(format!("{mark}{}", map.label)));
+        }
+        if lines.is_empty() {
+            lines.push(PanelLine::text("This game has no maps."));
+        } else if let Some(active) = active.and_then(|id| self.ui.maps.get(id)) {
+            lines.insert(0, PanelLine::text(format!("Now: {}", active.label)));
+            lines.insert(1, PanelLine::text(String::new()));
+        }
+        lines
+    }
+
+    /// The carried items, in display order (by name), as ids.
+    pub fn item_ids(&self) -> Vec<String> {
+        let mut items: Vec<(String, String)> = self
+            .engine
+            .character()
+            .item_stacks()
+            .filter_map(|(id, _count)| {
+                let definition = self.rulebook.items.get(id)?;
+                Some((definition.name.clone(), id.to_string()))
+            })
+            .collect();
+        items.sort();
+        items.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// What the item page shows about one carried item.
+    pub fn item_detail(&self, id: &str) -> Option<ItemDetail> {
+        let definition = self.rulebook.items.get(id)?;
+        let count = self.engine.character().item_count(id);
+        Some(ItemDetail {
+            name: definition.name.clone(),
+            description: definition.description.clone(),
+            weight: definition.weight,
+            tags: definition.tags.clone(),
+            consumable: definition.consumable,
+            count,
+            image: definition
+                .image
+                .clone()
+                .filter(|name| self.images.contains_key(name)),
+        })
+    }
+
+    /// The save state: the engine snapshot and the state the engine does
+    /// not hold.
+    pub fn snapshot(&self) -> Result<String, String> {
+        let engine = self
+            .engine
+            .snapshot()
+            .map_err(|error| format!("the game does not save: {error}"))?;
+        serde_json::to_string(&StoryState {
+            engine,
+            active_map: self.active_map.clone(),
+        })
+        .map_err(|error| format!("the game does not save: {error}"))
+    }
+
+    /// Restore a save state and show the scene it lands in.
+    pub fn restore(&mut self, snapshot: &str) -> Result<(), String> {
+        let state: StoryState = serde_json::from_str(snapshot)
+            .map_err(|error| format!("the save does not load: {error}"))?;
+        let event = self
+            .engine
+            .restore(&state.engine)
+            .map_err(|error| format!("the save does not load: {error}"))?;
+        self.after(event);
+        // The engine does not know the map panel, so the saved value wins.
+        self.active_map = state.active_map;
+        Ok(())
+    }
+}
+
+/// The saved state of one story: the engine snapshot and the map panel.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct StoryState {
+    engine: String,
+    active_map: Option<String>,
+}
+
+/// What the item page shows about one carried item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDetail {
+    pub name: String,
+    pub description: Option<String>,
+    pub weight: u32,
+    pub tags: Vec<String>,
+    pub consumable: bool,
+    pub count: u32,
+    /// The item picture, when the rulebook names one the archive carries.
+    pub image: Option<String>,
+}
