@@ -10,6 +10,7 @@ Start with the [documentation index](docs/index.md).
 - [UI configuration](docs/reference/ui.md)
 - [Convert a gamebook](docs/converting.md)
 - [Play on a Kobo](docs/kobo.md)
+- [Play on a Nintendo 3DS](docs/3ds.md)
 - [Rust API](docs/reference/rust-api.md)
 - [Architecture](docs/architecture.md)
 - [Writing docs](docs/publishing.md)

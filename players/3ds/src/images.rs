@@ -41,31 +41,14 @@ extern "C" {
     fn image_tex_load(tex: C3D_Tex, data: *const u16);
 }
 
-/// Morton order inside an 8x8 tile, in the PICA's subtile arrangement: x0
-/// lands on bit 0, x1 on bit 3, x2 on bit 1; y0 on bit 4, y1 on bit 2, y2 on
-/// bit 5. Verified against the permutation tex3ds applies.
+/// Morton order inside an 8x8 tile: the classic Z-order interleave, with the
+/// x bits in the even positions and the y bits in the odd ones. Verified
+/// against a tex3ds-generated texture of unique pixels: texel[morton(x, y)]
+/// holds the image pixel (x, y), and the tiles run in row-major order.
 const fn morton(x: u32, y: u32) -> usize {
-    ((x & 1) | ((x & 2) << 2) | ((x & 4) >> 1) | ((y & 1) << 4) | ((y & 2) << 1) | ((y & 4) << 3))
+    ((x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3))
         as usize
 }
-
-/// The inverse of `morton`: the tile-array position (as y*8+x) that holds
-/// the image pixel at linear index L. The texture layout follows tex3ds,
-/// whose swizzled tile position (x, y) carries the pixel at linear index
-/// morton(x, y), so the upload needs the inverse mapping.
-const INV: [usize; 64] = {
-    let mut inv = [0usize; 64];
-    let mut y = 0;
-    while y < 8 {
-        let mut x = 0;
-        while x < 8 {
-            inv[morton(x as u32, y as u32)] = (y * 8 + x) as usize;
-            x += 1;
-        }
-        y += 1;
-    }
-    inv
-};
 
 /// The linear RGBA8 pixels of one PNG, decoded by lodepng. This is the slow
 /// part (the inflate), and it runs on the decode thread.
@@ -128,12 +111,15 @@ pub unsafe fn upload_rgba(pixels: &[u8], w: u32, h: u32) -> Result<Image, String
                     } else {
                         (0, 0, 0, 0)
                     };
-                    let value = ((r >> 3) as u16)
-                        | (((g >> 3) as u16) << 5)
-                        | (((b >> 3) as u16) << 10)
-                        | (u16::from(a >= 128) << 15);
+                    // The PICA channel order for RGBA5551: red in the top
+                    // five bits, green next, blue next, alpha in bit 0.
+                    // Verified against tex3ds's encoder.
+                    let value = (((r >> 3) as u16) << 11)
+                        | ((((g >> 3) as u16) << 6) & 0x7c0)
+                        | ((((b >> 3) as u16) << 1) & 0x3e)
+                        | u16::from(a >= 128);
                     let tile = (ty * tiles_x + tx) as usize;
-                    tiled[tile * 64 + INV[(py * 8 + px) as usize]] = value;
+                    tiled[tile * 64 + morton(px, py)] = value;
                 }
             }
         }

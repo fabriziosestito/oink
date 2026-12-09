@@ -35,6 +35,9 @@ pub struct Story {
     pub blocks: Vec<String>,
     /// The session log, newest first: the reader notices of the scenes.
     pub log: Log,
+    /// The checks whose dice the overlay shows, in roll order. Empty for a
+    /// scene that keeps the text line.
+    pub dice_queue: std::collections::VecDeque<oink_core::CheckRecord>,
     /// The active map of the fixed map panel. It stays until a scene names
     /// another one.
     pub active_map: Option<String>,
@@ -71,6 +74,7 @@ impl Story {
             scene: Scene::default(),
             blocks: Vec::new(),
             log: Log::new(oink_ui::LOG_ENTRIES),
+            dice_queue: std::collections::VecDeque::new(),
             active_map: None,
         };
         let event = story
@@ -117,6 +121,17 @@ impl Story {
         }
     }
 
+    /// The check whose dice the overlay is showing.
+    pub fn dice_check(&self) -> Option<&oink_core::CheckRecord> {
+        self.dice_queue.front()
+    }
+
+    /// Take the shown check off the queue and say whether another follows.
+    pub fn next_dice(&mut self) -> bool {
+        self.dice_queue.pop_front();
+        !self.dice_queue.is_empty()
+    }
+
     /// The scene picture, when the mode names one the archive carries.
     fn scene_image(&self) -> Option<&str> {
         let name = self.scene.image.as_deref()?;
@@ -150,6 +165,10 @@ impl Story {
         let checks = self.engine.take_checks();
         let changes = self.engine.take_changes();
         self.scene = Scene::from_event(&event, checks);
+        // The overlay shows the rolls that have dice. A scene without the
+        // tag shows no active check at all: its calculation is a diagnostic
+        // the reader never sees.
+        self.dice_queue = dice_queue_for(&self.scene);
         self.blocks = Vec::new();
         for paragraph in &self.scene.paragraphs {
             let text: String = paragraph.iter().map(|span| span.text.as_str()).collect();
@@ -179,6 +198,22 @@ impl Story {
             self.blocks.push(oink_bundle::THE_END.to_owned());
         }
     }
+}
+
+/// The checks whose dice the overlay shows, in roll order.
+///
+/// An ending scene carries its `# dice:` tag like any other, so a check that
+/// ends the story reaches the overlay too.
+fn dice_queue_for(scene: &Scene) -> std::collections::VecDeque<oink_core::CheckRecord> {
+    let mut queue = std::collections::VecDeque::new();
+    if scene.dice.as_deref() == Some("overlay") {
+        for check in &scene.checks {
+            if check.dice.is_some() {
+                queue.push_back(check.clone());
+            }
+        }
+    }
+    queue
 }
 
 /// One line of a fixed panel, and whether it is a group heading.
@@ -290,21 +325,10 @@ impl Story {
         })
     }
 
-    /// The save state: the engine snapshot and the state the engine does
-    /// not hold.
-    pub fn snapshot(&self) -> Result<String, String> {
-        let engine = self
-            .engine
-            .snapshot()
-            .map_err(|error| format!("the game does not save: {error}"))?;
-        serde_json::to_string(&StoryState {
-            engine,
-            active_map: self.active_map.clone(),
-        })
-        .map_err(|error| format!("the game does not save: {error}"))
-    }
-
-    /// Restore a save state and show the scene it lands in.
+    /// Restore a save state and show the scene it lands in. The file is the
+    /// saves module's envelope: the raw engine snapshot (with its own
+    /// version field) plus the map panel, and the label this module
+    /// ignores.
     pub fn restore(&mut self, snapshot: &str) -> Result<(), String> {
         let state: StoryState = serde_json::from_str(snapshot)
             .map_err(|error| format!("the save does not load: {error}"))?;
@@ -319,7 +343,8 @@ impl Story {
     }
 }
 
-/// The saved state of one story: the engine snapshot and the map panel.
+/// The parts of a save file the story reads: the raw engine snapshot and
+/// the map panel. The label field is ignored here.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct StoryState {
     engine: String,
