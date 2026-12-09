@@ -729,4 +729,68 @@ A goblin blocks the path.
         assert!(text.contains("The goblin falls."), "{text}");
         assert!(text.ends_with(&format!("{THE_END}\n")), "{text}");
     }
+
+    const TRIGGER_STORY: &str = r#"
+EXTERNAL add_combat_trigger(name, kind, threshold, continue_only)
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL combat_trigger()
+~ add_combat_trigger("goblin_gate", "rounds", 1, 0)
+-> fight
+
+=== fight ===
+# mode: combat
+A goblin blocks the path.
+~ start_combat("goblin")
+* [Fight]
+    { combat_outcome() == "interrupted":
+        The {combat_trigger()} springs shut.
+    - else:
+        The goblin falls.
+    }
+    -> END
+"#;
+
+    fn trigger_bundle() -> Bundle {
+        Bundle {
+            dir: PathBuf::new(),
+            config: "title: Triggers".to_string(),
+            rulebook: COMBAT_RULEBOOK.to_string(),
+            story: Story::Ink(TRIGGER_STORY.to_string()),
+        }
+    }
+
+    fn trigger_transcript(picks: Vec<usize>) -> Result<String, Box<dyn Error>> {
+        let mut out = Vec::new();
+        run(
+            &trigger_bundle(),
+            Some(7),
+            Input::Scripted(picks.into_iter()),
+            false,
+            80,
+            &mut out,
+        )?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn an_interrupted_fight_resumes_the_story() {
+        // The gate fires after the first round. The player attack lands,
+        // the last round shows once, and the story branches on the
+        // interrupt without asking for another pick.
+        let text = trigger_transcript(vec![0]).unwrap();
+        assert!(
+            text.contains("You hit the Goblin for"),
+            "the last round shows: {text}"
+        );
+        assert!(
+            text.contains("The goblin_gate springs shut."),
+            "the story branches on the interrupt: {text}"
+        );
+        assert!(
+            !text.contains("The goblin falls."),
+            "the interrupt replaces the win: {text}"
+        );
+        assert!(text.ends_with(&format!("{THE_END}\n")), "{text}");
+    }
 }

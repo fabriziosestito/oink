@@ -249,11 +249,13 @@ This keeps story structure independent of condition lifetime.
 `Engine::snapshot()` writes one JSON save envelope. It holds the bladeink story
 state, the `Character` (including environments and resources), the dice state,
 the last `Event`, and the fight state: the running fight, the last fight with
-its outcome, and the finished-screen flag. `Engine::restore()` loads the
+its outcome, the finished-screen flag, and the combat triggers registered but
+not yet given to a fight. `Engine::restore()` loads the
 envelope into the same engine and returns the saved event, so the player can
-redraw the scene, including a fight saved mid-round.
+redraw the scene, including a fight saved mid-round or a scene saved between a
+trigger registration and `start_combat`.
 
-The envelope carries `SAVE_VERSION`, which is 3 today. A file with another
+The envelope carries `SAVE_VERSION`, which is 4 today. A file with another
 version is rejected. Restoring needs the same bundle and story source: the
 engine keeps its compiled story, rulebook, and Ink bindings, and only replaces
 state. The dice state keeps a seeded run repeatable across a save.

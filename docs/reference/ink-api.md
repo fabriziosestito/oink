@@ -316,7 +316,9 @@ final result.
 | Function | Return value | Behavior |
 | --- | --- | --- |
 | `start_combat(enemy)` | none | Opens the fight and pauses the story until it ends |
-| `combat_outcome()` | string | `won`, `lost`, `fled`, or `bribed` after a fight; empty before any fight has ended |
+| `add_combat_trigger(name, kind, threshold, continue_only)` | none | Registers one event for the next fight |
+| `combat_outcome()` | string | `won`, `lost`, `fled`, `bribed`, or `interrupted` after a fight; empty before any fight has ended |
+| `combat_trigger()` | string | The name of the trigger that interrupted the last fight; empty before the first interrupt and while a later fight runs |
 | `enemy_hp()` | integer | Enemy hit points left, of the running or the last fight |
 
 The action menu is the engine's: attack, use item, special (a spell), flee,
@@ -358,6 +360,97 @@ An orc holds the bridge.
 The placeholder choice never shows in the player: the engine replaces the menu
 with the combat actions while the fight runs. Note that bladeink needs nested
 conditionals, as the demo story shows.
+
+### Combat triggers
+
+Some books fire a scripted event in the middle of a fight: a poison takes hold
+after a wound, or a gate opens after a set number of rounds. A trigger is that
+event. Register it before `start_combat`, and the engine checks it after every
+round. When a trigger holds, the fight ends at once with the `interrupted`
+outcome, and the story branches on it.
+
+| Kind | Holds when |
+| --- | --- |
+| `rounds` | The resolved round count is at least the threshold |
+| `player_damage` | The player lost at least the threshold hit points since the fight began |
+| `enemy_hp` | The enemy has the threshold hit points or less |
+| `player_hp` | The player has the threshold hit points or less |
+
+The threshold is a nonnegative integer. `continue_only` is `1` or `0`; any
+other integer counts as set. The name is a non-blank string, and the story
+branches on it.
+
+The engine checks the triggers after every round, in this order:
+
+1. A player at zero hit points or less loses the fight. Death always wins.
+2. The first trigger with `continue_only` set to `0` that holds interrupts the
+   fight. This check comes before the win test, so the trigger can interrupt
+   the round that kills the enemy.
+3. An enemy at zero hit points or less is beaten.
+4. The first trigger with `continue_only` set to `1` that holds interrupts the
+   fight. It fires only while the fight still runs.
+5. Otherwise the fight goes on.
+
+A successful flee or bribe ends the fight before any trigger check. A rejected
+action, such as a spell the balance cannot pay, leaves the round unchanged and
+fires no trigger.
+
+The triggers apply to the next `start_combat`, and that call empties the list,
+so the fight after it starts without them. A save made between the
+registration and the fight keeps the list. `combat_trigger()` names the trigger
+that ended the last fight. It is empty before the first interrupt and while a
+later fight runs: Ink gathers the choices of a fight knot when the fight opens,
+so the name of the finished fight would otherwise select one of them. Branch on
+the name inside the choice body, as the example does.
+
+```ink
+EXTERNAL start_combat(enemy)
+EXTERNAL add_combat_trigger(name, kind, threshold, continue_only)
+EXTERNAL combat_outcome()
+EXTERNAL combat_trigger()
+-> bridge
+
+=== bridge ===
+# mode: combat
+The orc's blade is poisoned.
+~ add_combat_trigger("poison", "player_damage", 3, 0)
+~ add_combat_trigger("toll", "rounds", 5, 1)
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "interrupted":
+        { combat_trigger() == "poison":
+            The poison reaches your heart. -> collapse
+        - else:
+            The orc calls for the toll. -> toll
+        }
+    - else:
+        { combat_outcome() == "won":
+            The orc falls. -> across
+        - else:
+            { combat_outcome() == "lost":
+                The bridge takes you. -> END
+            - else:
+                You slip past. -> across
+            }
+        }
+    }
+
+=== collapse ===
++ [Fall]
+    -> END
+
+=== toll ===
++ [Pay]
+    -> across
+
+=== across ===
++ [Walk on]
+    -> END
+```
+
+The poison interrupts the round in which the player has lost 3 hit points. The
+toll waits for the fifth round, and it stays silent on a round that ends the
+fight in another way.
 
 ## Emphasis in prose
 
