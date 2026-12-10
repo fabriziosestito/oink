@@ -1,5 +1,5 @@
 # Fixture ruleset for the convert-gamebook self-test. A classic 2d6-over
-# gamebook system: raw Skill and Luck, a health resource, two items.
+# gamebook system: raw Skill and Luck, a health resource, three items.
 
 difficulties:
   easy: 8
@@ -42,6 +42,12 @@ abilities:
   evasion: { name: Evasion, characteristic: luck }
 
 items:
+  sword:
+    name: Sword
+    description: A plain steel blade.
+    weight: 2
+    tags: [weapon]
+    effects: { damage: 2 }
   rope:
     name: Rope
     description: A coil of hemp rope.
@@ -52,11 +58,31 @@ items:
     description: Dried meat and hard bread.
     weight: 1
     consumable: true
+    effects: { resources: { health: 6 } }
 
 resources:
   health: { name: Health, min: 0, max: 24 }
+
+combat:
+  hp_resource: health
+  attack_ability: combat
+  player_defense: 14
+  damage_per_degree: 0
+  flee: { ability: evasion, difficulty: 14 }
+
+enemies:
+  cave_imp:
+    name: Cave Imp
+    description: It bares its teeth in the dark.
+    hp: 6
+    attack: { ability: combat, level: 0 }
+    defense: 14
+    damage: 6
+    actions:
+      flee: true
 
 starting_character:
   characteristics: { skill: 7, luck: 7 }
   abilities: { combat: 0 }
   resources: { health: 24 }
+  inventory: [sword, ration]

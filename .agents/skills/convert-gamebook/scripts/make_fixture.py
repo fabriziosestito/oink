@@ -2,8 +2,10 @@
 """Build a tiny synthetic gamebook PDF for the convert-gamebook self-test.
 
 The book has eight numbered sections, a rules page, one combat, one item
-pickup, one consumable, one drawn illustration, and two endings. All text
-is original. Needs pymupdf.
+pickup, one consumable, one drawn illustration, and two endings. The hero
+starts with a sword and a ration. The converted bundle ends three ways: the
+win at the pass, the gate death, and the combat defeat. All text is
+original. Needs pymupdf.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ RULES = [
     "Combat: each round roll 2d6 and add Skill over the enemy attack number.",
     "A hit deals 2 damage to the enemy. A wound costs 6 Health.",
     "Health 0 means death. Eating a ration restores 6 Health.",
+    "You carry a sword and a ration.",
 ]
 
 SECTIONS = [
@@ -47,6 +50,7 @@ SECTIONS = [
         "Each round, roll 2d6 and add Skill over 14.",
         "A hit deals 2 damage. A wound costs 6 Health.",
         "If the imp dies, turn to 6.",
+        "If the imp kills you, your quest ends here.",
         "To flee to the ridge, turn to 4.",
     ]),
     (4, [

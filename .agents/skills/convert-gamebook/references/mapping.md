@@ -39,7 +39,11 @@ Build one entry per numbered section in the workdir:
         {"kind": "check", "ability": "combat", "difficulty": 12,
          "success": "56", "failure": "78"},
         {"kind": "combat", "enemy": "Cave Imp", "skill": 6, "health": 6,
-         "win": "56", "escape": "4"}
+         "damage": 2, "win": "56", "lose": "death", "escape": "4",
+         "on_hit": ["poisoned"],
+         "mid_fight": [{"kind": "player_damage", "threshold": 2,
+                        "continue_only": false, "target": "40"}],
+         "bribe": {"ability": "bargain", "difficulty": 11, "price": "10 gold"}}
       ],
       "image": "img-p0004-x12.png",
       "ending": null
@@ -51,6 +55,17 @@ Build one entry per numbered section in the workdir:
 
 `ending` is `win`, `death`, or null. Keep prose verbatim. Record every
 choice the book offers, including escape and retry routes.
+
+The combat record maps to one enemy definition plus a fight knot: `skill` is
+the book's enemy attack number, which becomes the enemy `defense`, the number
+the player attack must beat; `health` the enemy hit points; `escape` the flee
+target. An enemy skill or attack bonus the book also gives goes to
+`attack: { ability, level }`, never to `skill`. `damage` is the wound the
+enemy deals, `lose` the defeat target or `death` for the book's generic death
+ending, `on_hit` the conditions an enemy hit applies, and `bribe` the
+talk-or-pay option with its ability, difficulty, and price. Infer a fact the
+fight paragraph omits from the book's general rules page, and record the
+inference.
 
 ## Ink structure
 
@@ -123,6 +138,11 @@ EXTERNAL level()
 EXTERNAL level_up_ready()
 EXTERNAL level_up()
 EXTERNAL cast_spell(id)
+EXTERNAL start_combat(enemy)
+EXTERNAL add_combat_trigger(name, kind, threshold, continue_only)
+EXTERNAL combat_outcome()
+EXTERNAL combat_trigger()
+EXTERNAL enemy_hp()
 ```
 
 Declare only the ones the story uses. String arguments are Ink strings.
@@ -145,65 +165,225 @@ Put `# dice: overlay` on combat scenes and key check scenes.
 
 ## Combat
 
-The engine has no combat system. Express each fight as a loop of scenes
-that spend a health-like resource. Enemy health lives in an Ink variable.
-One shared variable per enemy is enough when fights never overlap.
+Every book fight becomes one engine fight. The story opens the fight in a
+knot tagged `# mode: combat`, the engine runs the rounds through its own
+action menu, and the story resumes at the placeholder choice with the
+outcome. The declarations need an opening divert, or the story ends before
+the first scene:
 
 ```ink
-VAR imp_hp = 6
-VAR outcome = ""
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+-> section_3
 
 === section_3 ===
+# mode: combat
 # dice: overlay
 A cave imp blocks the tunnel.
+~ start_combat("cave_imp")
 + [Fight]
-    -> combat_imp
-+ [Flee to the ridge]
-    -> section_4
-
-=== combat_imp ===
-# dice: overlay
-~ outcome = roll_check("combat", 14, "", 0)
-{ outcome == "success" or outcome == "critical_success":
-    ~ imp_hp = imp_hp - 2
-    { imp_hp <= 0:
-        The imp falls. The tunnel opens. -> section_6
+    { combat_outcome() == "won":
+        -> section_6
     - else:
-        The imp reels, still standing. -> combat_imp
-    }
-- else:
-    { spend_resource("health", 6):
-        { resource("health") <= 0:
-            -> death_imp
+        { combat_outcome() == "lost":
+            Your quest ends here. -> END
         - else:
-            The imp claws you. -> combat_imp
+            -> section_4
         }
-    - else:
-        -> death_imp
     }
-}
-
-=== death_imp ===
-The imp's claws find your heart. -> END
 ```
 
 Rules for the recipe:
 
-- Set the check difficulty from the enemy attack number. With a `bonus:
-  direct` skill characteristic, the score is dice plus skill, so pick a
-  difficulty that makes the fight contested. A difficulty at or below the
-  skill plus the minimum dice roll can never fail.
-- Damage per hit: the book's fixed wound value, or 2 when the book compares
-  attack strengths. Use `check_degrees()` for degree-based damage only when
-  the profile defines degrees.
-- `spend_resource` is all-or-nothing above the minimum. A payment that lands
-  exactly on the minimum succeeds, so check `resource("health") <= 0` after
-  every payment and divert to death.
-- Reset the enemy variable before each fight when the same enemy can appear
-  again. Use one variable per enemy otherwise.
-- Keep escape choices where the book offers them.
-- Call `end_scene()` on a round boundary only when timed conditions must
-  advance during the fight.
+- The placeholder must be the first visible choice of the knot, and the knot
+  should hold no other choice. The engine takes choice index 0 when the fight
+  ends and does not check the count, so any visible choice written before the
+  placeholder, including one a sticky choice left behind on a revisit, is
+  taken instead of the outcome branch.
+- Use a sticky `+` placeholder when the story can revisit the fight knot. A
+  once-only `*` choice is consumed by the first fight, so the next visit
+  reaches the end of the knot with nothing to pick and fails at runtime
+  ("ran out of content").
+- The engine runs every round through its own menu. The story never rolls a
+  fight round, tracks enemy hit points, or spends health by hand.
+- `start_combat` builds a fresh fight from the enemy definition on every
+  call, so a repeated fight needs no state reset.
+- A lost fight does not end the story. The story decides what defeat means,
+  and death is one `-> END` branch among the possibilities.
+- Branch on `combat_outcome()`: `won`, `lost`, `fled`, or `bribed`.
+  `enemy_hp()` reads the hit points left of the running or the last fight.
+- bladeink needs nested conditionals for three or more outcomes.
+
+All four outcomes, one level deeper for each check:
+
+```ink
++ [Fight]
+    { combat_outcome() == "won":
+        -> section_6
+    - else:
+        { combat_outcome() == "lost":
+            -> section_9
+        - else:
+            { combat_outcome() == "fled":
+                -> section_4
+            - else:
+                -> section_7
+            }
+        }
+    }
+```
+
+### Enemies
+
+One rulebook enemy definition per book fight. Read the fight paragraph, and
+the book's general combat rules when the paragraph repeats no numbers:
+
+| Book fact | Enemy field |
+| --- | --- |
+| Enemy health or stamina | `hp` |
+| Enemy attack number (the difficulty the player attack must meet) | `defense` |
+| Enemy skill or attack bonus | `attack: { ability, level }` |
+| Wound value the enemy deals | `damage` |
+| Escape route the fight offers | `actions.flee: true`, plus `combat.flee` |
+| Talk, bribe, or pay option | `actions.bribe: { ability, difficulty }` |
+| Effect of an enemy hit (fear, poison) | `on_hit` conditions |
+
+The enemy sheet carries the rulebook characteristic defaults, and the enemy
+attack ability sits at the `level` you give it. For a book that compares
+attack strengths, put the enemy attack contribution near the player's and
+set `player_defense` near the enemy `defense`, so both sides hit at similar
+odds.
+
+For an under dice profile, the check adds the difficulty to the fighter's own
+score instead of rolling over a target. `defense` therefore adds to the
+player's score, and a larger number makes the player attack easier. Set it so
+the total matches the book's hit threshold.
+
+The bribe action is one ability check. The engine spends nothing and does not
+gate the menu entry on what the hero carries. When the book sets a price,
+apply `spend_resource` or `remove_item` in the `bribed` branch, and guard
+that branch when the book requires means to pay. Report that the action
+itself is not affordability-gated. A successful bribe logs `The <enemy> takes
+your coin.` and a failed one logs `The <enemy> waves you off.`, whatever the
+book's price. Those lines are narrative: the engine has spent nothing, so the
+story branch is the only place the price is paid.
+
+### The combat block
+
+| Field | Value |
+| --- | --- |
+| `hp_resource` | the health-like resource |
+| `attack_ability` | the mapped combat ability |
+| `player_defense` | the difficulty of the enemy attack |
+| `damage_per_degree` | damage scaling, see below |
+| `flee` | the ability and difficulty of the book's escape rule |
+
+One round is one action and one enemy answer. The enemy attacks after every
+action that leaves it standing: a used item, a cast or fizzled spell, and a
+failed flee or bribe all draw its attack. Only an action that ends the fight
+skips the answer.
+
+`damage_per_degree` follows the book. Set it to 0 for fixed-damage combat,
+the common gamebook case, so a hit deals exactly the book's wound value. Use
+a positive value only when the book scales damage with the roll margin, or
+when the user approves a degree-damage approximation. Report the choice. The
+engine default is 1, so a block that omits the field gives degree-scaled
+damage without any warning; write the field explicitly.
+
+For an under dice profile, `player_defense` adds to the enemy target number.
+
+### One-sided book combat
+
+Many books roll for the player only. The engine always rolls an enemy answer.
+Mirror the player's numbers onto the enemy and report the two-sided fight as
+an approximation.
+
+### Damage and items
+
+Player weapon damage is the largest `effects.damage` of the carried items.
+Unarmed is zero damage. Without a weapon a hit deals only the degrees times
+`damage_per_degree`, so an unarmed fixed-damage fight deals no damage at all.
+Give the hero a weapon item when the book assumes one, and report the item as
+a conversion addition.
+
+Combat item use is for consumables only, because a non-consumable would apply
+its effects on every round. Spells go through the special action, and a spell
+delivers its `effects` only when its check lands.
+
+### Fights inside a section
+
+A fight knot keeps exactly one choice. A book escape route inside a fight
+section becomes the flee action, not a choice before the fight, and the
+`fled` branch diverts to the book's escape target. Route an option that skips
+the fight entirely around the fight knot from the section before it, or map it
+to an enemy action.
+
+### Mid-fight events
+
+Some book fights change before they end: a bite poisons the hero, or the
+fight has a round limit. Record the event in `mid_fight`, and turn it into a
+trigger. Register the trigger before `start_combat`, and the engine ends the
+fight when it holds. The outcome is `interrupted`, and `combat_trigger()`
+names the trigger that fired.
+
+```ink
+EXTERNAL start_combat(enemy)
+EXTERNAL add_combat_trigger(name, kind, threshold, continue_only)
+EXTERNAL combat_outcome()
+EXTERNAL combat_trigger()
+-> section_12
+
+=== section_12 ===
+# mode: combat
+The snake's bite burns.
+~ add_combat_trigger("veleno", "player_damage", 2, 0)
+~ add_combat_trigger("quattro_scontri", "rounds", 4, 1)
+~ start_combat("snake")
++ [Fight]
+    { combat_outcome() == "interrupted":
+        { combat_trigger() == "veleno":
+            -> section_40
+        - else:
+            -> section_41
+        }
+    - else:
+        { combat_outcome() == "won":
+            -> section_6
+        - else:
+            -> section_9
+        }
+    }
+```
+
+| Book wording | Kind | Threshold | `continue_only` |
+| --- | --- | --- | --- |
+| If you lose N or more health, turn to X | `player_damage` | N | `0` |
+| If you kill it within N rounds, turn to X | `rounds` | N | `1` |
+| When the enemy is down to N health, turn to X | `enemy_hp` | N | `0` |
+| At N health or less, turn to X | `player_hp` | N | `0` |
+
+Rules for the trigger recipe:
+
+- The threshold is a nonnegative integer. The name is a non-blank string, and
+  the branch compares it with `combat_trigger()`.
+- `continue_only` is `1` or `0`. A `0` trigger checks before the win test, so
+  it also interrupts the round that kills the enemy. A `1` trigger checks
+  after the win and loss tests, so it fires only while the fight still runs.
+  A "kill it within N rounds" rule uses `1`: the kill gives `won`, and the
+  trigger ends the fight only when the rounds run out first.
+- The player death checks first, so a fatal round ends `lost` even when a
+  trigger also holds.
+- A successful flee or bribe ends the fight before any trigger check.
+- The triggers apply to the next `start_combat`, and that call empties the
+  list. Register them in the fight knot, not in the section before it.
+- `combat_trigger()` is empty before the first interrupt and while a later
+  fight runs. Branch on the name inside the placeholder body, never on a
+  choice condition of the fight knot.
+
+### Timed conditions
+
+Combat rounds do not call `end_scene()`. Timed conditions advance only at
+story scene boundaries. Report a book that ticks an effect per round.
 
 ## Inventory
 
@@ -214,11 +394,13 @@ Rules for the recipe:
 | Eat, drink, apply | `use_item(id)` for a consumable |
 | Gate on ownership | `has_item(id)` guard |
 | Item bonus | `modifiers` on the rulebook item |
+| Weapon damage | `effects.damage` on the item; the largest carried value wins |
 | Item picture | `image: art/<file>` on the rulebook item |
 
 Every item id needs a rulebook definition. Add missing items through the
 approved diff. The engine has no equipment slots and no carrying limit.
-Report both as approximations when the book enforces them.
+Report both as approximations when the book enforces them. Combat use takes
+consumables only, the same as `use_item` in the story.
 
 ## Character creation
 
@@ -284,7 +466,11 @@ as a choice, so use `_italic_` there. Keep every other character verbatim.
 | --- | --- |
 | Equipment slots, carrying limit | item tags and modifiers; report the limit as unenforced |
 | World flags, counters | Ink variables |
-| Simultaneous combats | one loop per enemy, sequential; report |
+| Simultaneous combats | one engine fight at a time, sequential; report |
+| One-sided book combat | the engine rolls an enemy answer each round; report |
+| Per-round timed effects | conditions tick at scene boundaries only; report |
+| Degree-scaled damage | the engine adds degrees times `damage_per_degree`; set 0 for fixed-damage books; report any deviation |
+| Bribe price | the engine action is a check only; the story branch applies the payment; report |
 | Random starting stats | fixed values or a check roll; report |
 | Book dice differ from the ruleset | keep the user's profile; report |
 | Map geometry | label and markers only; report |

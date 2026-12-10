@@ -2,14 +2,39 @@
   "walks": [
     { "name": "load", "choices": null },
     { "name": "cave-item", "seed": 1, "choices": [1],
-      "expect": ["item added: rope"] },
-    { "name": "combat-win", "choices": [1, 1, 1],
-      "expect": ["item added: rope"],
-      "search": { "expect": "The imp falls", "seeds": 80 } },
-    { "name": "combat-lose", "choices": [1, 1, 1], "expect_end": true,
-      "search": { "expect": "The imp's claws", "seeds": 200 } },
+      "expect": ["Added to inventory: Rope"] },
+    { "name": "combat-win",
+      "choices": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "expect": [
+        "[combat] You 24/24 (Combat +0) vs Cave Imp 6/6 (Combat +0)",
+        "1. attack", "2. use item", "3. special",
+        "You hit the Cave Imp for 2."
+      ],
+      "search": { "expect": "The last gate bars the pass", "seeds": 80 } },
+    { "name": "combat-lose",
+      "choices": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "expect_end": true,
+      "expect": [
+        "[combat] You 24/24 (Combat +0) vs Cave Imp 6/6 (Combat +0)",
+        "The Cave Imp hits you for 6."
+      ],
+      "forbid": ["The last gate bars the pass"],
+      "search": { "expect": "quest ends here", "seeds": 200 } },
+    { "name": "combat-flee", "choices": [1, 1, 4],
+      "expect": [
+        "[combat] You 24/24 (Combat +0) vs Cave Imp 6/6 (Combat +0)",
+        "1. attack", "2. use item", "3. special", "4. flee",
+        "The ridge opens over a wide valley"
+      ],
+      "search": { "expect": "You slip away.", "seeds": 80 } },
+    { "name": "combat-item", "seed": 1, "choices": [1, 1, 2, 1],
+      "expect": [
+        "[combat] You 24/24 (Combat +0) vs Cave Imp 6/6 (Combat +0)",
+        "1. attack", "2. use item", "3. special",
+        "1. Ration", "You use the Ration."
+      ] },
     { "name": "ridge-rest", "seed": 1, "choices": [2, 2],
-      "expect": ["item added: ration", "You recover 6 Health"] },
+      "expect": ["Added to inventory: Ration", "You recover 6 Health"] },
     { "name": "gate-win", "choices": [2, 1], "expect_end": true,
       "search": { "expect": "The gate yields", "seeds": 40 } },
     { "name": "gate-lose", "choices": [2, 1], "expect_end": true,
