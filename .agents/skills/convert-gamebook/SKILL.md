@@ -1,6 +1,6 @@
 ---
 name: convert-gamebook
-version: 1.0.0
+version: 1.1.0
 description: |
   Convert an existing gamebook (PDF, EPUB, HTML, or text) into a playable
   oink bundle: story.ink scenes, rulebook.yaml rules, config.yaml ui, and
@@ -8,7 +8,7 @@ description: |
   gamebook, librogame, Fighting Fantasy or Lone Wolf style book, or any
   numbered-section interactive book into oink. The skill asks for the source
   path and the ruleset files, generates a ruleset when none exists, maps
-  combats to scenes with resource costs, extracts pictures into the bundle
+  combats to the engine fight loop, extracts pictures into the bundle
   art folder, and playtests the result with the oink CLI.
 ---
 
@@ -97,21 +97,28 @@ explicit links you find. Report the lower confidence in the final report.
 ## Phase 4: map the rules and approve the diff
 
 Read the book's rules and character creation text. Propose a mapping table:
-book stat to rulebook id, book test to check call, book combat to the combat
-recipe. Propose a rulebook diff for missing definitions: book items, a
-health-like resource when absent, conditions, and difficulties.
+book stat to rulebook id, book test to check call, book combat to an enemy
+definition plus a fight knot, book mid-fight event to a combat trigger.
+Propose a rulebook diff for missing
+definitions: book items, a health-like resource when absent, conditions,
+difficulties, the `combat` block, and one enemy per book fight. Take the
+combat values from the book, and set `damage_per_degree: 0` for fixed-damage
+combat.
 
 Show the table and the diff to the user. Apply only approved additions.
 Keep the user's dice profiles unless the user approves a change. Add the
-health resource to a bar in the ui block so the player sees it.
+health resource to a bar in the ui block so the player sees it. After the
+approved additions, re-run the scratch load check from Phase 1 on the updated
+files: combat validation only runs when a rulebook holds enemies.
 
 ## Phase 5: generate the bundle
 
 Write the four parts. Follow every recipe in `references/mapping.md`.
 
 - `story.ink`: one knot per section, choices with diverts, guards for book
-  conditions, EXTERNAL declarations for every function used, combat loops,
-  inventory calls, and `-> END` for endings.
+  conditions, EXTERNAL declarations for every function used, fight knots with
+  `start_combat`, `combat_outcome`, and one trigger branch per mid-fight
+  event, inventory calls, and `-> END` for endings.
 - `config.yaml`: the user's ui block, the book title, speakers for dialog
   scenes, and the health resource on a bar.
 - `rulebook.yaml`: the user's file plus approved additions.
@@ -134,6 +141,43 @@ The driver runs `oink run BUNDLE --seed N --choices ... --plain` per walk.
 It asserts exit 0, empty stderr, expected text, and the ending line when the
 walk must end. It also audits the story: every divert target exists, every
 knot is reachable, and every converted section has a knot.
+
+Combat walks follow the engine's own menu:
+
+- During a fight each `--choices` pick resolves one engine action menu pick.
+  The placeholder choice consumes no pick. The item and special actions take
+  a second pick, described below.
+- The menu numbers are 1 attack, 2 use item, 3 special, then 4 flee and
+  5 bribe when the enemy allows them. The numbers shift when the enemy
+  offers fewer actions. The transcript prints the menu before each prompt.
+- An item or spell pick opens a numbered list of its own: consumables for
+  the item list, the rulebook spells for the special list. Both lists are
+  sorted by id, not by rulebook or inventory order. A rejected cast keeps
+  the list open and spends the pick, not the round. A number past the end
+  of a list ends the run with an error.
+- Round counts change with the seed. Pad the attack picks, and make every
+  pick after the fight ends either intentional or unreachable.
+- Write one win and one lose walk per fight. Add a flee or bribe walk when
+  the book offers it, and an item or spell walk when the conversion uses
+  one.
+- A fight with a mid-fight event needs one walk per trigger route. A round
+  gate fires on a fixed round, so its walk is stable: pad the attack picks to
+  the gate and pin the branch prose. A damage trigger fires on the first hit
+  that crosses the threshold, so pin the scene after it. Branch text is the
+  evidence; the engine does not print the outcome word.
+- Pin expectations to verbatim book prose or engine log lines, never to
+  invented prose. Give every combat walk engine markers: the whole `[combat]`
+  status line with both names and both maxima, a round-log line such as
+  `You hit the <enemy> for N.` or `The <enemy> hits you for N.`, and the
+  numbered menu lines. The driver matches substrings, so these markers are
+  necessary evidence, not proof: a story that never calls `start_combat`
+  cannot produce them by following this recipe, and only a story written to
+  imitate the engine could. Use `forbid` to block the route the walk must
+  not take.
+- A conditional fight instruction ("If the imp kills you, ...") belongs in
+  the outcome branches and nowhere else, the way a "turn to N" line becomes
+  a choice. The book's death prose in the `lost` branch gives the lose walk a
+  stable sentence to pin, without letting opening narration satisfy it.
 
 Fix the bundle and rerun until every walk and the audit pass. Do not weaken
 an assertion to make a walk pass. Fix the story instead.
@@ -173,6 +217,7 @@ Every walk and the audit must pass. Then run `make test` and `make lint`.
 
 - Do not summarize or rewrite book prose.
 - Do not invent rulebook definitions without approval.
-- Do not add a combat engine, a new crate, or a new playtest engine tool.
+- Do not change the combat engine, add a new crate, or add a new playtest
+  engine tool.
 - Do not run the conversion against the demo bundle.
 - Do not commit the venv, the workdir, or converted copyrighted text.

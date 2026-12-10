@@ -241,6 +241,61 @@ starting_character:
 For an under profile, the difficulty adds to the target. A positive
 difficulty makes the test easier. A negative difficulty makes it harder.
 
+## Combat definitions
+
+The templates carry no combat block. A rulebook with enemies needs one, and
+the values come from the book, so Phase 4 of the conversion proposes the
+block through the approved diff. These blocks are the starting points:
+
+`2d6 over`:
+
+```yaml
+combat:
+  hp_resource: health
+  attack_ability: combat
+  player_defense: 12
+  damage_per_degree: 0
+  flee: { ability: evasion, difficulty: 8 }
+```
+
+`d20 over`:
+
+```yaml
+combat:
+  hp_resource: health
+  attack_ability: combat
+  player_defense: 15
+  damage_per_degree: 0
+  flee: { ability: stealth, difficulty: 10 }
+```
+
+`d% under`:
+
+```yaml
+combat:
+  hp_resource: health
+  attack_ability: combat
+  player_defense: 10
+  damage_per_degree: 0
+  flee: { ability: combat, difficulty: 10 }
+```
+
+Notes:
+
+- Phase 4 tunes these values from the book before the user approves the
+  diff: `player_defense` near the enemy defense for a symmetric contest,
+  `damage_per_degree` 0 for fixed-damage books, and the flee ability from
+  the book's escape rule.
+- Enemies come from the book, one definition per fight. A rulebook with
+  enemies needs the three required combat fields, or it fails to load.
+  `damage_per_degree` is not one of those three and defaults to 1, so a block
+  that omits it scales every hit with the attack roll; write it explicitly.
+- For an under profile, `player_defense` adds to the enemy's target number.
+- Naming presets: rename `combat.hp_resource` together with the health id.
+- After generation, the mapping phase adds the book's items, the combat
+  block, and the enemies through the approved diff. Re-run the scratch load
+  check from SKILL.md Phase 1 on the updated files.
+
 ## After generation
 
 Validate both files with the scratch-bundle load check from SKILL.md

@@ -19,6 +19,8 @@ Walk file schema:
 }
 
 choices null runs with empty stdin: a load check. search overrides seed.
+During a fight, scripted picks resolve the engine action menu, and the
+placeholder choice consumes no pick.
 """
 from __future__ import annotations
 
