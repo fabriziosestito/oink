@@ -148,7 +148,7 @@ oink/
 │   ├── assets/dice/     # the dice face photos both players embed
 │   ├── 3ds/             # the Nintendo 3DS/2DS player: homebrew, own workspace
 │   │   ├── Cargo.toml   # own workspace, Apache-2.0, ctru-rs from git
-│   │   ├── romfs/       # the built-in game pack, the game, dice, and logo .t3x
+│   │   ├── romfs/       # the built-in game pack, the art, dice, and logo .t3x
 │   │   ├── c/           # vendored lodepng and the citro3d texture helpers
 │   │   └── src/         # main (play loop), story, c2d (bindings),
 │   │                    # images (runtime PNG), dice (tex3ds faces), saves
