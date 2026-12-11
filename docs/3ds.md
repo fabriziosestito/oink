@@ -70,15 +70,18 @@ make 3ds-art
 make 3ds-logo
 ```
 
-The demo archive packs without its pictures, because the console loads them
-from the romfs textures; the startup parses the story alone:
+The built-in game packs without its pictures, because the console loads them
+from the romfs textures; the startup parses the story alone. One build is one
+game: `make 3ds-game` packs the game of your choice into the player romfs,
+story and art together, and the library lists it first:
 
 ```sh
-make 3ds-demo
+make 3ds-demo                       # the demo as the built-in game
+make 3ds-game GAME=path/to/bundle   # your game as the built-in game
 ```
 
-A game you pack yourself keeps its pictures inside the archive, as every
-device player expects.
+The built-in game keys its saves by the fingerprint of its story, so two
+builds never share save slots.
 
 ## Copy the player to the console
 
@@ -94,28 +97,48 @@ the same `.3dsx` file on the computer.
 
 ## Add a game
 
+The player boots into the library: the built-in game first, then every
+`.oink` archive in `<card>/3ds/oink/`, by file name. Tap a title to open it.
+
 Pack a bundle into one `.oink` archive on the computer:
 
 ```sh
 cargo run -p oink-cli -- pack path/to/game -o my-game.oink
 ```
 
-Copy the archive to `<card>/3ds/oink/`. Start oink and choose the game in the
-Library. Each game keeps its own saves. The demo is built into the player.
+Copy the archive to `<card>/3ds/oink/`. Each game keeps its own saves.
+
+A game loads faster without the pictures inside the archive. Pack it with
+`--no-images` and convert its pictures beside the archive instead:
+
+```sh
+cargo run -p oink-cli -- pack path/to/game --no-images -o my-game.oink
+sh players/3ds/scripts/art.sh path/to/game <card>/3ds/oink/my-game/art
+```
+
+The folder must sit under the name of the archive without the `.oink`
+suffix, and it must be named `art`. The console then imports every picture
+as a texture, with no PNG decode on the way. A game packed the plain way
+still works: the player decodes its pictures at runtime.
 
 ## Controls
 
 Hold the console with the hinge on the right, like a book with the spine on
 the right. The reading page (top screen) shows the prose, the check records,
 the notices, the pictures, and every description. The touch page (bottom
-screen) shows the story choices. The startup shows the mascot with "powered
-by oink" while the story loads, for at least three seconds.
+screen) shows the library and the story choices. The startup shows the mascot
+with "powered by oink" for three seconds, then the library. A game opens
+behind the same splash, which holds for a moment while the archive loads.
 
+- Tap a title in the library to open it.
+- Press SELECT in game to open the library. SELECT there returns to the
+  open game.
 - Tap a numbered choice to take it.
-- Press L or R to cycle the views: Text, Sheet, Map, Inventory, Log, Saves,
-  and Library. New models also use ZL and ZR.
+- Press L or R to cycle the views: Text, Sheet, Map, Inventory, Log, and
+  Saves. New models also use ZL and ZR.
 - Tap an item in the Inventory to open its page on the reading page.
-- Tap a slot in the Saves panel to save. A filled slot offers Load.
+- Tap a slot in the Saves panel to save. A filled slot offers Load, and
+  the autosave offers Load autosave.
 - A scene with a picture adds Show picture to the touch page. Back to
   text returns to the prose.
 - A scene tagged `# dice: overlay` shows its checks as the dice overlay, with
@@ -136,6 +159,7 @@ same snapshot format as the terminal player and the Kobo player.
 - A panel longer than one page pages with the touch entries in the Inventory
   and Saves. The Sheet, the Map, and the Log have no touch interaction, so
   their overflows wait for physical paging.
-- The demo art ships as romfs textures. The pictures of the games from the SD
-  card decode at runtime with lodepng. A picture that does not decode stays
-  off the page.
+- The built-in game ships its pictures as romfs textures, and a game from
+  the card can ship a converted `art` folder beside its archive. A game
+  packed the plain way decodes its PNGs at runtime; a picture that does not
+  decode stays off the page.

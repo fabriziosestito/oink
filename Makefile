@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean m5paper kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-demo 3ds-dice 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy docs docs-build docs-serve
+.PHONY: all build run test check fmt lint clean m5paper kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy docs docs-build docs-serve
 
 all: build
 
@@ -76,10 +76,11 @@ kobo-install: kobo-demo
 # target ships no prebuilt std, so cargo-3ds compiles it with -Z build-std).
 # Install devkitPro and set DEVKITPRO and DEVKITARM before you build. See
 # https://devkitpro.org/wiki/Getting_Started and players/3ds/README.md.
-#   make 3ds                  build the debug .3dsx
 #   make 3ds                  build the .3dsx
 #   make 3ds-release          build the release .3dsx
-#   make 3ds-demo             pack the demo story into the romfs
+#   make 3ds-game [GAME=dir]  pack a game (the demo by default) into the
+#                             player romfs, with its art
+#   make 3ds-demo             pack the demo story into the player romfs
 #   make 3ds-art              convert the demo art to romfs textures
 #   make 3ds-logo             convert the mascot logo to a romfs texture
 #   make 3ds-dice             convert the dice photos to tex3ds textures
@@ -88,15 +89,26 @@ kobo-install: kobo-demo
 #   make 3ds-test             compile the tests (run needs 3dslink)
 #   make 3ds-copy SD=<mount>  copy the .3dsx and .smdh to an SD card
 
+# The game a build embeds as its built-in title. One build is one game:
+# this is the whole game choice of the build, and the player lists it
+# first in the library.
+GAME ?= examples/high-pass
+
 3ds:
 	cd players/3ds && cargo 3ds build $(ARGS)
 	sh players/3ds/scripts/pack3ds.sh debug
 
-# Packs the demo story into the romfs archive the player embeds. The demo
-# art ships as romfs textures (`make 3ds-art`), so the archive travels
-# without the pictures the console would parse for nothing at every start.
+# Packs one game into the player romfs and converts its pictures. The
+# archive travels without the pictures (the console would parse them for
+# nothing at every start), and the art script turns them into romfs
+# textures beside the story.
+3ds-game:
+	cargo run -p oink-cli -- pack $(GAME) --no-images -o players/3ds/romfs/game.oink
+	sh players/3ds/scripts/art.sh $(GAME) players/3ds/romfs/art
+
+# The demo game as the built-in story.
 3ds-demo:
-	cargo run -p oink-cli -- pack examples/high-pass --no-images -o players/3ds/romfs/high-pass.oink
+	$(MAKE) 3ds-game GAME=examples/high-pass
 
 # Converts the demo art to tex3ds textures, which the player imports whole
 # instead of decoding PNGs on the console. tex3ds ships with devkitPro and

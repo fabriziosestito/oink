@@ -5,8 +5,16 @@
 //! read, so the three players show the same tags, the same checks, and the
 //! same choices. This module keeps the page state plain: the prose as text
 //! blocks, the choices as text, and the picture name when the scene has
-//! one. Pictures stay undecoded until M2; the reading page shows their
-//! placeholder.
+//! one.
+//!
+//! The pictures of a game can travel in two ways. A game packed the plain
+//! way carries their bytes inside the archive, and the player decodes the
+//! PNGs at runtime. A game packed with `--no-images` carries none, and a
+//! folder named `art` beside the archive holds the converted tex3ds
+//! textures with an `index.txt` that names them. [`Story::load_art_dir`]
+//! reads that index, so the game knows what its folder carries without
+//! walking the file system, and [`Story::has_picture`] joins the two
+//! sources.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -41,28 +49,13 @@ pub struct Story {
     /// The active map of the fixed map panel. It stays until a scene names
     /// another one.
     pub active_map: Option<String>,
-    /// The pictures the romfs carries as textures, by bundle-relative
-    /// path: the demo art converted at build time (`make 3ds-art`)
-    /// leaves a plain index beside the textures, so the game knows what
-    /// exists without walking the romfs. The demo archive travels
-    /// without pictures; a game from the SD card brings its own instead,
-    /// and the two sources join in [`Story::has_picture`].
-    pub romfs_art: BTreeSet<String>,
-}
-
-/// The pictures the romfs carries as textures, from the index the demo
-/// conversion (`make 3ds-art`) leaves beside the textures. Empty when the
-/// index is absent, the ordinary case of a game from the SD card.
-fn romfs_art() -> BTreeSet<String> {
-    std::fs::read_to_string("romfs:/art/index.txt")
-        .map(|text| {
-            text.lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    /// The root that holds the `art` folder of the game: `romfs:` for the
+    /// built-in game, `sdmc:/3ds/oink/<game>` for a game from the card.
+    pub art_root: String,
+    /// The pictures the game carries as converted textures, by
+    /// bundle-relative path, read from `<art_root>/art/index.txt`. Empty
+    /// when the game keeps its pictures inside the archive.
+    pub art_names: BTreeSet<String>,
 }
 
 impl Story {
@@ -98,7 +91,8 @@ impl Story {
             log: Log::new(oink_ui::LOG_ENTRIES),
             dice_queue: std::collections::VecDeque::new(),
             active_map: None,
-            romfs_art: romfs_art(),
+            art_root: String::new(),
+            art_names: BTreeSet::new(),
         };
         let event = story
             .engine
@@ -155,11 +149,37 @@ impl Story {
         !self.dice_queue.is_empty()
     }
 
-    /// A picture exists when the archive carries it (the games from the
-    /// SD card) or the romfs art index names it (the demo, which travels
-    /// without pictures and keeps them as romfs textures).
+    /// Read the texture index of the game from `<root>/art/index.txt`. The
+    /// root is the romfs for the built-in game and the game folder on the
+    /// card otherwise. An absent index is fine: the game keeps its
+    /// pictures inside the archive, or carries none.
+    pub fn load_art_dir(&mut self, root: &str) {
+        self.art_root = root.to_owned();
+        self.art_names = std::fs::read_to_string(format!("{root}/art/index.txt"))
+            .map(|text| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    /// The converted texture of a picture, when the game's art folder
+    /// carries one.
+    pub fn art_path(&self, name: &str) -> Option<String> {
+        if !self.art_names.contains(name) {
+            return None;
+        }
+        Some(format!("{}/art/{name}.t3x", self.art_root))
+    }
+
+    /// A picture exists when the archive carries it (a game packed the
+    /// plain way) or the art index of the game names it (a game packed
+    /// with `--no-images`).
     pub fn has_picture(&self, name: &str) -> bool {
-        self.images.contains_key(name) || self.romfs_art.contains(name)
+        self.images.contains_key(name) || self.art_names.contains(name)
     }
 
     /// The scene picture, when the mode names one the game carries.

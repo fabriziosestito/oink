@@ -1,11 +1,14 @@
 //! oink for 3DS: gamebook bundles in book mode on the Nintendo 3DS.
 //!
-//! The player reads one `.oink` archive from its romfs (the demo, packed by
-//! `make 3ds-demo`), builds the engine through `oink-bundle`, and plays the
-//! story. The reading page shows the prose and the descriptions; the touch
-//! page shows the story choices, the paging entries, and the picture entry.
-//! The shoulder buttons cycle the views: the scene, then the menus (their
-//! real panels arrive in M2).
+//! The player boots into the game library, like the Kobo player: the
+//! built-in game from the romfs first, then every `.oink` archive on the
+//! SD card (`sdmc:/3ds/oink/`). A tap opens one, behind the splash, and
+//! the story starts. SELECT returns to the library at any point.
+//!
+//! An archive builds the engine through `oink-bundle`. The reading page
+//! shows the prose and the descriptions; the touch page shows the story
+//! choices, the paging entries, and the picture entry. The shoulder
+//! buttons cycle the reading views: the scene, then the menus.
 //!
 //! The console reads correctly held with the hinge on the right, like a book
 //! with the spine on the right: the reading page (top screen) sits on the
@@ -55,6 +58,30 @@ struct GameRef {
     save_key: String,
 }
 
+/// One title in the library: the row label, the archive path, and the key
+/// of its save folder. The built-in game ships in the romfs and keys its
+/// saves by the fingerprint of its story; a game from the card keys them
+/// by the name of its archive.
+#[derive(Clone)]
+struct LibraryEntry {
+    label: String,
+    path: String,
+    save_key: String,
+}
+
+/// The archive name inside the romfs. One build is one built-in game,
+/// whatever the title: `make 3ds-demo` and `make 3ds-game` write this file.
+const BUILTIN_PATH: &str = "romfs:/game.oink";
+/// The folder of the game archives on the card.
+const SD_ROOT: &str = "sdmc:/3ds/oink";
+/// The splash hold at boot, in milliseconds: the logo covers the library
+/// scan.
+const BOOT_SPLASH_MS: u64 = 3000;
+/// The splash hold when a game opens, in milliseconds. The archive reads
+/// faster than this on the card, and a short hold keeps the logo from
+/// flashing.
+const LOAD_SPLASH_MS: u64 = 1000;
+
 // The Gray4 paper of the other players, as 32-bit RGBA.
 const PAPER: u32 = color32(0xEA, 0xE8, 0xE1, 0xFF);
 const INK: u32 = color32(0x2E, 0x2B, 0x27, 0xFF);
@@ -92,17 +119,19 @@ const RELEASE_FRAMES: u32 = 2;
 /// the panel settles under the stylus that just landed.
 const FIRE_COOLDOWN: u32 = 6;
 
-/// The views the shoulder buttons cycle: the scene first, then the menus
-/// and the library.
-const VIEWS: [&str; 7] = [
-    "Text",
-    "Sheet",
-    "Map",
-    "Inventory",
-    "Log",
-    "Saves",
-    "Library",
-];
+/// The views. The scene is the reading page; 1 to 5 are the fixed panels;
+/// the library is its own place, reached with SELECT and kept out of the
+/// shoulder rotation.
+const VIEW_SCENE: usize = 0;
+const VIEW_SHEET: usize = 1;
+const VIEW_MAP: usize = 2;
+const VIEW_INVENTORY: usize = 3;
+const VIEW_LOG: usize = 4;
+const VIEW_SAVES: usize = 5;
+const VIEW_LIBRARY: usize = 6;
+/// The views the shoulder buttons cycle.
+const STORY_VIEWS: usize = 6;
+const VIEW_TITLES: [&str; STORY_VIEWS] = ["Text", "Sheet", "Map", "Inventory", "Log", "Saves"];
 
 /// The touch entries, by action.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,8 +153,11 @@ enum Action {
     LessItems,
     NextDice,
     OpenGame(usize),
+    PreviousGames,
+    NextGames,
     SaveSlot(usize),
     LoadSlot(usize),
+    LoadAutosave,
 }
 
 /// The text helpers: one buffer for the drawn text, one scratch buffer for
@@ -381,32 +413,40 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let _romfs = ctru::services::romfs::RomFS::new().expect("the romfs does not mount");
     let rig = Rig::new();
 
-    // The splash goes up before the load, and the load happens behind it:
-    // the LCD keeps the frame until the first page of the story replaces
-    // it. The clock starts here, so the three seconds cover the load
-    // itself. The logo lives for the whole session, like the dice faces
-    // and the scene art: the GPU reads its pixels after the frame ends.
+    // The splash goes up before the library scan, and the scan happens
+    // behind it: the LCD keeps the frame until the first page replaces
+    // it. The logo lives for the whole session, like the dice faces and
+    // the scene art: the GPU reads its pixels after the frame ends.
     let splash_logo = images::load_t3x_art("romfs:/logo.t3x");
     splash(&rig, top, bottom, splash_logo.as_ref());
     let splash_start = osGetTime();
 
-    // The state: one open story, or the error that stopped it. `view` is 0
-    // for the scene and 1 to 6 for the menus and the library; `scene_image`
-    // swaps the reading page between the prose and the scene picture.
-    let opened = open_demo(&GameRef {
-        path: String::from("romfs:/high-pass.oink"),
-        save_key: String::from("demo"),
-    });
-    while osGetTime().saturating_sub(splash_start) < 3000 {
+    // The built-in game of the romfs, read for its title and its save key
+    // only: the story opens on the tap, not at boot. One build is one
+    // built-in game, so the archive keeps its fixed name.
+    let (builtin, mut library_notice) = match builtin_entry() {
+        Ok(entry) => (entry, None),
+        Err(error) => (
+            LibraryEntry {
+                label: String::from("Built-in game"),
+                path: String::from(BUILTIN_PATH),
+                save_key: String::new(),
+            },
+            Some(error),
+        ),
+    };
+    let mut library = scan_library(&builtin);
+    let mut library_page = 0usize;
+    while osGetTime().saturating_sub(splash_start) < BOOT_SPLASH_MS {
         gfx.wait_for_vblank();
     }
-    let mut load_error: Option<String> = opened.as_ref().err().cloned();
-    let mut story: Option<Story> = opened.ok();
-    let mut current = GameRef {
-        path: String::from("romfs:/high-pass.oink"),
-        save_key: String::from("demo"),
-    };
-    let mut view = 0usize;
+
+    // The state: no story until a tap opens one, and the library is the
+    // place the player starts from. `scene_image` swaps the reading page
+    // between the prose and the scene picture.
+    let mut story: Option<Story> = None;
+    let mut current: Option<GameRef> = None;
+    let mut view = VIEW_LIBRARY;
     let mut scene_image = false;
     let mut page = 0usize;
     let mut pages;
@@ -419,9 +459,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     // The picture decoding on its own thread: one name at a time, with the
     // channel reporting the decoded pixels back to the loop.
     let mut pending: Option<(String, mpsc::Receiver<Decoded>)> = None;
-    // The library entries, rebuilt when the library view lays out: the
-    // display name, the archive path, and the save key.
-    let mut library: Vec<(String, String, String)> = Vec::new();
     // The wrapped scene, cached until the story changes: the shoulder
     // cycling returns to the scene without re-wrapping the prose.
     let mut scene_lines: Option<Vec<(String, bool)>> = None;
@@ -437,13 +474,54 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut touch_cooldown = 0u32;
     let mut dirty = true;
 
-    // Wraps the lines of the current view and counts the pages. The scene
-    // view shows the prose blocks, or the load error; a menu view shows its
-    // panel. Runs after every story change and every view switch.
+    // Wraps the lines of the current view and counts the pages. The library
+    // lists the titles of its touch page; the scene shows the prose blocks;
+    // a menu shows its panel. Runs after every story change and every view
+    // switch.
     macro_rules! relayout {
         () => {
             current_lines.clear();
-            if view == 0 {
+            if view == VIEW_LIBRARY {
+                // The library page lists the titles of this touch page, so
+                // the reading page and the rows never disagree.
+                current_lines.push((String::from("Bundles"), true));
+                let start = library_page * CHOICES_PER_PAGE;
+                for (i, entry) in library
+                    .iter()
+                    .skip(start)
+                    .take(CHOICES_PER_PAGE)
+                    .enumerate()
+                {
+                    let mark = if current
+                        .as_ref()
+                        .is_some_and(|game| game.save_key == entry.save_key)
+                    {
+                        "* "
+                    } else {
+                        "  "
+                    };
+                    current_lines.push((format!("{mark}{}. {}", start + i + 1, entry.label), true));
+                }
+                if library.len() > CHOICES_PER_PAGE {
+                    current_lines.push((format!("{} titles in all", library.len()), false));
+                }
+                if let Some(notice) = library_notice.as_ref() {
+                    current_lines.push((String::new(), false));
+                    for line in wrap(&rig, &format!("Error: {notice}"), SCALE, PROSE_MAX_W) {
+                        current_lines.push((line, false));
+                    }
+                }
+                current_lines.push((String::new(), false));
+                current_lines.push((
+                    if story.is_some() {
+                        "Tap a title to play. SELECT returns to the game."
+                    } else {
+                        "Tap a title to play."
+                    }
+                    .to_owned(),
+                    false,
+                ));
+            } else if view == VIEW_SCENE {
                 if let Some(cached) = scene_lines.as_ref() {
                     current_lines.clone_from(cached);
                 } else {
@@ -456,26 +534,26 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                 current_lines.push((line, false));
                             }
                         }
-                    } else if let Some(error) = load_error.as_ref() {
-                        for line in wrap(&rig, error, SCALE, PROSE_MAX_W) {
-                            current_lines.push((line, false));
-                        }
+                    } else {
+                        current_lines.push((String::from("Choose a game in the library."), true));
+                        current_lines.push((String::new(), false));
+                        current_lines.push((String::from("Press SELECT to open it."), false));
                     }
                     scene_lines = Some(current_lines.clone());
                 }
             } else if let Some(story) = story.as_ref() {
                 let panel: Vec<(String, bool)> = match view {
-                    1 => story
+                    VIEW_SHEET => story
                         .sheet_lines()
                         .into_iter()
                         .map(|line| (line.text, line.heading))
                         .collect(),
-                    2 => story
+                    VIEW_MAP => story
                         .map_lines()
                         .into_iter()
                         .map(|line| (line.text, line.heading))
                         .collect(),
-                    4 => story
+                    VIEW_LOG => story
                         .log_lines()
                         .into_iter()
                         .map(|line| (line.text, line.heading))
@@ -483,58 +561,27 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     // The saves panel: what each slot and the autosave hold,
                     // and the last save or load error, so a failure on the
                     // card never hides behind a silent row.
-                    5 => {
+                    VIEW_SAVES => {
                         let mut lines = Vec::new();
                         if let Some(error) = saves_error.as_ref() {
                             lines.push((format!("Error: {error}"), true));
                             lines.push((String::new(), false));
                         }
-                        for slot in 0..saves::SLOTS {
-                            let label =
-                                saves::slot_info(&saves::slot_path(&current.save_key, slot))
-                                    .unwrap_or_else(|| String::from("empty"));
-                            lines.push((format!("Slot {}: {}", slot + 1, label), true));
-                        }
-                        let auto = saves::slot_info(&saves::autosave_path(&current.save_key))
-                            .unwrap_or_else(|| String::from("empty"));
-                        lines.push((String::new(), false));
-                        lines.push((format!("Autosave: {auto}"), true));
-                        lines
-                    }
-                    // The library: the demo plus the game archives on the
-                    // SD card, with the open game marked.
-                    6 => {
-                        library.clear();
-                        let demo_label = story.title.clone();
-                        library.push((
-                            demo_label,
-                            String::from("romfs:/high-pass.oink"),
-                            String::from("demo"),
-                        ));
-                        if let Ok(entries) = std::fs::read_dir("sdmc:/3ds/oink") {
-                            let mut names: Vec<String> = entries
-                                .flatten()
-                                .filter_map(|entry| entry.file_name().into_string().ok())
-                                .filter(|name| name.ends_with(".oink"))
-                                .collect();
-                            names.sort();
-                            for name in names {
-                                let stem = name.trim_end_matches(".oink").to_owned();
-                                library.push((
-                                    stem.clone(),
-                                    format!("sdmc:/3ds/oink/{name}"),
-                                    stem,
-                                ));
+                        if let Some(current) = current.as_ref() {
+                            for slot in 0..saves::SLOTS {
+                                let label =
+                                    saves::slot_info(&saves::slot_path(&current.save_key, slot))
+                                        .unwrap_or_else(|| String::from("empty"));
+                                lines.push((format!("Slot {}: {}", slot + 1, label), true));
                             }
+                            let auto = saves::slot_info(&saves::autosave_path(&current.save_key))
+                                .unwrap_or_else(|| String::from("empty"));
+                            lines.push((String::new(), false));
+                            lines.push((format!("Autosave: {auto}"), true));
+                        } else {
+                            lines.push((String::from("No game is open."), false));
                         }
-                        for (label, _, key) in &library {
-                            let mark = if *key == current.save_key { "* " } else { "  " };
-                            current_lines.push((format!("{mark}{label}"), true));
-                        }
-                        if library.len() <= 1 {
-                            current_lines.push((String::from("Nessun archivio su SD."), false));
-                        }
-                        Vec::new()
+                        lines
                     }
                     _ => match &selected_item {
                         // The item page: name, description, weight, tags,
@@ -587,7 +634,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             break;
         }
 
-        // The shoulder buttons cycle the views. hidKeysDown is the press
+        // The shoulder buttons cycle the reading views. The library stays
+        // out of the rotation: SELECT opens it. hidKeysDown is the press
         // edge, so one press steps once. ZL and ZR join on New models.
         let cycle = if keys.contains(KeyPad::R) || keys.contains(KeyPad::ZR) {
             1usize
@@ -596,12 +644,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         } else {
             0usize
         };
-        if cycle != 0 {
-            view = (view + cycle) % VIEWS.len();
-            if view != 0 {
+        if cycle != 0 && view != VIEW_LIBRARY {
+            view = (view + cycle) % STORY_VIEWS;
+            if view != VIEW_SCENE {
                 scene_image = false;
             }
-            if view != 3 {
+            if view != VIEW_INVENTORY {
                 selected_item = None;
                 item_image = false;
                 item_page = 0;
@@ -609,6 +657,28 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             page = 0;
             dirty = true;
             relayout!();
+        }
+
+        // SELECT opens the library, and inside the library it returns to
+        // the open game. The boot starts here with no story open: one
+        // build carries one game, and the player chooses it.
+        if keys.contains(KeyPad::SELECT) {
+            if view == VIEW_LIBRARY {
+                if story.is_some() {
+                    view = VIEW_SCENE;
+                    page = 0;
+                    dirty = true;
+                    relayout!();
+                }
+            } else {
+                library = scan_library(&builtin);
+                library_page = 0;
+                library_notice = None;
+                page = 0;
+                view = VIEW_LIBRARY;
+                dirty = true;
+                relayout!();
+            }
         }
 
         // Native tap coordinates are 320x240, with (0, 0) meaning no touch.
@@ -683,7 +753,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
 
         // The dice overlay owns the touch while it shows: one Continua
         // per check.
-        let dice_shown = view == 0
+        let mut dice_shown = view == VIEW_SCENE
             && story
                 .as_ref()
                 .is_some_and(|story| story.dice_check().is_some());
@@ -696,10 +766,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             () => {{
                 let mut rows: Vec<(String, Action)> = Vec::new();
                 match view {
-                    0 if story.as_ref().is_some_and(|story| story.ended()) => {
+                    VIEW_SCENE if story.as_ref().is_some_and(|story| story.ended()) => {
                         rows.push(("Restart".to_owned(), Action::Restart));
                     }
-                    0 => {
+                    VIEW_SCENE => {
                         let choices = story
                             .as_ref()
                             .map(|story| story.choice_texts())
@@ -739,7 +809,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             }
                         }
                     }
-                    3 => {
+                    VIEW_INVENTORY => {
                         if let Some(id) = &selected_item {
                             // The item page: back, plus the picture entry when the
                             // item carries one.
@@ -790,22 +860,53 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     }
                     // The saves panel: three slots to save into, and the slots that
                     // already hold a save to load from.
-                    5 if story.is_some() => {
-                        for slot in 0..saves::SLOTS {
-                            rows.push((
-                                format!("Save to slot {}", slot + 1),
-                                Action::SaveSlot(slot),
-                            ));
-                        }
-                        for slot in 0..saves::SLOTS {
-                            if saves::slot_info(&saves::slot_path(&current.save_key, slot))
-                                .is_some()
-                            {
+                    VIEW_SAVES if story.is_some() => {
+                        if let Some(current) = current.as_ref() {
+                            for slot in 0..saves::SLOTS {
                                 rows.push((
-                                    format!("Load from slot {}", slot + 1),
-                                    Action::LoadSlot(slot),
+                                    format!("Save to slot {}", slot + 1),
+                                    Action::SaveSlot(slot),
                                 ));
                             }
+                            if saves::slot_info(&saves::autosave_path(&current.save_key)).is_some()
+                            {
+                                rows.push(("Load autosave".to_owned(), Action::LoadAutosave));
+                            }
+                            for slot in 0..saves::SLOTS {
+                                if saves::slot_info(&saves::slot_path(&current.save_key, slot))
+                                    .is_some()
+                                {
+                                    rows.push((
+                                        format!("Load from slot {}", slot + 1),
+                                        Action::LoadSlot(slot),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    // The library: the titles of this touch page, a way
+                    // back to the open game, and the paging entries.
+                    VIEW_LIBRARY => {
+                        if story.is_some() {
+                            rows.push(("Back to game".to_owned(), Action::CloseMenu));
+                        }
+                        if library_page > 0 {
+                            rows.push(("← Previous games".to_owned(), Action::PreviousGames));
+                        }
+                        let start = library_page * CHOICES_PER_PAGE;
+                        for (i, entry) in library
+                            .iter()
+                            .skip(start)
+                            .take(CHOICES_PER_PAGE)
+                            .enumerate()
+                        {
+                            rows.push((
+                                format!("{}. {}", start + i + 1, entry.label),
+                                Action::OpenGame(start + i),
+                            ));
+                        }
+                        if start + CHOICES_PER_PAGE < library.len() {
+                            rows.push(("More games →".to_owned(), Action::NextGames));
                         }
                     }
                     // The other menus take no touch interaction: the shoulder
@@ -816,7 +917,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 if dice_shown {
                     rows.clear();
                     rows.push(("Continue".to_owned(), Action::NextDice));
-                } else if view == 0 && scene_image {
+                } else if view == VIEW_SCENE && scene_image {
                     rows.clear();
                     rows.push(("Back to text".to_owned(), Action::BackToText));
                 }
@@ -845,6 +946,32 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 touch_cooldown = FIRE_COOLDOWN;
             }
         }
+        // The result of loading a save: the scene it lands in on success,
+        // and the reason in the Saves panel on failure.
+        macro_rules! apply_restore {
+            ($outcome:expr) => {
+                match $outcome {
+                    Ok(()) => {
+                        saves_error = None;
+                        view = VIEW_SCENE;
+                        scene_image = false;
+                        selected_item = None;
+                        item_image = false;
+                        page = 0;
+                        choice_page = 0;
+                        item_page = 0;
+                        scene_lines = None;
+                        dirty = true;
+                        relayout!();
+                    }
+                    Err(error) => {
+                        saves_error = Some(error);
+                        dirty = true;
+                        relayout!();
+                    }
+                }
+            };
+        }
         match tapped {
             Some(Action::PageForward) => {
                 page = (page + 1).min(pages - 1);
@@ -872,7 +999,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
                 if advanced {
                     // The autosave on every scene change, best effort.
-                    if let Some(story) = story.as_ref() {
+                    if let (Some(story), Some(current)) = (story.as_ref(), current.as_ref()) {
                         if let Ok(engine) = story.engine.snapshot() {
                             let state = saves::SaveState {
                                 engine,
@@ -942,26 +1069,65 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 dirty = true;
             }
             Some(Action::OpenGame(index)) => {
-                if let Some((_, path, save_key)) = library.get(index).cloned() {
-                    let game = GameRef { path, save_key };
-                    let opened = open_demo(&game);
-                    load_error = opened.as_ref().err().cloned();
-                    story = opened.ok();
-                    current = game;
-                    view = 0;
-                    scene_image = false;
-                    selected_item = None;
-                    item_image = false;
-                    page = 0;
-                    choice_page = 0;
-                    item_page = 0;
-                    scene_lines = None;
-                    dirty = true;
-                    relayout!();
+                if let Some(entry) = library.get(index).cloned() {
+                    let game = GameRef {
+                        path: entry.path,
+                        save_key: entry.save_key,
+                    };
+                    // The splash covers the load and holds for a moment, so
+                    // a fast game does not flash the logo.
+                    let opened = load_game(&rig, gfx, top, bottom, splash_logo.as_ref(), &game);
+                    match opened {
+                        Ok((opened_story, resolved)) => {
+                            story = Some(opened_story);
+                            current = Some(resolved);
+                            library_notice = None;
+                            saves_error = None;
+                            view = VIEW_SCENE;
+                            scene_image = false;
+                            selected_item = None;
+                            item_image = false;
+                            page = 0;
+                            choice_page = 0;
+                            item_page = 0;
+                            library_page = 0;
+                            scene_lines = None;
+                            // Two games can name a picture the same way: the
+                            // textures of the old one must not answer for the
+                            // new one, and an in-flight decode must not land
+                            // in its place.
+                            picture_cache = images::Cache::new();
+                            pending = None;
+                            dirty = true;
+                            relayout!();
+                        }
+                        Err(error) => {
+                            // The library stays, with the reason on the page:
+                            // a game that fails does not replace the one that
+                            // is open.
+                            library_notice = Some(error);
+                            view = VIEW_LIBRARY;
+                            dirty = true;
+                            relayout!();
+                        }
+                    }
                 }
             }
+            Some(Action::NextGames) => {
+                let last = library.len().saturating_sub(1) / CHOICES_PER_PAGE;
+                library_page = (library_page + 1).min(last);
+                page = 0;
+                dirty = true;
+                relayout!();
+            }
+            Some(Action::PreviousGames) => {
+                library_page = library_page.saturating_sub(1);
+                page = 0;
+                dirty = true;
+                relayout!();
+            }
             Some(Action::SaveSlot(slot)) => {
-                if let Some(story) = story.as_ref() {
+                if let (Some(story), Some(current)) = (story.as_ref(), current.as_ref()) {
                     // The envelope takes the RAW engine snapshot: wrapping it
                     // again would put the wrong JSON in the engine field, and
                     // the restore would find no version.
@@ -994,58 +1160,68 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
             }
             Some(Action::LoadSlot(slot)) => {
-                let path = saves::slot_path(&current.save_key, slot);
-                let outcome = std::fs::read_to_string(&path)
-                    .map_err(|error| format!("the save does not read: {error}"))
-                    .and_then(|text| match story.as_mut() {
-                        Some(story) => story.restore(&text),
-                        None => Err(String::from("no story is open")),
-                    });
-                match outcome {
-                    Ok(()) => {
-                        saves_error = None;
-                        view = 0;
-                        scene_image = false;
-                        selected_item = None;
-                        item_image = false;
-                        page = 0;
-                        choice_page = 0;
-                        item_page = 0;
-                        scene_lines = None;
-                        dirty = true;
-                        relayout!();
-                    }
-                    Err(error) => {
-                        saves_error = Some(error);
-                        dirty = true;
-                        relayout!();
-                    }
+                if let Some(current) = current.as_ref() {
+                    let path = saves::slot_path(&current.save_key, slot);
+                    let outcome = restore_save(&mut story, &path);
+                    apply_restore!(outcome);
+                }
+            }
+            Some(Action::LoadAutosave) => {
+                if let Some(current) = current.as_ref() {
+                    let path = saves::autosave_path(&current.save_key);
+                    let outcome = restore_save(&mut story, &path);
+                    apply_restore!(outcome);
                 }
             }
             Some(Action::CloseMenu) => {
-                view = 0;
-                dirty = true;
-            }
-            Some(Action::Restart) => {
-                let reopen = open_demo(&current);
-                load_error = reopen.as_ref().err().cloned();
-                story = reopen.ok();
-                scene_lines = None;
-                view = 0;
+                view = VIEW_SCENE;
                 scene_image = false;
                 page = 0;
-                choice_page = 0;
-                item_page = 0;
-                selected_item = None;
-                item_image = false;
                 dirty = true;
                 relayout!();
+            }
+            Some(Action::Restart) => {
+                if let Some(game) = current.clone() {
+                    let reopened = load_game(&rig, gfx, top, bottom, splash_logo.as_ref(), &game);
+                    match reopened {
+                        Ok((opened_story, resolved)) => {
+                            story = Some(opened_story);
+                            current = Some(resolved);
+                            library_notice = None;
+                            saves_error = None;
+                            scene_lines = None;
+                            view = VIEW_SCENE;
+                            scene_image = false;
+                            page = 0;
+                            choice_page = 0;
+                            item_page = 0;
+                            selected_item = None;
+                            item_image = false;
+                            picture_cache = images::Cache::new();
+                            pending = None;
+                            dirty = true;
+                            relayout!();
+                        }
+                        Err(error) => {
+                            library_notice = Some(error);
+                            view = VIEW_LIBRARY;
+                            dirty = true;
+                            relayout!();
+                        }
+                    }
+                }
             }
             None => {}
         }
 
         // An action changed the state: rebuild the rows the render shows.
+        // The action may have opened a game or loaded a save, so the dice
+        // overlay follows the scene shown now, not the one before it.
         if dirty {
+            dice_shown = view == VIEW_SCENE
+                && story
+                    .as_ref()
+                    .is_some_and(|story| story.dice_check().is_some());
             rows = build_rows!();
             dirty = false;
         }
@@ -1060,8 +1236,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         scene_begin(top, 240, 400);
         C2D_ViewReset();
         rect_solid(0.0, 0.0, 0.5, 240.0, BAR_H, BAR);
-        let title_text = if view != 0 {
-            VIEWS[view].to_owned()
+        let title_text = if view == VIEW_LIBRARY {
+            String::from("Library")
+        } else if view != VIEW_SCENE {
+            VIEW_TITLES[view].to_owned()
         } else {
             match story.as_ref() {
                 Some(story) => story.title.clone(),
@@ -1127,7 +1305,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     INK,
                 );
             }
-        } else if (view == 0 && scene_image) || (view == 3 && item_image) {
+        } else if (view == VIEW_SCENE && scene_image) || (view == VIEW_INVENTORY && item_image) {
             // The scene or item picture, fitted into the page. The demo's
             // art ships as tex3ds textures in the romfs (converted at
             // build time by `make 3ds-art`), so the first tap imports one
@@ -1135,7 +1313,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             // card have no such file: their PNGs decode on a thread, and
             // the placeholder covers the wait and a missing or
             // undecodable picture.
-            let name: Option<String> = if view == 0 {
+            let name: Option<String> = if view == VIEW_SCENE {
                 story
                     .as_ref()
                     .and_then(|story| story.page_picture().map(str::to_owned))
@@ -1148,8 +1326,13 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             let mut drawn = false;
             if let Some(name) = &name {
                 if picture_cache.peek(name).is_none() {
-                    if let Some(image) = images::load_t3x_art(&format!("romfs:/art/{name}.t3x")) {
-                        picture_cache.insert(name, image);
+                    // The converted texture of the game, at its own root:
+                    // the romfs for the built-in game, the game folder on
+                    // the card otherwise.
+                    if let Some(path) = story.as_ref().and_then(|story| story.art_path(name)) {
+                        if let Some(image) = images::load_t3x_art(&path) {
+                            picture_cache.insert(name, image);
+                        }
                     }
                 }
                 if let Some(image) = picture_cache.peek(name) {
@@ -1296,12 +1479,107 @@ fn scene_label(story: &Story) -> String {
     }
 }
 
+/// Loads one save file into the open story.
+fn restore_save(story: &mut Option<Story>, path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("the save does not read: {error}"))?;
+    match story.as_mut() {
+        Some(story) => story.restore(&text),
+        None => Err(String::from("no story is open")),
+    }
+}
+
 /// Opens the archive of the current game. The seed stays free, like on the
 /// other players.
-unsafe fn open_demo(game: &GameRef) -> Result<Story, String> {
+unsafe fn open_game(game: &GameRef) -> Result<(Story, GameRef), String> {
     let archive_text = std::fs::read_to_string(&game.path)
         .map_err(|error| format!("the archive does not read: {error}"))?;
     let archive = oink_bundle::Archive::decode(&archive_text)
         .map_err(|error| format!("the archive does not decode: {error}"))?;
-    Story::open(archive, None)
+    let builtin = game.path.starts_with("romfs:");
+    // The built-in game keys its saves by the fingerprint of its story, so
+    // two builds never share slots; a game from the card keeps the name of
+    // its archive, which is also the folder of its converted art.
+    let save_key = if builtin {
+        format!("{:016x}", archive.fingerprint())
+    } else {
+        game.save_key.clone()
+    };
+    let art_root = if builtin {
+        String::from("romfs:")
+    } else {
+        format!("{SD_ROOT}/{save_key}")
+    };
+    let mut story = Story::open(archive, None)?;
+    story.load_art_dir(&art_root);
+    Ok((
+        story,
+        GameRef {
+            path: game.path.clone(),
+            save_key,
+        },
+    ))
+}
+
+/// Shows the splash, opens the game behind it, and holds the logo for a
+/// moment before the scene replaces it. The caller owns the logo: the GPU
+/// reads its pixels after the splash frame ends.
+unsafe fn load_game(
+    rig: &Rig,
+    gfx: &Gfx,
+    top: C3D_RenderTarget,
+    bottom: C3D_RenderTarget,
+    logo: Option<&images::Image>,
+    game: &GameRef,
+) -> Result<(Story, GameRef), String> {
+    splash(rig, top, bottom, logo);
+    let start = osGetTime();
+    let opened = open_game(game);
+    while osGetTime().saturating_sub(start) < LOAD_SPLASH_MS {
+        gfx.wait_for_vblank();
+    }
+    opened
+}
+
+/// The identity of the built-in game, read without opening the story: its
+/// title for the library row, and the fingerprint that keys its saves.
+fn builtin_entry() -> Result<LibraryEntry, String> {
+    let text = std::fs::read_to_string(BUILTIN_PATH)
+        .map_err(|error| format!("the built-in archive does not read: {error}"))?;
+    let archive = oink_bundle::Archive::decode(&text)
+        .map_err(|error| format!("the built-in archive does not decode: {error}"))?;
+    let label = if archive.title.trim().is_empty() {
+        String::from("Built-in game")
+    } else {
+        archive.title.clone()
+    };
+    Ok(LibraryEntry {
+        label,
+        path: String::from(BUILTIN_PATH),
+        save_key: format!("{:016x}", archive.fingerprint()),
+    })
+}
+
+/// The titles of the library: the built-in game first, then every archive
+/// on the card, by file name. The names are the labels, because reading
+/// each archive at boot would parse the whole story for a title.
+fn scan_library(builtin: &LibraryEntry) -> Vec<LibraryEntry> {
+    let mut entries = vec![builtin.clone()];
+    if let Ok(dir) = std::fs::read_dir(SD_ROOT) {
+        let mut names: Vec<String> = dir
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".oink") && !name.starts_with('.'))
+            .collect();
+        names.sort();
+        for name in names {
+            let stem = name.trim_end_matches(".oink").to_owned();
+            entries.push(LibraryEntry {
+                label: stem.clone(),
+                path: format!("{SD_ROOT}/{name}"),
+                save_key: stem,
+            });
+        }
+    }
+    entries
 }
