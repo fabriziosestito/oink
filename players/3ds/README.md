@@ -14,24 +14,28 @@ framebuffer coordinates are the book coordinates and the player applies no
 view rotation. On New models the player unlocks the 804 MHz CPU and the L2
 cache.
 
-- The startup shows the mascot with "powered by oink" while the story
-  loads, for at least three seconds.
+- The startup shows the mascot with "powered by oink", then the library:
+  the built-in game first, then every `.oink` archive found in
+  `sdmc:/3ds/oink/`.
+- A tap opens a title, behind the same splash, and the story starts.
+  SELECT returns to the library at any point, and SELECT inside the
+  library goes back to the open game.
 - The reading page shows the prose with its emphasis, the check records, the
   state notices, and every description: the panels included.
 - The touch page shows only the story choices. A scene with a picture adds
   one entry: Show picture, and Back to text while the picture shows.
 - The shoulder buttons (L and R, plus ZL and ZR on New models) cycle the
-  views: Text, Sheet, Map, Inventory, Log, Saves, Library.
+  views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
+  out of the rotation.
 - The Sheet, the Map, and the Log show their panels; the Map marks
   the active map of the scene. These menus take no touch interaction.
 - The Inventory lists the carried items, and a tap on one opens its page
   on the reading page: description, weight, tags, consumable flag, count,
   and picture when the game has one.
 - The Saves panel holds three save slots on the SD card, plus the autosave
-  the player writes on every scene change. A tap saves into a slot, and a
-  filled slot offers Load.
-- The Library lists the embedded demo plus every `.oink` archive found in
-  `sdmc:/3ds/oink/`, and a tap opens one. Each game keeps its own saves.
+  the player writes on every scene change. A tap saves into a slot, a
+  filled slot offers Load, and the autosave offers Load autosave.
+- Each game keeps its own saves, keyed by its story or its file name.
 - A scene tagged `# dice: overlay` shows its checks as the dice overlay:
   one real photo per rolled die, with the total and the outcome. The touch
   page carries Continue to the next check.
@@ -88,11 +92,19 @@ SD card keep their PNGs and take the decode path:
 make 3ds-art              # examples/high-pass art -> romfs textures
 ```
 
-The demo archive packs without its pictures (`make 3ds-demo` runs
-`oink pack --no-images`), so the console parses the story alone at startup;
-the art lives in the romfs textures beside it.
+The built-in game packs without its pictures, because the console loads
+them from the romfs textures. One build is one game: `make 3ds-game` packs
+the game of your choice into the romfs, story and art together, and the
+library lists it first:
 
-The mascot logo converts the same way for the startup splash:
+```sh
+make 3ds-demo                     # the demo
+make 3ds-game GAME=path/to/game   # your game
+```
+
+The built-in game keys its saves by the fingerprint of its story, so two
+builds never share save slots. The mascot logo converts the same way for
+the startup splash:
 
 ```sh
 make 3ds-logo             # assets/logo.png -> romfs texture
@@ -114,11 +126,21 @@ make 3ds-copy SD=/run/media/$USER/<card>   # copies to <card>/3ds/
 ```
 
 Open the Homebrew Launcher and start oink. Azahar, the community fork of
-Citra, also runs the `.3dsx` on the host. Your own games go into
-`<card>/3ds/oink/` as `.oink` archives, packed on the computer:
+Citra, also runs the `.3dsx` on the host. The player boots into the
+library. Your own games go into `<card>/3ds/oink/` as `.oink` archives,
+packed on the computer:
 
 ```sh
 cargo run -p oink-cli -- pack path/to/bundle -o my-story.oink
+```
+
+For a fast load, pack without the pictures and convert them beside the
+archive, into a folder named after the game. The player reads them as
+textures, with no PNG decode on the console:
+
+```sh
+cargo run -p oink-cli -- pack path/to/bundle --no-images -o my-story.oink
+sh players/3ds/scripts/art.sh path/to/bundle <card>/3ds/oink/my-story/art
 ```
 
 ## Build targets
@@ -129,7 +151,8 @@ cargo run -p oink-cli -- pack path/to/bundle -o my-story.oink
 - `make 3ds-lint` runs formatting and clippy checks
 - `make 3ds-test` builds the tests (running them needs 3dslink)
 - `make 3ds-copy SD=<mount>` copies the artifacts to an SD card
-- `make 3ds-demo` repacks the demo archive into the romfs
+- `make 3ds-game [GAME=dir]` packs a game into the romfs, with its art
+- `make 3ds-demo` packs the demo story into the romfs
 - `make 3ds-art` converts the demo art to romfs textures
 - `make 3ds-logo` converts the mascot logo to a romfs texture
 - `make 3ds-dice` converts the dice photos to textures
