@@ -23,7 +23,9 @@ cache.
 - The reading page shows the prose with its emphasis, the check records, the
   state notices, and every description: the panels included.
 - The touch page shows only the story choices. A scene with a picture adds
-  one entry: Show picture, and Back to text while the picture shows.
+  one entry: Show picture, and Back to text while the picture shows. A long
+  choice wraps inside a taller button, and a long title shrinks in the top
+  bar, so neither runs off the screen.
 - A fight shows its own page: both fighters with their damage, then the
   lines of the last round. The touch page carries the action menu, and a
   failed action writes its reason under the prose instead of vanishing.

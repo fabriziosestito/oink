@@ -140,7 +140,8 @@ behind the same splash, which holds for a moment while the archive loads.
 - Tap a slot in the Saves panel to save. A filled slot offers Load, and
   the autosave offers Load autosave.
 - A scene with a picture adds Show picture to the touch page. Back to
-  text returns to the prose.
+  text returns to the prose. A long choice wraps inside its button, and a
+  long title shrinks in the top bar, so neither runs off the screen.
 - A fight draws both fighters and the last round on the reading page. Tap
   an action on the touch page: attack, use item, special, flee, or bribe.
   Use item and special open the list of what you can use, with Back to the
