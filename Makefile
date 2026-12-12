@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean m5paper kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install docs docs-build docs-serve
+.PHONY: all build run test check fmt lint clean m5paper kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy docs docs-build docs-serve
 
 all: build
 
@@ -69,6 +69,86 @@ kobo-install: kobo-demo
 	@test -n "$(VOLUME)" || { echo "usage: make kobo-install VOLUME=/run/media/$$USER/KOBOeReader" >&2; exit 1; }
 	players/kobo/scripts/build-package.sh $(COBALT_DIR)
 	players/kobo/scripts/install-package.sh target/kobo/KoboRoot.tgz $(VOLUME)
+
+# Nintendo 3DS player (players/3ds). A homebrew application, its own
+# workspace. The build uses a local devkitPro install (devkitARM) through
+# cargo-3ds, the Rust nightly toolchain, and the rust-src component (the 3DS
+# target ships no prebuilt std, so cargo-3ds compiles it with -Z build-std).
+# Install devkitPro and set DEVKITPRO and DEVKITARM before you build. See
+# https://devkitpro.org/wiki/Getting_Started and players/3ds/README.md.
+#   make 3ds                  build the .3dsx
+#   make 3ds-release          build the release .3dsx
+#   make 3ds-game [GAME=dir]  pack a game (the demo by default) into the
+#                             player romfs, with its art
+#   make 3ds-demo             pack the demo story into the player romfs
+#   make 3ds-art              convert the demo art to romfs textures
+#   make 3ds-logo             convert the mascot logo to a romfs texture
+#   make 3ds-dice             convert the dice photos to tex3ds textures
+#   make 3ds-fetch            download the crate dependencies
+#   make 3ds-lint             formatting and clippy
+#   make 3ds-test             compile the tests (run needs 3dslink)
+#   make 3ds-copy SD=<mount>  copy the release .3dsx and .smdh to an SD card
+
+# The game a build embeds as its built-in title. One build is one game:
+# this is the whole game choice of the build, and the player lists it
+# first in the library.
+GAME ?= examples/high-pass
+
+# The profile `3ds-copy` reads. The release build is the one to play, and
+# `PROFILE=debug` copies the debug artifacts instead.
+PROFILE ?= release
+
+3ds:
+	cd players/3ds && cargo 3ds build $(ARGS)
+	sh players/3ds/scripts/pack3ds.sh debug
+
+# Packs one game into the player romfs and converts its pictures. The
+# archive travels without the pictures (the console would parse them for
+# nothing at every start), and the art script turns them into romfs
+# textures beside the story.
+3ds-game:
+	cargo run -p oink-cli -- pack $(GAME) --no-images -o players/3ds/romfs/game.oink
+	sh players/3ds/scripts/art.sh $(GAME) players/3ds/romfs/art
+
+# The demo game as the built-in story.
+3ds-demo:
+	$(MAKE) 3ds-game GAME=examples/high-pass
+
+# Converts the demo art to tex3ds textures, which the player imports whole
+# instead of decoding PNGs on the console. tex3ds ships with devkitPro and
+# must be on the PATH.
+3ds-art:
+	sh players/3ds/scripts/art.sh
+
+# Converts the mascot logo to the tex3ds texture the splash imports at
+# startup. tex3ds ships with devkitPro and must be on the PATH.
+3ds-logo:
+	sh players/3ds/scripts/logo.sh
+
+# Converts the dice face photos to tex3ds textures, which the overlay loads
+# from the romfs. tex3ds ships with devkitPro and must be on the PATH.
+3ds-dice:
+	sh players/3ds/scripts/dice.sh
+
+3ds-fetch:
+	cd players/3ds && cargo fetch
+
+3ds-release:
+	cd players/3ds && cargo 3ds build --release
+	sh players/3ds/scripts/pack3ds.sh release
+
+3ds-lint:
+	cd players/3ds && cargo fmt --check && cargo 3ds clippy -- -D warnings
+
+3ds-test:
+	cd players/3ds && cargo 3ds test --no-run
+
+# Copies the .3dsx and its .smdh to the SD card, into the folder the
+# Homebrew Launcher reads.
+3ds-copy:
+	@test -n "$(SD)" || { echo "usage: make 3ds-copy SD=/run/media/$$USER/<card>" >&2; exit 1; }
+	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.3dsx $(SD)/3ds/
+	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.smdh $(SD)/3ds/
 
 # M5Paper firmware player (planned as players/m5paper, built outside the workspace).
 # Requires the espup toolchain: cargo install espup && espup install

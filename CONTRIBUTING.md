@@ -49,6 +49,26 @@ builds that package and copies it to the mounted reader. It needs an ARM C
 cross-compiler: `gcc-arm-linux-gnueabihf`, or zig on the PATH. See
 [Play on a Kobo](docs/kobo.md) for the full procedure.
 
+## The 3DS player
+
+The 3DS player is its own crate and its own workspace, so the commands above
+do not reach it. It needs a local devkitPro install with devkitARM, the Rust
+nightly toolchain, and cargo-3ds. Set `DEVKITPRO` and `DEVKITARM` before you
+build:
+
+```sh
+make 3ds             # build the debug .3dsx
+make 3ds-release     # build the release .3dsx
+make 3ds-demo        # pack the demo into the romfs
+make 3ds-dice        # convert the dice photos with tex3ds
+make 3ds-lint        # formatting and clippy
+make 3ds-test        # compile the tests
+make 3ds-copy SD=/run/media/$USER/<card>
+```
+
+See [Play on a Nintendo 3DS](docs/3ds.md) for the toolchain steps and the
+console setup.
+
 ## Run the player
 
 `make run` builds the `oink` command and runs `oink run examples/high-pass`.

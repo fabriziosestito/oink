@@ -156,6 +156,40 @@ the player fits it inside the die tile before the upload: a photo smaller than
 the tile keeps its own size. A face with no photo, or one that does not decode
 or fit, keeps the generated greys of `players/kobo/src/dice_art.rs`.
 
+The Nintendo 3DS/2DS player, `players/3ds`, is a homebrew application built
+outside the workspace with the devkitARM toolchain through cargo-3ds and the
+nightly toolchain (the 3DS target ships no prebuilt std, so the build
+compiles it with `-Z build-std`). The player runs the engine on hardware
+with the same crates the Kobo player uses: `oink-core`, `oink-bundle`
+without `fs`, and `oink-ui` without `render`. It draws with citro2d through
+a hand-written bindings layer (`src/c2d.rs`): only the functions the player
+uses are declared, and the C statics of the headers get Rust helpers. The
+3DS framebuffer is natively portrait (240 wide, 400 tall on the top
+screen), and the LCD scans it sideways for the landscape hold, so the
+framebuffer coordinates are the book coordinates and the player applies no
+view rotation: the console reads held with the hinge on the right, reading
+page right and touch page left. The touch page carries the story choices,
+the picture entries, and the panel interactions; the shoulder buttons cycle
+the views (scene, sheet, map, inventory, log, saves, library), and the
+descriptions always show on the reading page. Text wraps with the real
+metrics of the system shared font through `C2D_TextGetDimensions`. Saves
+live on the SD card in `sdmc:/3ds/oink/saves/<game>/`, three slots plus an
+autosave written on every scene change; the library lists the embedded demo
+plus every `.oink` archive in `sdmc:/3ds/oink/`, and each game keys its own
+save directory. The dice photos reach the console as tex3ds textures
+(`make 3ds-dice`), loaded from the romfs with
+`C2D_SpriteSheetLoadFromMem`: that path is the toolchain's own, unlike the
+runtime PNG decoder (vendored lodepng in `c/`, uploaded through a
+hand-written swizzle), which still renders wrong and is an open bug. The
+scene pictures draw through that decoder, the dice overlay through tex3ds.
+
+The build uses a local devkitPro install: the devkitARM toolchain through
+cargo-3ds, Rust nightly with the rust-src component (the 3DS target ships no
+prebuilt std, so cargo-3ds compiles it with `-Z build-std`), and clang with
+libclang for the bindgen bindings of ctru-sys. The make targets `3ds`,
+`3ds-demo`, `3ds-dice`, `3ds-fetch`, `3ds-lint`, `3ds-test`, `3ds-release`,
+and `3ds-copy` wrap it.
+
 Four Cobalt rules shape that code, and they are worth knowing before changing
 it. Screens are descriptions: the runtime measures, lays out, and refreshes,
 so nothing in the player draws. A lifecycle callback must return within

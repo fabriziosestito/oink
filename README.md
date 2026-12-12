@@ -9,7 +9,8 @@ oink is a *librogame*
 ([gamebook](https://en.wikipedia.org/wiki/Gamebook)) engine for e-ink devices.
 It brings branching stories, configurable dice pools, and data-driven rules to screens
 that stay readable in sunlight. Think choose-your-own-adventure, with dice.
-Desktop builds run today, and phones and more e-ink hardware are on the roadmap.
+Desktop builds run today, and oink also runs on a Kobo e-reader and a Nintendo
+3DS. Phones and more e-ink hardware are on the roadmap.
 
 oink is in early development.
 
@@ -35,9 +36,8 @@ rulebook, the YAML format, checks, and the engine API.
 
 - 📟 [M5Paper](https://docs.m5stack.com/en/core/m5paper) firmware, then
   more e-ink devices.
-- 🧩 Presentation layouts: prose, dialog, and image scenes chosen by story tags, and a fixed map page.
-- 💾 Bookmarks: save and load your place in the story.
 - 📱 iOS and Android builds.
+- 🌍 Story and world state: flags and counters.
 
 ## 🚀 Quickstart
 
@@ -80,6 +80,20 @@ make kobo-install VOLUME=/run/media/$USER/KOBOeReader
 
 See [Play on a Kobo](docs/kobo.md) for the rest, including how to send a game
 to the reader.
+
+## Nintendo 3DS
+
+oink also runs on the Nintendo 3DS and 2DS family as homebrew. The player
+lives in `players/3ds` and ships as a `.3dsx` file for the Homebrew Launcher.
+The build uses a local devkitPro install with devkitARM, the Rust nightly
+toolchain, and cargo-3ds:
+
+```sh
+make 3ds
+```
+
+Copy the result to the SD card with `make 3ds-copy SD=<mount>`. See
+[Play on a Nintendo 3DS](docs/3ds.md) for the setup and the controls.
 
 ## 📜 License
 

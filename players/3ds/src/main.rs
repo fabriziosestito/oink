@@ -1,0 +1,1903 @@
+//! oink for 3DS: gamebook bundles in book mode on the Nintendo 3DS.
+//!
+//! The player boots into the game library, like the Kobo player: the
+//! built-in game from the romfs first, then every `.oink` archive on the
+//! SD card (`sdmc:/3ds/oink/`). A tap opens one, behind the splash, and
+//! the story starts. SELECT returns to the library at any point.
+//!
+//! An archive builds the engine through `oink-bundle`. The reading page
+//! shows the prose and the descriptions; the touch page shows the story
+//! choices, the paging entries, and the picture entry. The shoulder
+//! buttons cycle the reading views: the scene, then the menus.
+//!
+//! The console reads correctly held with the hinge on the right, like a book
+//! with the spine on the right: the reading page (top screen) sits on the
+//! right, the touch page on the left. The 3DS framebuffer is natively
+//! portrait (240 wide, 400 tall on the top screen), and the LCD scans it
+//! sideways for the standard landscape hold, so the framebuffer coordinates
+//! ARE the book coordinates: no view rotation is applied, and the scenes
+//! match the framebuffer sizes. Text drawn along the framebuffer x axis
+//! reads horizontally in book view, along the short side as the layout
+//! requires. The touch mapping follows the same hold: native tap
+//! coordinates are 320x240, and book x = 240 - ty, book y = tx.
+//!
+//! Two debug stages of the M0 spike remain behind cargo features:
+//! - `spike0`: services only, a ctru console on the top screen.
+//! - `spike1`: citro2d frames with rectangles, no text.
+
+#![allow(dead_code)] // temporary: the staged spike leaves items unused
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::ffi::CString;
+use std::sync::mpsc;
+
+use ctru::prelude::*;
+
+mod c2d;
+mod dice;
+mod images;
+mod saves;
+mod story;
+use c2d::*;
+use story::Story;
+
+extern "C" {
+    // libctru: unlocks the 804 MHz CPU and the L2 cache on New models, and
+    // does nothing on the old ones.
+    fn osSetSpeedupEnable(enable: bool);
+    // libctru: milliseconds since boot, the clock of the splash hold.
+    fn osGetTime() -> u64;
+}
+
+/// The game the player has open: where the archive lives and the key of its
+/// save directory.
+#[derive(Clone)]
+struct GameRef {
+    path: String,
+    save_key: String,
+}
+
+/// One title in the library: the row label, the archive path, and the key
+/// of its save folder. The built-in game ships in the romfs and keys its
+/// saves by the fingerprint of its story; a game from the card keys them
+/// by the name of its archive.
+#[derive(Clone)]
+struct LibraryEntry {
+    label: String,
+    path: String,
+    save_key: String,
+}
+
+/// The archive name inside the romfs. One build is one built-in game,
+/// whatever the title: `make 3ds-demo` and `make 3ds-game` write this file.
+const BUILTIN_PATH: &str = "romfs:/game.oink";
+/// The folder of the game archives on the card.
+const SD_ROOT: &str = "sdmc:/3ds/oink";
+/// The splash hold at boot, in milliseconds: the logo covers the library
+/// scan.
+const BOOT_SPLASH_MS: u64 = 3000;
+/// The splash hold when a game opens, in milliseconds. The archive reads
+/// faster than this on the card, and a short hold keeps the logo from
+/// flashing.
+const LOAD_SPLASH_MS: u64 = 1000;
+
+// The Gray4 paper of the other players, as 32-bit RGBA.
+const PAPER: u32 = color32(0xEA, 0xE8, 0xE1, 0xFF);
+const INK: u32 = color32(0x2E, 0x2B, 0x27, 0xFF);
+const BODY: u32 = color32(0x4A, 0x46, 0x41, 0xFF);
+const BAR: u32 = color32(0xB7, 0xB4, 0xAD, 0xFF);
+const BUTTON: u32 = color32(0xD6, 0xD3, 0xCD, 0xFF);
+const BUTTON_TAP: u32 = color32(0x8F, 0x8C, 0x85, 0xFF);
+
+// The page metrics, in framebuffer (book) coordinates. The system font at
+// scale 0.5 draws 15 px lines, so the prose area holds 22 lines under the
+// bar.
+const SCALE: f32 = 0.5;
+const SCALE_TITLE: f32 = 0.6;
+const SCALE_HINT: f32 = 0.4;
+const LINE_H: f32 = 15.0;
+const BAR_H: f32 = 28.0;
+const PROSE_TOP: f32 = 40.0;
+const PROSE_MAX_W: f32 = 216.0;
+const LINES_PER_PAGE: usize = 22;
+
+// The touch page rows. A row wraps its label to more lines, because a
+// choice in Italian or in French runs longer than the same choice in
+// English, and the box is a little taller to hold it. The text keeps a
+// 208 px column inside the box.
+const ROW_X0: f32 = 8.0;
+const ROW_X1: f32 = 232.0;
+const ROW_TEXT_W: f32 = 208.0;
+const ROW_TOP: f32 = 30.0;
+const ROW_BOTTOM: f32 = 306.0;
+const ROW_PAD: f32 = 6.0;
+const ROW_GAP: f32 = 6.0;
+const ROW_MAX_LINES: usize = 3;
+const CHOICES_PER_PAGE: usize = 4;
+
+// The title bar: the label fits this width at the title scale, and never
+// draws past the bar.
+const TITLE_MAX_W: f32 = 222.0;
+
+// The touch debounce. The resistive panel drops samples while the stylus
+// stays down and bounces at the lift, and without this pair every dropout
+// would read as a fresh press and fire the row twice.
+/// The quiet frames that make a release real: a new press counts only
+/// after them, so a dropped sample mid-press is noise, and the debounced
+/// release closes the edge again for the same span.
+const RELEASE_FRAMES: u32 = 2;
+/// The frames the press edge stays closed after an action fires, while
+/// the panel settles under the stylus that just landed.
+const FIRE_COOLDOWN: u32 = 6;
+
+/// The views. The scene is the reading page; 1 to 5 are the fixed panels;
+/// the library is its own place, reached with SELECT and kept out of the
+/// shoulder rotation.
+const VIEW_SCENE: usize = 0;
+const VIEW_SHEET: usize = 1;
+const VIEW_MAP: usize = 2;
+const VIEW_INVENTORY: usize = 3;
+const VIEW_LOG: usize = 4;
+const VIEW_SAVES: usize = 5;
+const VIEW_LIBRARY: usize = 6;
+/// The views the shoulder buttons cycle.
+const STORY_VIEWS: usize = 6;
+const VIEW_TITLES: [&str; STORY_VIEWS] = ["Text", "Sheet", "Map", "Inventory", "Log", "Saves"];
+
+/// The touch entries, by action.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    PageForward,
+    PageBack,
+    Choose(usize),
+    ShowImage,
+    BackToText,
+    MoreChoices,
+    LessChoices,
+    CloseMenu,
+    Restart,
+    OpenItem(usize),
+    ItemBack,
+    ShowItemImage,
+    BackToItemDetail,
+    MoreItems,
+    LessItems,
+    NextDice,
+    CombatItem(usize),
+    CombatSpell(usize),
+    CombatMenuBack,
+    OpenGame(usize),
+    PreviousGames,
+    NextGames,
+    SaveSlot(usize),
+    LoadSlot(usize),
+    LoadAutosave,
+}
+
+/// The pick list a fight action opens: the consumables behind "use item",
+/// the spells behind "special". The touch page draws the list until a pick
+/// or Back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CombatMenu {
+    Items,
+    Spells,
+}
+
+/// The text helpers: one buffer for the drawn text, one scratch buffer for
+/// the width measures, and the widths seen so far, keyed by string.
+struct Rig {
+    buf: C2D_TextBuf,
+    measure: C2D_TextBuf,
+    /// The width of every measured string, at scale 1. citro2d measures a
+    /// string with one glyph-parse walk, the console CPU is slow, and
+    /// prose repeats words heavily, so each unique string parses once per
+    /// session: a scene wrap costs one walk per word never seen before,
+    /// and the scenes after the first are almost all cache hits.
+    /// citro2d multiplies the walk's result by the scale at the end
+    /// (`C2D_TextGetDimensions`), so the cached value times the scale is
+    /// the same number it returns.
+    widths: RefCell<BTreeMap<String, f32>>,
+    /// The advance of one space at scale 1, measured once. Negative until
+    /// the first wrap.
+    space: Cell<f32>,
+}
+
+impl Rig {
+    unsafe fn new() -> Self {
+        Self {
+            buf: C2D_TextBufNew(16384),
+            measure: C2D_TextBufNew(512),
+            widths: RefCell::new(BTreeMap::new()),
+            space: Cell::new(-1.0),
+        }
+    }
+
+    unsafe fn parse(&self, s: &str) -> C2D_Text {
+        let c = CString::new(s).unwrap();
+        let mut text: C2D_Text = std::mem::zeroed();
+        C2D_TextFontParse(&mut text, std::ptr::null_mut(), self.buf, c.as_ptr());
+        C2D_TextOptimize(&text);
+        text
+    }
+
+    /// The width of one text at a scale, through the cache.
+    unsafe fn width(&self, s: &str, scale: f32) -> f32 {
+        if let Some(width) = self.widths.borrow().get(s) {
+            return width * scale;
+        }
+        let width = self.measure(s);
+        self.widths.borrow_mut().insert(s.to_owned(), width);
+        width * scale
+    }
+
+    /// The width of one text at scale 1, straight from citro2d.
+    unsafe fn measure(&self, s: &str) -> f32 {
+        C2D_TextBufClear(self.measure);
+        let c = CString::new(s).unwrap();
+        let mut text: C2D_Text = std::mem::zeroed();
+        C2D_TextFontParse(&mut text, std::ptr::null_mut(), self.measure, c.as_ptr());
+        let mut width = 0.0;
+        C2D_TextGetDimensions(&text, 1.0, 1.0, &mut width, std::ptr::null_mut());
+        width
+    }
+
+    /// The advance of one space at scale 1. citro2d's parse drops leading
+    /// whitespace glyphs, so a lone space measures zero. The probe
+    /// measures "n n" against two "n" instead, once per session.
+    unsafe fn space_advance(&self) -> f32 {
+        if self.space.get() < 0.0 {
+            let n = self.measure("n");
+            let both = self.measure("n n");
+            self.space.set((both - 2.0 * n).max(0.0));
+        }
+        self.space.get()
+    }
+
+    unsafe fn clear(&self) {
+        C2D_TextBufClear(self.buf);
+    }
+}
+
+/// Greedy word wrap at the real font metrics, over the cached widths: a
+/// paragraph costs one cache lookup per word, and the widths accumulate,
+/// so a scene re-wraps in the time its new words take to parse. Explicit
+/// newlines stay, and a single word wider than the page goes on its own
+/// line whole.
+unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
+    let space = rig.space_advance() * scale;
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        let mut line_w = 0.0f32;
+        for word in paragraph.split_whitespace() {
+            let word_w = rig.width(word, scale);
+            if !line.is_empty() && line_w + space + word_w > max_w {
+                lines.push(std::mem::take(&mut line));
+                line_w = 0.0;
+            }
+            if line.is_empty() {
+                line.push_str(word);
+                line_w = word_w;
+                if word_w > max_w {
+                    lines.push(std::mem::take(&mut line));
+                    line_w = 0.0;
+                }
+            } else {
+                line.push(' ');
+                line.push_str(word);
+                line_w += space + word_w;
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// The lines of one touch row: the label wrapped to the row width at the
+/// row scale, at most `max_lines` lines. A word wider than the box breaks
+/// by character, and a label that still needs more lines loses its tail to
+/// an ellipsis, so no row draws outside its box.
+unsafe fn row_lines(rig: &Rig, label: &str, max_lines: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in wrap(rig, label, SCALE, ROW_TEXT_W) {
+        if rig.width(&line, SCALE) <= ROW_TEXT_W {
+            lines.push(line);
+            continue;
+        }
+        // One word wider than the column: cut it at the character that
+        // crosses the edge.
+        let mut chunk = String::new();
+        for ch in line.chars() {
+            let mut candidate = chunk.clone();
+            candidate.push(ch);
+            if !chunk.is_empty() && rig.width(&candidate, SCALE) > ROW_TEXT_W {
+                lines.push(std::mem::take(&mut chunk));
+            }
+            chunk.push(ch);
+        }
+        if !chunk.is_empty() {
+            lines.push(chunk);
+        }
+    }
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            while !last.is_empty() && rig.width(&format!("{last}…"), SCALE) > ROW_TEXT_W {
+                last.pop();
+            }
+            last.push('…');
+        }
+    }
+    lines
+}
+
+/// The box of one touch row: its wrapped lines and the rectangle that
+/// holds them, in book coordinates.
+struct RowBox {
+    lines: Vec<String>,
+    y: f32,
+    h: f32,
+}
+
+/// Lays the touch rows out under the bar. Each row wraps its label to
+/// `ROW_MAX_LINES` lines at most. When the rows do not fit the touch page
+/// the gap shrinks first, then the line count drops, and one line per row
+/// is the last resort.
+unsafe fn layout_rows(rig: &Rig, rows: &[(String, Action)]) -> Vec<RowBox> {
+    let avail = ROW_BOTTOM - ROW_TOP;
+    let mut gap = ROW_GAP;
+    let mut max_lines = ROW_MAX_LINES;
+    loop {
+        let lines: Vec<Vec<String>> = rows
+            .iter()
+            .map(|(label, _)| row_lines(rig, label, max_lines))
+            .collect();
+        let heights: Vec<f32> = lines
+            .iter()
+            .map(|lines| lines.len() as f32 * LINE_H + ROW_PAD * 2.0)
+            .collect();
+        let total = heights.iter().sum::<f32>() + gap * rows.len().saturating_sub(1) as f32;
+        if total <= avail {
+            let mut y = ROW_TOP;
+            let mut boxes = Vec::with_capacity(rows.len());
+            for (lines, h) in lines.into_iter().zip(heights) {
+                boxes.push(RowBox { lines, y, h });
+                y += h + gap;
+            }
+            return boxes;
+        }
+        if gap > 2.0 {
+            gap = (gap - 2.0).max(2.0);
+        } else if max_lines > 1 {
+            // One line fewer, with the full gap back: a wrapped row beats
+            // a squeezed page.
+            max_lines -= 1;
+            gap = ROW_GAP;
+        } else {
+            // More rows than the page holds even at one line: pack them
+            // tight, so the bottom rows stay tappable.
+            let step = avail / rows.len().max(1) as f32;
+            return rows
+                .iter()
+                .enumerate()
+                .map(|(i, (label, _))| RowBox {
+                    lines: row_lines(rig, label, 1),
+                    y: ROW_TOP + step * i as f32,
+                    h: (step - 1.0).max(LINE_H),
+                })
+                .collect();
+        }
+    }
+}
+
+/// Fits a one-line label into `max_w`: the scale drops by steps, no lower
+/// than `min_scale`, and a label still too wide loses its tail to an
+/// ellipsis. The label and the scale it draws at come back together.
+unsafe fn fit_text(rig: &Rig, text: &str, scale: f32, min_scale: f32, max_w: f32) -> (String, f32) {
+    let mut fitted = scale;
+    while fitted > min_scale && rig.width(text, fitted) > max_w {
+        fitted = (fitted - 0.05).max(min_scale);
+    }
+    if rig.width(text, fitted) <= max_w {
+        return (text.to_owned(), fitted);
+    }
+    let mut short = String::new();
+    for ch in text.chars() {
+        let mut candidate = short.clone();
+        candidate.push(ch);
+        candidate.push('…');
+        if rig.width(&candidate, fitted) > max_w {
+            break;
+        }
+        short.push(ch);
+    }
+    short.push('…');
+    (short, fitted)
+}
+
+fn main() {
+    let apt = Apt::new().unwrap();
+    let mut hid = Hid::new().unwrap();
+    let gfx = Gfx::new().unwrap();
+
+    // Rust panics show through the error applet instead of a bare abort.
+    ctru::set_panic_hook(true);
+
+    #[cfg(feature = "spike0")]
+    spike0(&apt, &mut hid, &gfx);
+    #[cfg(all(feature = "spike1", not(feature = "spike0")))]
+    spike1(&apt, &mut hid, &gfx);
+    #[cfg(not(any(feature = "spike0", feature = "spike1")))]
+    unsafe {
+        play(&apt, &mut hid, &gfx);
+    }
+}
+
+/// Stage 0: services and link only. No citro2d call anywhere.
+#[cfg(feature = "spike0")]
+fn spike0(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
+    let _console = Console::new(gfx.top_screen.borrow_mut());
+    println!("oink spike stage 0: services and link OK");
+    println!("std, ctru, and the loader work if you read this.");
+    println!("Press START to exit.");
+    while apt.main_loop() {
+        gfx.wait_for_vblank();
+        hid.scan_input();
+        if hid.keys_down().contains(KeyPad::START) {
+            break;
+        }
+    }
+}
+
+/// Stage 1: the citro2d frame path with rectangles only, no text.
+#[cfg(all(feature = "spike1", not(feature = "spike0")))]
+fn spike1(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
+    unsafe {
+        assert!(C3D_Init(C3D_DEFAULT_CMDBUF_SIZE), "C3D_Init failed");
+        assert!(C2D_Init(4096), "C2D_Init failed");
+        C2D_Prepare();
+
+        let top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+        let bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+        assert!(!top.is_null() && !bottom.is_null(), "screen targets failed");
+
+        while apt.main_loop() {
+            hid.scan_input();
+            let exit = hid.keys_down().contains(KeyPad::START);
+
+            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+            C2D_TargetClear(top, PAPER);
+            C2D_TargetClear(bottom, PAPER);
+
+            scene_begin(top, 240, 400);
+            C2D_ViewReset();
+            rect_solid(0.0, 0.0, 0.5, 240.0, 28.0, BAR);
+            rect_solid(16.0, 150.0, 0.5, 208.0, 100.0, BUTTON);
+
+            scene_begin(bottom, 240, 320);
+            C2D_ViewReset();
+            rect_solid(0.0, 0.0, 0.5, 240.0, 28.0, BAR);
+
+            C3D_FrameEnd(0);
+
+            gfx.wait_for_vblank();
+            if exit {
+                break;
+            }
+        }
+    }
+}
+
+/// The decoded pixels of one PNG, reported by the decode thread.
+type Decoded = Result<(Vec<u8>, u32, u32), String>;
+
+/// The splash: the mascot with "powered by oink" on the reading page, and
+/// a blank touch page. Drawn once, before the story loads: the LCD keeps
+/// the frame until the first page replaces it, so the load happens behind
+/// the logo. The logo comes from the romfs (`make 3ds-logo`) and the
+/// CALLER owns it: citro2d bakes the quad into the command buffer here,
+/// but the GPU reads the texture pixels only when it runs the frame,
+/// after `C3D_FrameEnd` — so the Image must outlive this function, or its
+/// drop frees the texture under the pending draw.
+unsafe fn splash(
+    rig: &Rig,
+    top: C3D_RenderTarget,
+    bottom: C3D_RenderTarget,
+    logo: Option<&images::Image>,
+) {
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C2D_TargetClear(top, PAPER);
+    C2D_TargetClear(bottom, PAPER);
+    scene_begin(top, 240, 400);
+    C2D_ViewReset();
+    if let Some(image) = logo {
+        let w = image.subtex.width as f32;
+        let h = image.subtex.height as f32;
+        let scale = (216.0 / w).min(280.0 / h).min(1.0);
+        draw_image_at(
+            C2D_Image {
+                tex: image.tex,
+                subtex: &image.subtex,
+            },
+            (240.0 - w * scale) / 2.0,
+            (400.0 - h * scale) / 2.0 - 20.0,
+            0.6,
+            scale,
+            scale,
+        );
+    }
+    let caption = rig.parse("powered by oink");
+    C2D_DrawText(
+        &caption,
+        C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+        120.0,
+        330.0,
+        0.6,
+        SCALE,
+        SCALE,
+        INK,
+    );
+    C3D_FrameEnd(0);
+}
+
+/// The player. The loop renders only when the state changes: one render per
+/// interaction, like on e-ink.
+unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
+    // The 804 MHz speedup runs before anything heavy: it does nothing on
+    // the old models and roughly doubles the pace of the load on the new
+    // ones.
+    osSetSpeedupEnable(true);
+    assert!(C3D_Init(C3D_DEFAULT_CMDBUF_SIZE), "C3D_Init failed");
+    assert!(C2D_Init(4096), "C2D_Init failed");
+    C2D_Prepare();
+
+    let top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+    let bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+    assert!(!top.is_null() && !bottom.is_null(), "screen targets failed");
+
+    let _romfs = ctru::services::romfs::RomFS::new().expect("the romfs does not mount");
+    let rig = Rig::new();
+
+    // The splash goes up before the library scan, and the scan happens
+    // behind it: the LCD keeps the frame until the first page replaces
+    // it. The logo lives for the whole session, like the dice faces and
+    // the scene art: the GPU reads its pixels after the frame ends.
+    let splash_logo = images::load_t3x_art("romfs:/logo.t3x");
+    splash(&rig, top, bottom, splash_logo.as_ref());
+    let splash_start = osGetTime();
+
+    // The built-in game of the romfs, read for its title and its save key
+    // only: the story opens on the tap, not at boot. One build is one
+    // built-in game, so the archive keeps its fixed name.
+    let (builtin, mut library_notice) = match builtin_entry() {
+        Ok(entry) => (entry, None),
+        Err(error) => (
+            LibraryEntry {
+                label: String::from("Built-in game"),
+                path: String::from(BUILTIN_PATH),
+                save_key: String::new(),
+            },
+            Some(error),
+        ),
+    };
+    let mut library = scan_library(&builtin);
+    let mut library_page = 0usize;
+    while osGetTime().saturating_sub(splash_start) < BOOT_SPLASH_MS {
+        gfx.wait_for_vblank();
+    }
+
+    // The state: no story until a tap opens one, and the library is the
+    // place the player starts from. `scene_image` swaps the reading page
+    // between the prose and the scene picture.
+    let mut story: Option<Story> = None;
+    let mut current: Option<GameRef> = None;
+    let mut view = VIEW_LIBRARY;
+    let mut scene_image = false;
+    let mut page = 0usize;
+    let mut pages;
+    let mut choice_page = 0usize;
+    let mut item_page = 0usize;
+    let mut selected_item: Option<String> = None;
+    let mut item_image = false;
+    // The fight pick list the touch page shows, and the last action that
+    // failed, shown under the prose. Both clear on the next scene.
+    let mut combat_menu: Option<CombatMenu> = None;
+    let mut scene_error: Option<String> = None;
+    let mut picture_cache = images::Cache::new();
+    let mut dice_faces = dice::Faces::new();
+    // The picture decoding on its own thread: one name at a time, with the
+    // channel reporting the decoded pixels back to the loop.
+    let mut pending: Option<(String, mpsc::Receiver<Decoded>)> = None;
+    // The wrapped scene, cached until the story changes: the shoulder
+    // cycling returns to the scene without re-wrapping the prose.
+    let mut scene_lines: Option<Vec<(String, bool)>> = None;
+    // The last save or load failure, shown in the saves panel.
+    let mut saves_error: Option<String> = None;
+    let mut current_lines: Vec<(String, bool)> = Vec::new();
+    let mut was_touching = false;
+    // The frames since the last touch sample, and the cooldown that
+    // closes the press edge. The resistive panel drops stray samples
+    // while the stylus stays down and bounces at the lift: the quiet
+    // count turns both into noise, so one tap fires one action.
+    let mut quiet_frames: u32 = RELEASE_FRAMES;
+    let mut touch_cooldown = 0u32;
+    let mut dirty = true;
+
+    // Wraps the lines of the current view and counts the pages. The library
+    // lists the titles of its touch page; the scene shows the prose blocks;
+    // a menu shows its panel. Runs after every story change and every view
+    // switch.
+    macro_rules! relayout {
+        () => {
+            current_lines.clear();
+            if view == VIEW_LIBRARY {
+                // The library page lists the titles of this touch page, so
+                // the reading page and the rows never disagree.
+                current_lines.push((String::from("Bundles"), true));
+                let start = library_page * CHOICES_PER_PAGE;
+                for (i, entry) in library
+                    .iter()
+                    .skip(start)
+                    .take(CHOICES_PER_PAGE)
+                    .enumerate()
+                {
+                    let mark = if current
+                        .as_ref()
+                        .is_some_and(|game| game.save_key == entry.save_key)
+                    {
+                        "* "
+                    } else {
+                        "  "
+                    };
+                    let label = format!("{mark}{}. {}", start + i + 1, entry.label);
+                    for line in wrap(&rig, &label, SCALE, PROSE_MAX_W) {
+                        current_lines.push((line, true));
+                    }
+                }
+                if library.len() > CHOICES_PER_PAGE {
+                    current_lines.push((format!("{} titles in all", library.len()), false));
+                }
+                if let Some(notice) = library_notice.as_ref() {
+                    current_lines.push((String::new(), false));
+                    for line in wrap(&rig, &format!("Error: {notice}"), SCALE, PROSE_MAX_W) {
+                        current_lines.push((line, false));
+                    }
+                }
+                current_lines.push((String::new(), false));
+                current_lines.push((
+                    if story.is_some() {
+                        "Tap a title to play. SELECT returns to the game."
+                    } else {
+                        "Tap a title to play."
+                    }
+                    .to_owned(),
+                    false,
+                ));
+            } else if view == VIEW_SCENE {
+                if let Some(cached) = scene_lines.as_ref() {
+                    current_lines.clone_from(cached);
+                } else {
+                    if let Some(story) = story.as_ref() {
+                        for (i, block) in story.blocks.iter().enumerate() {
+                            if i > 0 {
+                                current_lines.push((String::new(), false));
+                            }
+                            for line in wrap(&rig, block, SCALE, PROSE_MAX_W) {
+                                current_lines.push((line, false));
+                            }
+                        }
+                    } else {
+                        current_lines.push((String::from("Choose a game in the library."), true));
+                        current_lines.push((String::new(), false));
+                        current_lines.push((String::from("Press SELECT to open it."), false));
+                    }
+                    if let Some(error) = scene_error.as_ref() {
+                        current_lines.push((String::new(), false));
+                        for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
+                            current_lines.push((line, false));
+                        }
+                    }
+                    scene_lines = Some(current_lines.clone());
+                }
+            } else if let Some(story) = story.as_ref() {
+                let panel: Vec<(String, bool)> = match view {
+                    VIEW_SHEET => story
+                        .sheet_lines()
+                        .into_iter()
+                        .map(|line| (line.text, line.heading))
+                        .collect(),
+                    VIEW_MAP => story
+                        .map_lines()
+                        .into_iter()
+                        .map(|line| (line.text, line.heading))
+                        .collect(),
+                    VIEW_LOG => story
+                        .log_lines()
+                        .into_iter()
+                        .map(|line| (line.text, line.heading))
+                        .collect(),
+                    // The saves panel: what each slot and the autosave hold,
+                    // and the last save or load error, so a failure on the
+                    // card never hides behind a silent row.
+                    VIEW_SAVES => {
+                        let mut lines = Vec::new();
+                        if let Some(error) = saves_error.as_ref() {
+                            lines.push((format!("Error: {error}"), true));
+                            lines.push((String::new(), false));
+                        }
+                        if let Some(current) = current.as_ref() {
+                            for slot in 0..saves::SLOTS {
+                                let label =
+                                    saves::slot_info(&saves::slot_path(&current.save_key, slot))
+                                        .unwrap_or_else(|| String::from("empty"));
+                                lines.push((format!("Slot {}: {}", slot + 1, label), true));
+                            }
+                            let auto = saves::slot_info(&saves::autosave_path(&current.save_key))
+                                .unwrap_or_else(|| String::from("empty"));
+                            lines.push((String::new(), false));
+                            lines.push((format!("Autosave: {auto}"), true));
+                        } else {
+                            lines.push((String::from("No game is open."), false));
+                        }
+                        lines
+                    }
+                    _ => match &selected_item {
+                        // The item page: name, description, weight, tags,
+                        // and count, from the rulebook and the character.
+                        Some(id) => {
+                            let mut lines: Vec<(String, bool)> = Vec::new();
+                            if let Some(detail) = story.item_detail(id) {
+                                lines.push((detail.name.clone(), true));
+                                lines.push((String::new(), false));
+                                if let Some(text) = &detail.description {
+                                    lines.push((text.clone(), false));
+                                    lines.push((String::new(), false));
+                                }
+                                lines.push((format!("Weight: {}", detail.weight), false));
+                                if !detail.tags.is_empty() {
+                                    lines.push((format!("Tag: {}", detail.tags.join(", ")), false));
+                                }
+                                if detail.consumable {
+                                    lines.push(("Consumable".to_owned(), false));
+                                }
+                                if detail.count > 1 {
+                                    lines.push((format!("Count: x{}", detail.count), false));
+                                }
+                            }
+                            lines
+                        }
+                        None => story
+                            .inventory_lines()
+                            .into_iter()
+                            .map(|line| (line.text, line.heading))
+                            .collect(),
+                    },
+                };
+                for (text, heading) in panel {
+                    for wrapped in wrap(&rig, &text, SCALE, PROSE_MAX_W) {
+                        current_lines.push((wrapped, heading));
+                    }
+                }
+            }
+            pages = current_lines.len().div_ceil(LINES_PER_PAGE).max(1);
+            page = page.min(pages - 1);
+        };
+    }
+    relayout!();
+
+    while apt.main_loop() {
+        hid.scan_input();
+        let keys = hid.keys_down();
+        if keys.contains(KeyPad::START) {
+            break;
+        }
+
+        // The shoulder buttons cycle the reading views. The library stays
+        // out of the rotation: SELECT opens it. hidKeysDown is the press
+        // edge, so one press steps once. ZL and ZR join on New models.
+        let cycle = if keys.contains(KeyPad::R) || keys.contains(KeyPad::ZR) {
+            1usize
+        } else if keys.contains(KeyPad::L) || keys.contains(KeyPad::ZL) {
+            4usize
+        } else {
+            0usize
+        };
+        if cycle != 0 && view != VIEW_LIBRARY {
+            view = (view + cycle) % STORY_VIEWS;
+            if view != VIEW_SCENE {
+                scene_image = false;
+            }
+            if view != VIEW_INVENTORY {
+                selected_item = None;
+                item_image = false;
+                item_page = 0;
+            }
+            combat_menu = None;
+            scene_error = None;
+            page = 0;
+            dirty = true;
+            relayout!();
+        }
+
+        // SELECT opens the library, and inside the library it returns to
+        // the open game. The boot starts here with no story open: one
+        // build carries one game, and the player chooses it.
+        if keys.contains(KeyPad::SELECT) {
+            if view == VIEW_LIBRARY {
+                if story.is_some() {
+                    view = VIEW_SCENE;
+                    combat_menu = None;
+                    scene_error = None;
+                    page = 0;
+                    dirty = true;
+                    relayout!();
+                }
+            } else {
+                library = scan_library(&builtin);
+                library_page = 0;
+                library_notice = None;
+                combat_menu = None;
+                scene_error = None;
+                page = 0;
+                view = VIEW_LIBRARY;
+                dirty = true;
+                relayout!();
+            }
+        }
+
+        // Native tap coordinates are 320x240, with (0, 0) meaning no touch.
+        // In the hinge-right hold, native +x points down the page and native
+        // +y points left, so book x = 240 - ty, book y = tx.
+        let (tx, ty) = hid.touch_position();
+        let touch: Option<(f32, f32)> = if tx == 0 && ty == 0 {
+            None
+        } else {
+            Some((240.0 - ty as f32, tx as f32))
+        };
+        // The tap fires on the press edge only: a held stylus must not
+        // repeat the action at 60 Hz, and after a choice the rebuilt rows
+        // would put another choice under the same finger. The resistive
+        // panel also drops stray samples while the stylus stays down and
+        // bounces at the lift, and a dropped sample must not read as a
+        // new press: a press counts only after the panel stayed quiet for
+        // RELEASE_FRAMES, and the debounced release closes the edge for
+        // the same span, so the page neither refires nor redraws on the
+        // noise.
+        let touching = touch.is_some();
+        let touch_started =
+            touching && !was_touching && touch_cooldown == 0 && quiet_frames >= RELEASE_FRAMES;
+        if touching {
+            quiet_frames = 0;
+            if !was_touching {
+                was_touching = true;
+                dirty = true; // the row highlight draws at the press
+            }
+        } else {
+            quiet_frames = quiet_frames.saturating_add(1);
+            if was_touching && quiet_frames >= RELEASE_FRAMES {
+                was_touching = false;
+                touch_cooldown = touch_cooldown.max(RELEASE_FRAMES);
+                dirty = true; // ...and clears at the debounced release
+            }
+        }
+        if touch_cooldown > 0 {
+            touch_cooldown = touch_cooldown.saturating_sub(1);
+        }
+
+        // The decode thread reports back: upload the picture and show it.
+        let mut finished: Option<Decoded> = None;
+        if let Some((_, receiver)) = pending.as_ref() {
+            match receiver.try_recv() {
+                Ok(result) => finished = Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err(String::from("the decode thread died")))
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(result) = finished {
+            if let Some((name, _)) = pending.take() {
+                if let Ok((pixels, w, h)) = result {
+                    if let Ok(image) = unsafe { images::upload_rgba(&pixels, w, h) } {
+                        picture_cache.insert(&name, image);
+                    }
+                }
+            }
+            dirty = true;
+        }
+
+        // One iteration per state change: the loop idles at the vblank
+        // until something happens, like on e-ink, and the rows below (with
+        // their SD reads) run only when the state actually changed.
+        if !dirty {
+            gfx.wait_for_vblank();
+            continue;
+        }
+        dirty = false;
+
+        // The dice overlay owns the touch while it shows: one Continua
+        // per check.
+        let mut dice_shown = view == VIEW_SCENE
+            && story
+                .as_ref()
+                .is_some_and(|story| story.dice_check().is_some());
+
+        // The rows of the touch page for the state being shown, with their
+        // actions. An ended story offers a restart; a menu offers only the
+        // close entry. Built as a macro so an action can rebuild them after
+        // it mutates the state.
+        macro_rules! build_rows {
+            () => {{
+                let mut rows: Vec<(String, Action)> = Vec::new();
+                match view {
+                    // The fight pick list: the consumables of "use item",
+                    // or the spells of "special". A list with nothing in it
+                    // still offers Back, so the tap never looks lost.
+                    VIEW_SCENE if combat_menu.is_some() => {
+                        let mut picks: Vec<String> = Vec::new();
+                        if let Some(story) = story.as_ref().filter(|story| story.in_combat()) {
+                            picks = match combat_menu {
+                                Some(CombatMenu::Items) => story.combat_items(),
+                                Some(CombatMenu::Spells) => story.combat_spells(),
+                                None => Vec::new(),
+                            }
+                            .into_iter()
+                            .map(|(_, name)| name)
+                            .collect();
+                        }
+                        if picks.is_empty() {
+                            rows.push((
+                                match combat_menu {
+                                    Some(CombatMenu::Items) => "Nothing to use",
+                                    _ => "Nothing to cast",
+                                }
+                                .to_owned(),
+                                Action::CombatMenuBack,
+                            ));
+                        } else {
+                            let start = choice_page * CHOICES_PER_PAGE;
+                            let label = match combat_menu {
+                                Some(CombatMenu::Items) => "Use",
+                                _ => "Cast",
+                            };
+                            for (i, name) in
+                                picks.iter().skip(start).take(CHOICES_PER_PAGE).enumerate()
+                            {
+                                let index = start + i;
+                                let action = match combat_menu {
+                                    Some(CombatMenu::Items) => Action::CombatItem(index),
+                                    _ => Action::CombatSpell(index),
+                                };
+                                rows.push((format!("{label} {name}"), action));
+                            }
+                            if start + CHOICES_PER_PAGE < picks.len() {
+                                rows.push(("More →".to_owned(), Action::MoreChoices));
+                            } else if choice_page > 0 {
+                                rows.push(("← Previous".to_owned(), Action::LessChoices));
+                            }
+                        }
+                        rows.push(("Back".to_owned(), Action::CombatMenuBack));
+                    }
+                    VIEW_SCENE if story.as_ref().is_some_and(|story| story.ended()) => {
+                        rows.push(("Restart".to_owned(), Action::Restart));
+                    }
+                    VIEW_SCENE => {
+                        let choices = story
+                            .as_ref()
+                            .map(|story| story.choice_texts())
+                            .unwrap_or_default();
+                        let last_page = page + 1 >= pages;
+                        if last_page {
+                            if page > 0 {
+                                rows.push(("← Previous page".to_owned(), Action::PageBack));
+                            }
+                            let start = choice_page * CHOICES_PER_PAGE;
+                            for (i, choice) in choices
+                                .iter()
+                                .skip(start)
+                                .take(CHOICES_PER_PAGE)
+                                .enumerate()
+                            {
+                                rows.push((
+                                    format!("{}. {}", start + i + 1, choice),
+                                    Action::Choose(start + i),
+                                ));
+                            }
+                            if start + CHOICES_PER_PAGE < choices.len() {
+                                rows.push(("More choices →".to_owned(), Action::MoreChoices));
+                            } else if choice_page > 0 {
+                                rows.push(("← Previous choices".to_owned(), Action::LessChoices));
+                            }
+                            if story
+                                .as_ref()
+                                .is_some_and(|story| story.page_picture().is_some())
+                            {
+                                rows.push(("Show picture".to_owned(), Action::ShowImage));
+                            }
+                        } else {
+                            rows.push(("Next page →".to_owned(), Action::PageForward));
+                            if page > 0 {
+                                rows.push(("← Previous page".to_owned(), Action::PageBack));
+                            }
+                        }
+                    }
+                    VIEW_INVENTORY => {
+                        if let Some(id) = &selected_item {
+                            // The item page: back, plus the picture entry when the
+                            // item carries one.
+                            if item_image {
+                                rows.push(("Back to details".to_owned(), Action::BackToItemDetail));
+                            } else {
+                                if page > 0 {
+                                    rows.push(("← Previous page".to_owned(), Action::PageBack));
+                                }
+                                if page + 1 < pages {
+                                    rows.push(("Next page →".to_owned(), Action::PageForward));
+                                }
+                            }
+                            if !item_image
+                                && story
+                                    .as_ref()
+                                    .and_then(|story| story.item_detail(id))
+                                    .is_some_and(|detail| detail.image.is_some())
+                            {
+                                rows.push(("Show picture".to_owned(), Action::ShowItemImage));
+                            }
+                            rows.push(("Back to inventory".to_owned(), Action::ItemBack));
+                        } else if let Some(story) = story.as_ref() {
+                            // The list: the item names, chunked, each one opens its
+                            // page.
+                            if page > 0 {
+                                rows.push(("← Previous page".to_owned(), Action::PageBack));
+                            }
+                            if page + 1 < pages {
+                                rows.push(("Next page →".to_owned(), Action::PageForward));
+                            }
+                            let ids = story.item_ids();
+                            let start = item_page * CHOICES_PER_PAGE;
+                            for (i, id) in ids.iter().skip(start).take(CHOICES_PER_PAGE).enumerate()
+                            {
+                                let name = story
+                                    .item_detail(id)
+                                    .map(|detail| detail.name)
+                                    .unwrap_or_else(|| id.clone());
+                                rows.push((name, Action::OpenItem(start + i)));
+                            }
+                            if start + CHOICES_PER_PAGE < ids.len() {
+                                rows.push(("More items →".to_owned(), Action::MoreItems));
+                            } else if item_page > 0 {
+                                rows.push(("← Previous items".to_owned(), Action::LessItems));
+                            }
+                        }
+                    }
+                    // The saves panel: three slots to save into, and the slots that
+                    // already hold a save to load from.
+                    VIEW_SAVES if story.is_some() => {
+                        if let Some(current) = current.as_ref() {
+                            for slot in 0..saves::SLOTS {
+                                rows.push((
+                                    format!("Save to slot {}", slot + 1),
+                                    Action::SaveSlot(slot),
+                                ));
+                            }
+                            if saves::slot_info(&saves::autosave_path(&current.save_key)).is_some()
+                            {
+                                rows.push(("Load autosave".to_owned(), Action::LoadAutosave));
+                            }
+                            for slot in 0..saves::SLOTS {
+                                if saves::slot_info(&saves::slot_path(&current.save_key, slot))
+                                    .is_some()
+                                {
+                                    rows.push((
+                                        format!("Load from slot {}", slot + 1),
+                                        Action::LoadSlot(slot),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    // The library: the titles of this touch page, a way
+                    // back to the open game, and the paging entries.
+                    VIEW_LIBRARY => {
+                        if story.is_some() {
+                            rows.push(("Back to game".to_owned(), Action::CloseMenu));
+                        }
+                        if library_page > 0 {
+                            rows.push(("← Previous games".to_owned(), Action::PreviousGames));
+                        }
+                        let start = library_page * CHOICES_PER_PAGE;
+                        for (i, entry) in library
+                            .iter()
+                            .skip(start)
+                            .take(CHOICES_PER_PAGE)
+                            .enumerate()
+                        {
+                            rows.push((
+                                format!("{}. {}", start + i + 1, entry.label),
+                                Action::OpenGame(start + i),
+                            ));
+                        }
+                        if start + CHOICES_PER_PAGE < library.len() {
+                            rows.push(("More games →".to_owned(), Action::NextGames));
+                        }
+                    }
+                    // The other menus take no touch interaction: the shoulder
+                    // buttons cycle the views, and the descriptions show on the
+                    // reading page.
+                    _ => {}
+                }
+                if dice_shown {
+                    rows.clear();
+                    rows.push(("Continue".to_owned(), Action::NextDice));
+                } else if view == VIEW_SCENE && scene_image {
+                    rows.clear();
+                    rows.push(("Back to text".to_owned(), Action::BackToText));
+                }
+                rows
+            }};
+        }
+        let mut rows = build_rows!();
+
+        // The tap: the row hit by the stylus at the press edge, and the
+        // action it runs. The boxes come from the same layout the render
+        // uses, so a wrapped row and its tap agree.
+        let tap_boxes = layout_rows(&rig, &rows);
+        let hit_row = |bx: f32, by: f32, row: usize| {
+            tap_boxes.get(row).is_some_and(|row_box| {
+                (ROW_X0..=ROW_X1).contains(&bx)
+                    && (row_box.y..=(row_box.y + row_box.h)).contains(&by)
+            })
+        };
+        let mut tapped: Option<Action> = None;
+        if touch_started {
+            for (row, (_, action)) in rows.iter().enumerate() {
+                if touch.is_some_and(|(bx, by)| hit_row(bx, by, row)) {
+                    tapped = Some(*action);
+                }
+            }
+            // One action per press: close the edge while the panel
+            // settles under the stylus that just landed.
+            if tapped.is_some() {
+                touch_cooldown = FIRE_COOLDOWN;
+            }
+        }
+        // The result of loading a save: the scene it lands in on success,
+        // and the reason in the Saves panel on failure.
+        macro_rules! apply_restore {
+            ($outcome:expr) => {
+                match $outcome {
+                    Ok(()) => {
+                        saves_error = None;
+                        view = VIEW_SCENE;
+                        scene_image = false;
+                        selected_item = None;
+                        item_image = false;
+                        combat_menu = None;
+                        scene_error = None;
+                        page = 0;
+                        choice_page = 0;
+                        item_page = 0;
+                        scene_lines = None;
+                        dirty = true;
+                        relayout!();
+                    }
+                    Err(error) => {
+                        saves_error = Some(error);
+                        dirty = true;
+                        relayout!();
+                    }
+                }
+            };
+        }
+        // The autosave on every scene change, best effort.
+        macro_rules! autosave {
+            () => {
+                if let (Some(story), Some(current)) = (story.as_ref(), current.as_ref()) {
+                    if let Ok(engine) = story.engine.snapshot() {
+                        let state = saves::SaveState {
+                            engine,
+                            active_map: story.active_map.clone(),
+                            label: scene_label(story),
+                        };
+                        let _ = saves::write(&saves::autosave_path(&current.save_key), &state);
+                    }
+                }
+            };
+        }
+        // The outcome of a choice, a fight pick, or a save load: the page,
+        // the rows, the pick list, and the autosave agree on the new scene
+        // after it, and a failure shows under the prose instead of
+        // vanishing.
+        macro_rules! advance {
+            ($outcome:expr) => {
+                match $outcome {
+                    Ok(()) => {
+                        combat_menu = None;
+                        scene_error = None;
+                        choice_page = 0;
+                        scene_image = false;
+                        selected_item = None;
+                        item_image = false;
+                        item_page = 0;
+                        page = 0;
+                        scene_lines = None;
+                        dirty = true;
+                        autosave!();
+                        relayout!();
+                    }
+                    Err(error) => {
+                        scene_error = Some(error);
+                        scene_lines = None;
+                        // The reason closes the page, where the error line
+                        // lands: the relayout clamps this to the last page.
+                        page = usize::MAX;
+                        dirty = true;
+                        relayout!();
+                    }
+                }
+            };
+        }
+        match tapped {
+            Some(Action::PageForward) => {
+                page = (page + 1).min(pages - 1);
+                dirty = true;
+            }
+            Some(Action::PageBack) => {
+                page = page.saturating_sub(1);
+                dirty = true;
+            }
+            Some(Action::Choose(index)) => {
+                // "use item" and "special" pick a target before a round
+                // resolves, so they open their list instead of choosing.
+                let action = story.as_ref().and_then(|story| story.combat_action(index));
+                match action {
+                    Some(oink_core::CombatAction::UseItem) => {
+                        combat_menu = Some(CombatMenu::Items);
+                        scene_error = None;
+                        choice_page = 0;
+                        dirty = true;
+                        relayout!();
+                    }
+                    Some(oink_core::CombatAction::Special) => {
+                        combat_menu = Some(CombatMenu::Spells);
+                        scene_error = None;
+                        choice_page = 0;
+                        dirty = true;
+                        relayout!();
+                    }
+                    _ => {
+                        let outcome = match story.as_mut() {
+                            Some(story) => story.choose(index),
+                            None => Err(String::from("no game is open")),
+                        };
+                        advance!(outcome);
+                    }
+                }
+            }
+            Some(Action::CombatItem(index)) => {
+                let outcome = match story.as_mut() {
+                    Some(story) => {
+                        let picks = story.combat_items();
+                        match picks.get(index) {
+                            Some((id, _)) => {
+                                let id = id.clone();
+                                story.combat_use_item(&id)
+                            }
+                            None => Err(String::from("that item is not in the list")),
+                        }
+                    }
+                    None => Err(String::from("no game is open")),
+                };
+                advance!(outcome);
+            }
+            Some(Action::CombatSpell(index)) => {
+                let outcome = match story.as_mut() {
+                    Some(story) => {
+                        let picks = story.combat_spells();
+                        match picks.get(index) {
+                            Some((id, _)) => {
+                                let id = id.clone();
+                                story.combat_cast_spell(&id)
+                            }
+                            None => Err(String::from("that spell is not in the list")),
+                        }
+                    }
+                    None => Err(String::from("no game is open")),
+                };
+                advance!(outcome);
+            }
+            Some(Action::CombatMenuBack) => {
+                combat_menu = None;
+                choice_page = 0;
+                dirty = true;
+                relayout!();
+            }
+            Some(Action::ShowImage) => {
+                scene_image = true;
+                dirty = true;
+            }
+            Some(Action::BackToText) => {
+                scene_image = false;
+                dirty = true;
+            }
+            Some(Action::MoreChoices) => {
+                choice_page += 1;
+                dirty = true;
+            }
+            Some(Action::LessChoices) => {
+                choice_page = choice_page.saturating_sub(1);
+                dirty = true;
+            }
+            Some(Action::OpenItem(index)) => {
+                if let Some(story) = story.as_ref() {
+                    let ids = story.item_ids();
+                    if let Some(id) = ids.get(index) {
+                        selected_item = Some(id.clone());
+                        item_image = false;
+                        page = 0;
+                        dirty = true;
+                        relayout!();
+                    }
+                }
+            }
+            Some(Action::ItemBack) => {
+                selected_item = None;
+                item_image = false;
+                page = 0;
+                dirty = true;
+                relayout!();
+            }
+            Some(Action::ShowItemImage) => {
+                item_image = true;
+                dirty = true;
+            }
+            Some(Action::BackToItemDetail) => {
+                item_image = false;
+                dirty = true;
+            }
+            Some(Action::MoreItems) => {
+                item_page += 1;
+                dirty = true;
+            }
+            Some(Action::LessItems) => {
+                item_page = item_page.saturating_sub(1);
+                dirty = true;
+            }
+            Some(Action::NextDice) => {
+                if let Some(story) = story.as_mut() {
+                    story.next_dice();
+                }
+                dirty = true;
+            }
+            Some(Action::OpenGame(index)) => {
+                if let Some(entry) = library.get(index).cloned() {
+                    let game = GameRef {
+                        path: entry.path,
+                        save_key: entry.save_key,
+                    };
+                    // The splash covers the load and holds for a moment, so
+                    // a fast game does not flash the logo.
+                    let opened = load_game(&rig, gfx, top, bottom, splash_logo.as_ref(), &game);
+                    match opened {
+                        Ok((opened_story, resolved)) => {
+                            story = Some(opened_story);
+                            current = Some(resolved);
+                            library_notice = None;
+                            saves_error = None;
+                            view = VIEW_SCENE;
+                            scene_image = false;
+                            selected_item = None;
+                            item_image = false;
+                            combat_menu = None;
+                            scene_error = None;
+                            page = 0;
+                            choice_page = 0;
+                            item_page = 0;
+                            library_page = 0;
+                            scene_lines = None;
+                            // Two games can name a picture the same way: the
+                            // textures of the old one must not answer for the
+                            // new one, and an in-flight decode must not land
+                            // in its place.
+                            picture_cache = images::Cache::new();
+                            pending = None;
+                            dirty = true;
+                            relayout!();
+                        }
+                        Err(error) => {
+                            // The library stays, with the reason on the page:
+                            // a game that fails does not replace the one that
+                            // is open.
+                            library_notice = Some(error);
+                            view = VIEW_LIBRARY;
+                            dirty = true;
+                            relayout!();
+                        }
+                    }
+                }
+            }
+            Some(Action::NextGames) => {
+                let last = library.len().saturating_sub(1) / CHOICES_PER_PAGE;
+                library_page = (library_page + 1).min(last);
+                page = 0;
+                dirty = true;
+                relayout!();
+            }
+            Some(Action::PreviousGames) => {
+                library_page = library_page.saturating_sub(1);
+                page = 0;
+                dirty = true;
+                relayout!();
+            }
+            Some(Action::SaveSlot(slot)) => {
+                if let (Some(story), Some(current)) = (story.as_ref(), current.as_ref()) {
+                    // The envelope takes the RAW engine snapshot: wrapping it
+                    // again would put the wrong JSON in the engine field, and
+                    // the restore would find no version.
+                    match story.engine.snapshot() {
+                        Ok(engine) => {
+                            let state = saves::SaveState {
+                                engine,
+                                active_map: story.active_map.clone(),
+                                label: scene_label(story),
+                            };
+                            match saves::write(&saves::slot_path(&current.save_key, slot), &state) {
+                                Ok(()) => {
+                                    saves_error = None;
+                                    dirty = true;
+                                    relayout!();
+                                }
+                                Err(error) => {
+                                    saves_error = Some(error);
+                                    dirty = true;
+                                    relayout!();
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            saves_error = Some(error.to_string());
+                            dirty = true;
+                            relayout!();
+                        }
+                    }
+                }
+            }
+            Some(Action::LoadSlot(slot)) => {
+                if let Some(current) = current.as_ref() {
+                    let path = saves::slot_path(&current.save_key, slot);
+                    let outcome = restore_save(&mut story, &path);
+                    apply_restore!(outcome);
+                }
+            }
+            Some(Action::LoadAutosave) => {
+                if let Some(current) = current.as_ref() {
+                    let path = saves::autosave_path(&current.save_key);
+                    let outcome = restore_save(&mut story, &path);
+                    apply_restore!(outcome);
+                }
+            }
+            Some(Action::CloseMenu) => {
+                view = VIEW_SCENE;
+                scene_image = false;
+                page = 0;
+                dirty = true;
+                relayout!();
+            }
+            Some(Action::Restart) => {
+                if let Some(game) = current.clone() {
+                    let reopened = load_game(&rig, gfx, top, bottom, splash_logo.as_ref(), &game);
+                    match reopened {
+                        Ok((opened_story, resolved)) => {
+                            story = Some(opened_story);
+                            current = Some(resolved);
+                            library_notice = None;
+                            saves_error = None;
+                            scene_lines = None;
+                            view = VIEW_SCENE;
+                            scene_image = false;
+                            page = 0;
+                            choice_page = 0;
+                            item_page = 0;
+                            selected_item = None;
+                            item_image = false;
+                            combat_menu = None;
+                            scene_error = None;
+                            picture_cache = images::Cache::new();
+                            pending = None;
+                            dirty = true;
+                            relayout!();
+                        }
+                        Err(error) => {
+                            library_notice = Some(error);
+                            view = VIEW_LIBRARY;
+                            dirty = true;
+                            relayout!();
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+
+        // An action changed the state: rebuild the rows the render shows.
+        // The action may have opened a game or loaded a save, so the dice
+        // overlay follows the scene shown now, not the one before it.
+        if dirty {
+            dice_shown = view == VIEW_SCENE
+                && story
+                    .as_ref()
+                    .is_some_and(|story| story.dice_check().is_some());
+            rows = build_rows!();
+            dirty = false;
+        }
+
+        // One render: the reading page and the touch page, with the text
+        // parsed fresh into a cleared buffer.
+        rig.clear();
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C2D_TargetClear(top, PAPER);
+        C2D_TargetClear(bottom, PAPER);
+
+        scene_begin(top, 240, 400);
+        C2D_ViewReset();
+        rect_solid(0.0, 0.0, 0.5, 240.0, BAR_H, BAR);
+        let title_source = if view == VIEW_LIBRARY {
+            String::from("Library")
+        } else if view != VIEW_SCENE {
+            VIEW_TITLES[view].to_owned()
+        } else {
+            match story.as_ref() {
+                Some(story) => story.title.clone(),
+                None => String::from("oink"),
+            }
+        };
+        // A long title shrinks a little, and one still too wide loses its
+        // tail, so it never draws past the bar.
+        let (title_text, title_scale) =
+            fit_text(&rig, &title_source, SCALE_TITLE, SCALE_HINT, TITLE_MAX_W);
+        let title = rig.parse(&title_text);
+        C2D_DrawText(
+            &title,
+            C2D_WITH_COLOR,
+            10.0,
+            (BAR_H - 30.0 * title_scale) / 2.0,
+            0.6,
+            title_scale,
+            title_scale,
+            INK,
+        );
+
+        if dice_shown {
+            // The dice overlay: one photo per rolled die in a centered row,
+            // with the total and the outcome under it.
+            let check = story.as_ref().and_then(|story| story.dice_check());
+            let roll = check.and_then(|check| check.dice.as_ref());
+            if let Some(roll) = roll {
+                let tile = 64.0f32;
+                let gap = 8.0f32;
+                let count = roll.dice.len() as f32;
+                let mut x = (240.0 - (count * tile + (count - 1.0) * gap)) / 2.0;
+                for (index, face) in roll.dice.iter().enumerate() {
+                    if let Some(stem) = dice::face_stem(roll.kind, roll.die, index, *face) {
+                        if let Some(face_image) = dice_faces.get(&stem) {
+                            let w = (*face_image.image.subtex).width as f32;
+                            let h = (*face_image.image.subtex).height as f32;
+                            let scale = (tile / w).min(tile / h);
+                            let y = 110.0 + (tile - h * scale) / 2.0;
+                            draw_image_at(face_image.image, x, y, 0.6, scale, scale);
+                        }
+                    }
+                    x += tile + gap;
+                }
+                let total = rig.parse(&format!("Totale: {}", roll.total));
+                C2D_DrawText(
+                    &total,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    220.0,
+                    0.6,
+                    SCALE_TITLE,
+                    SCALE_TITLE,
+                    INK,
+                );
+            }
+            if let Some(check) = check {
+                let outcome = rig.parse(&oink_ui::reader::outcome_word(&check.outcome));
+                C2D_DrawText(
+                    &outcome,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    250.0,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    INK,
+                );
+            }
+        } else if (view == VIEW_SCENE && scene_image) || (view == VIEW_INVENTORY && item_image) {
+            // The scene or item picture, fitted into the page. The demo's
+            // art ships as tex3ds textures in the romfs (converted at
+            // build time by `make 3ds-art`), so the first tap imports one
+            // whole and draws it in the same frame. The games from the SD
+            // card have no such file: their PNGs decode on a thread, and
+            // the placeholder covers the wait and a missing or
+            // undecodable picture.
+            let name: Option<String> = if view == VIEW_SCENE {
+                story
+                    .as_ref()
+                    .and_then(|story| story.page_picture().map(str::to_owned))
+            } else {
+                selected_item
+                    .as_ref()
+                    .and_then(|id| story.as_ref().and_then(|story| story.item_detail(id)))
+                    .and_then(|detail| detail.image)
+            };
+            let mut drawn = false;
+            if let Some(name) = &name {
+                if picture_cache.peek(name).is_none() {
+                    // The converted texture of the game, at its own root:
+                    // the romfs for the built-in game, the game folder on
+                    // the card otherwise.
+                    if let Some(path) = story.as_ref().and_then(|story| story.art_path(name)) {
+                        if let Some(image) = images::load_t3x_art(&path) {
+                            picture_cache.insert(name, image);
+                        }
+                    }
+                }
+                if let Some(image) = picture_cache.peek(name) {
+                    let w = image.subtex.width as f32;
+                    let h = image.subtex.height as f32;
+                    // The picture sits under the title bar, in the prose
+                    // area: it starts at PROSE_TOP and keeps the bottom
+                    // margin, so it never covers the bar.
+                    let scale = (216.0 / w).min(330.0 / h).min(1.0);
+                    let x = (240.0 - w * scale) / 2.0;
+                    let y = 40.0 + (330.0 - h * scale) / 2.0;
+                    draw_image_at(
+                        C2D_Image {
+                            tex: image.tex,
+                            subtex: &image.subtex,
+                        },
+                        x,
+                        y,
+                        0.6,
+                        scale,
+                        scale,
+                    );
+                    drawn = true;
+                } else {
+                    let queued = pending.as_ref().is_some_and(|(q, _)| q == name);
+                    if !queued {
+                        if let Some(bytes) = story
+                            .as_ref()
+                            .and_then(|story| story.images.get(name))
+                            .cloned()
+                        {
+                            let (sender, receiver) = mpsc::channel();
+                            std::thread::spawn(move || {
+                                let _ = sender.send(unsafe { images::decode_rgba(&bytes) });
+                            });
+                            pending = Some((name.clone(), receiver));
+                        }
+                    }
+                }
+            }
+            if !drawn {
+                rect_solid(12.0, 12.0, 0.5, 216.0, 320.0, BUTTON);
+                let loading = pending
+                    .as_ref()
+                    .is_some_and(|(queued, _)| name.as_deref() == Some(queued.as_str()));
+                let caption = rig.parse(if loading {
+                    "Loading picture…"
+                } else {
+                    "No picture"
+                });
+                C2D_DrawText(
+                    &caption,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    160.0,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    INK,
+                );
+            }
+        } else {
+            let first = page * LINES_PER_PAGE;
+            for (i, (line, heading)) in current_lines
+                .iter()
+                .skip(first)
+                .take(LINES_PER_PAGE)
+                .enumerate()
+            {
+                if line.is_empty() {
+                    continue;
+                }
+                let text = rig.parse(line);
+                let color = if *heading { INK } else { BODY };
+                C2D_DrawText(
+                    &text,
+                    C2D_WITH_COLOR,
+                    12.0,
+                    PROSE_TOP + LINE_H * i as f32,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    color,
+                );
+            }
+            if pages > 1 {
+                let indicator = rig.parse(&format!("page {} of {}", page + 1, pages));
+                C2D_DrawText(
+                    &indicator,
+                    C2D_WITH_COLOR,
+                    12.0,
+                    380.0,
+                    0.6,
+                    SCALE_HINT,
+                    SCALE_HINT,
+                    INK,
+                );
+            }
+        }
+
+        scene_begin(bottom, 240, 320);
+        C2D_ViewReset();
+        let row_boxes = layout_rows(&rig, &rows);
+        for row_box in &row_boxes {
+            let hit = touch.is_some_and(|(bx, by)| {
+                (ROW_X0..=ROW_X1).contains(&bx)
+                    && (row_box.y..=(row_box.y + row_box.h)).contains(&by)
+            });
+            let fill = if hit { BUTTON_TAP } else { BUTTON };
+            rect_solid(ROW_X0, row_box.y, 0.5, ROW_X1 - ROW_X0, row_box.h, fill);
+            let text_h = row_box.lines.len() as f32 * LINE_H;
+            let mut y = row_box.y + (row_box.h - text_h) / 2.0;
+            for line in &row_box.lines {
+                let text = rig.parse(line);
+                C2D_DrawText(
+                    &text,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    y,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    INK,
+                );
+                y += LINE_H;
+            }
+        }
+        rect_solid(0.0, 308.0, 0.5, 240.0, 12.0, BAR);
+
+        // SYNCDRAW blocks inside FrameBegin until the vblank, so the drawn
+        // frame already paces itself there. A second wait after FrameEnd
+        // would spend two vblanks on every answer; the idle path above
+        // keeps the loop ticking when nothing draws.
+        C3D_FrameEnd(0);
+    }
+}
+
+/// The label of a save: the first line of the scene, trimmed short.
+fn scene_label(story: &Story) -> String {
+    let text = story
+        .blocks
+        .first()
+        .map(String::as_str)
+        .unwrap_or(story.title.as_str());
+    let text = text.trim();
+    if text.chars().count() > 40 {
+        let mut out: String = text.chars().take(40).collect();
+        out.push('…');
+        out
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Loads one save file into the open story.
+fn restore_save(story: &mut Option<Story>, path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("the save does not read: {error}"))?;
+    match story.as_mut() {
+        Some(story) => story.restore(&text),
+        None => Err(String::from("no story is open")),
+    }
+}
+
+/// Opens the archive of the current game. The seed stays free, like on the
+/// other players.
+unsafe fn open_game(game: &GameRef) -> Result<(Story, GameRef), String> {
+    let archive_text = std::fs::read_to_string(&game.path)
+        .map_err(|error| format!("the archive does not read: {error}"))?;
+    let archive = oink_bundle::Archive::decode(&archive_text)
+        .map_err(|error| format!("the archive does not decode: {error}"))?;
+    let builtin = game.path.starts_with("romfs:");
+    // The built-in game keys its saves by the fingerprint of its story, so
+    // two builds never share slots; a game from the card keeps the name of
+    // its archive, which is also the folder of its converted art.
+    let save_key = if builtin {
+        format!("{:016x}", archive.fingerprint())
+    } else {
+        game.save_key.clone()
+    };
+    let art_root = if builtin {
+        String::from("romfs:")
+    } else {
+        format!("{SD_ROOT}/{save_key}")
+    };
+    let mut story = Story::open(archive, None)?;
+    story.load_art_dir(&art_root);
+    Ok((
+        story,
+        GameRef {
+            path: game.path.clone(),
+            save_key,
+        },
+    ))
+}
+
+/// Shows the splash, opens the game behind it, and holds the logo for a
+/// moment before the scene replaces it. The caller owns the logo: the GPU
+/// reads its pixels after the splash frame ends.
+unsafe fn load_game(
+    rig: &Rig,
+    gfx: &Gfx,
+    top: C3D_RenderTarget,
+    bottom: C3D_RenderTarget,
+    logo: Option<&images::Image>,
+    game: &GameRef,
+) -> Result<(Story, GameRef), String> {
+    splash(rig, top, bottom, logo);
+    let start = osGetTime();
+    let opened = open_game(game);
+    while osGetTime().saturating_sub(start) < LOAD_SPLASH_MS {
+        gfx.wait_for_vblank();
+    }
+    opened
+}
+
+/// The identity of the built-in game, read without opening the story: its
+/// title for the library row, and the fingerprint that keys its saves.
+fn builtin_entry() -> Result<LibraryEntry, String> {
+    let text = std::fs::read_to_string(BUILTIN_PATH)
+        .map_err(|error| format!("the built-in archive does not read: {error}"))?;
+    let archive = oink_bundle::Archive::decode(&text)
+        .map_err(|error| format!("the built-in archive does not decode: {error}"))?;
+    let label = if archive.title.trim().is_empty() {
+        String::from("Built-in game")
+    } else {
+        archive.title.clone()
+    };
+    Ok(LibraryEntry {
+        label,
+        path: String::from(BUILTIN_PATH),
+        save_key: format!("{:016x}", archive.fingerprint()),
+    })
+}
+
+/// The titles of the library: the built-in game first, then every archive
+/// on the card, by file name. The names are the labels, because reading
+/// each archive at boot would parse the whole story for a title.
+fn scan_library(builtin: &LibraryEntry) -> Vec<LibraryEntry> {
+    let mut entries = vec![builtin.clone()];
+    if let Ok(dir) = std::fs::read_dir(SD_ROOT) {
+        let mut names: Vec<String> = dir
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".oink") && !name.starts_with('.'))
+            .collect();
+        names.sort();
+        for name in names {
+            let stem = name.trim_end_matches(".oink").to_owned();
+            entries.push(LibraryEntry {
+                label: stem.clone(),
+                path: format!("{SD_ROOT}/{name}"),
+                save_key: stem,
+            });
+        }
+    }
+    entries
+}

@@ -493,9 +493,14 @@ envelope must stay at or under 32 MiB, the Cobalt shelf download limit.
 Base64 and JSON escaping can push a bundle from inside the first limit past
 the second, so both are checked.
 
-`oink pack BUNDLE_DIR [-o FILE]` writes the envelope and prints its size, its
-picture count, and its path. The printed size is the raw content size. It
-defaults to `<bundle name>.oink` beside the bundle directory. See the
+`oink pack BUNDLE_DIR [-o FILE] [--no-images]` writes the envelope and prints
+its size, its picture count, and its path. The printed size is the raw
+content size. It defaults to `<bundle name>.oink` beside the bundle
+directory. `--no-images` keeps the picture references and the existence
+check (the pack still reads every referenced picture, so a missing one is
+an error), but drops the bytes: for a player that ships the art beside the
+story, as the 3DS does with its romfs textures. An envelope without the
+pictures is a valid envelope of the same version. See the
 [Kobo guide](../kobo.md) for the transfer to a reader.
 
 The `fs` feature is off for a device player: `cargo check -p oink-bundle

@@ -128,7 +128,7 @@ oink/
 │       └── archive.rs   # the .oink JSON envelope: pack, encode, decode, load
 ├── oink-cli/            # the `oink` command: `run` plays a bundle, `pack` writes a .oink archive
 │   ├── src/
-│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain] [--debug]; oink pack <BUNDLE_DIR> [-o FILE]
+│   │   ├── main.rs      # clap: oink run <BUNDLE_DIR> [--seed N] [--choices 1,3,2] [--plain] [--debug]; oink pack <BUNDLE_DIR> [-o FILE] [--no-images]
 │   │   ├── saves.rs     # numbered save slots in a `saves` directory beside the bundle
 │   │   ├── markup.rs    # emphasis markup in prose: **bold**, *italic*, _italic_
 │   │   ├── wrap.rs      # word wrap over styled fragments
@@ -146,6 +146,12 @@ oink/
 │       └── docs.rs      # runs the Ink examples in docs/ against the demo rulebook
 ├── players/             # device players, one crate each
 │   ├── assets/dice/     # the dice face photos both players embed
+│   ├── 3ds/             # the Nintendo 3DS/2DS player: homebrew, own workspace
+│   │   ├── Cargo.toml   # own workspace, Apache-2.0, ctru-rs from git
+│   │   ├── romfs/       # the built-in game pack, the art, dice, and logo .t3x
+│   │   ├── c/           # vendored lodepng and the citro3d texture helpers
+│   │   └── src/         # main (play loop), story, c2d (bindings),
+│   │                    # images (runtime PNG), dice (tex3ds faces), saves
 │   └── kobo/            # the Kobo player: a Cobalt app, outside the workspace
 │       ├── Cargo.toml   # own workspace, AGPL-3.0-only, kobo-sdk from ../Cobalt
 │       ├── cobalt-app.json # the Cobalt app manifest
@@ -281,6 +287,17 @@ admits signed Store packages or its own built-in applications:
 `make kobo-install VOLUME=<mount>` builds `target/kobo/KoboRoot.tgz` and
 copies it across. That overwrites the runtime on the reader.
 
+The 3DS player is also its own workspace. It needs a local devkitPro install
+with devkitARM, the Rust nightly toolchain, and cargo-3ds. Set `DEVKITPRO` and
+`DEVKITARM` before you build. The workspace commands do not reach it:
+`make 3ds`, `make 3ds-release`, `make 3ds-lint`, and `make 3ds-test` do.
+`make 3ds-demo` packs the demo into the romfs, `make 3ds-game GAME=<dir>`
+packs any other game into it, `make 3ds-art` and `make 3ds-logo` convert
+the demo art and the mascot with tex3ds, `make 3ds-dice` converts the dice
+photos, and `make 3ds-copy SD=<mount>` writes the `.3dsx` and the `.smdh`
+to a card. See [players/3ds/README.md](players/3ds/README.md) for the
+toolchain steps.
+
 Always run `make test` (and `make lint` before committing) after engine
 changes. The terminal player is the manual test bed: `make run`, or
 `cargo run -p oink-cli -- run examples/high-pass`. For a repeatable walk, add
@@ -400,6 +417,30 @@ theme, and deployment.
       so a Kobo reader plays the fight with `Engine::choose(index)` (the
       pick actions have no target list there and do nothing until
       re-picked).
+- [x] Nintendo 3DS/2DS player (`players/3ds`): homebrew `.3dsx` built with a
+      local devkitPro install (devkitARM through cargo-3ds), book mode with
+      hinge on the right and no view rotation (the framebuffer is natively
+      portrait), the engine with prose and choices on the two screens, the
+      panels behind the shoulder cycling with descriptions on the reading
+      page, inventory detail pages, saves on the SD (three slots plus
+      autosave), the library with the SD archives, and the dice overlay
+      through tex3ds textures. A fight shows both fighters and the round log
+      on the reading page, with the action menu on the touch page: use item
+      and special open their pick list, a rejected action writes its reason
+      under the prose, and a trigger interrupt ends the fight as
+      `interrupted` like every other player. The player boots into the
+      library, lists the built-in game first, and SELECT returns to it from
+      the story. The 804 MHz speedup runs on New models. The startup splash
+      shows the mascot with "powered by oink" for three seconds, and every
+      game opens behind the same splash. The .3dsx packs an oink icon and
+      title through smdhtool and 3dsxtool. `make 3ds-game GAME=<dir>`
+      embeds one game as the built-in title, with its art converted by
+      `make 3ds-art`, and a game from the SD card can ship its own `art/`
+      folder beside the archive: both import whole, with no PNG decode. A
+      game packed the plain way decodes its pictures at runtime (lodepng,
+      RGBA5551 in the PICA channel order). A `.cia` build stays out of
+      scope: the player ships as a `.3dsx`, and makerom is not in the
+      devkitPro repositories.
 - [x] Gamebook conversion skill: `.agents/skills/convert-gamebook` turns a
       PDF/EPUB gamebook into a bundle under a user ruleset and playtests it
       with the CLI.
