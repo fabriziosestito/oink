@@ -102,11 +102,23 @@ const PROSE_TOP: f32 = 40.0;
 const PROSE_MAX_W: f32 = 216.0;
 const LINES_PER_PAGE: usize = 22;
 
-// The touch page rows: up to seven fit over the bottom bar.
-const ROW_H: f32 = 40.0;
-const ROW_X0: f32 = 16.0;
-const ROW_X1: f32 = 224.0;
+// The touch page rows. A row wraps its label to more lines, because a
+// choice in Italian or in French runs longer than the same choice in
+// English, and the box is a little taller to hold it. The text keeps a
+// 208 px column inside the box.
+const ROW_X0: f32 = 8.0;
+const ROW_X1: f32 = 232.0;
+const ROW_TEXT_W: f32 = 208.0;
+const ROW_TOP: f32 = 30.0;
+const ROW_BOTTOM: f32 = 306.0;
+const ROW_PAD: f32 = 6.0;
+const ROW_GAP: f32 = 6.0;
+const ROW_MAX_LINES: usize = 3;
 const CHOICES_PER_PAGE: usize = 4;
+
+// The title bar: the label fits this width at the title scale, and never
+// draws past the bar.
+const TITLE_MAX_W: f32 = 222.0;
 
 // The touch debounce. The resistive panel drops samples while the stylus
 // stays down and bounces at the lift, and without this pair every dropout
@@ -280,6 +292,128 @@ unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
         lines.push(line);
     }
     lines
+}
+
+/// The lines of one touch row: the label wrapped to the row width at the
+/// row scale, at most `max_lines` lines. A word wider than the box breaks
+/// by character, and a label that still needs more lines loses its tail to
+/// an ellipsis, so no row draws outside its box.
+unsafe fn row_lines(rig: &Rig, label: &str, max_lines: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in wrap(rig, label, SCALE, ROW_TEXT_W) {
+        if rig.width(&line, SCALE) <= ROW_TEXT_W {
+            lines.push(line);
+            continue;
+        }
+        // One word wider than the column: cut it at the character that
+        // crosses the edge.
+        let mut chunk = String::new();
+        for ch in line.chars() {
+            let mut candidate = chunk.clone();
+            candidate.push(ch);
+            if !chunk.is_empty() && rig.width(&candidate, SCALE) > ROW_TEXT_W {
+                lines.push(std::mem::take(&mut chunk));
+            }
+            chunk.push(ch);
+        }
+        if !chunk.is_empty() {
+            lines.push(chunk);
+        }
+    }
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            while !last.is_empty() && rig.width(&format!("{last}…"), SCALE) > ROW_TEXT_W {
+                last.pop();
+            }
+            last.push('…');
+        }
+    }
+    lines
+}
+
+/// The box of one touch row: its wrapped lines and the rectangle that
+/// holds them, in book coordinates.
+struct RowBox {
+    lines: Vec<String>,
+    y: f32,
+    h: f32,
+}
+
+/// Lays the touch rows out under the bar. Each row wraps its label to
+/// `ROW_MAX_LINES` lines at most. When the rows do not fit the touch page
+/// the gap shrinks first, then the line count drops, and one line per row
+/// is the last resort.
+unsafe fn layout_rows(rig: &Rig, rows: &[(String, Action)]) -> Vec<RowBox> {
+    let avail = ROW_BOTTOM - ROW_TOP;
+    let mut gap = ROW_GAP;
+    let mut max_lines = ROW_MAX_LINES;
+    loop {
+        let lines: Vec<Vec<String>> = rows
+            .iter()
+            .map(|(label, _)| row_lines(rig, label, max_lines))
+            .collect();
+        let heights: Vec<f32> = lines
+            .iter()
+            .map(|lines| lines.len() as f32 * LINE_H + ROW_PAD * 2.0)
+            .collect();
+        let total = heights.iter().sum::<f32>() + gap * rows.len().saturating_sub(1) as f32;
+        if total <= avail {
+            let mut y = ROW_TOP;
+            let mut boxes = Vec::with_capacity(rows.len());
+            for (lines, h) in lines.into_iter().zip(heights) {
+                boxes.push(RowBox { lines, y, h });
+                y += h + gap;
+            }
+            return boxes;
+        }
+        if gap > 2.0 {
+            gap = (gap - 2.0).max(2.0);
+        } else if max_lines > 1 {
+            // One line fewer, with the full gap back: a wrapped row beats
+            // a squeezed page.
+            max_lines -= 1;
+            gap = ROW_GAP;
+        } else {
+            // More rows than the page holds even at one line: pack them
+            // tight, so the bottom rows stay tappable.
+            let step = avail / rows.len().max(1) as f32;
+            return rows
+                .iter()
+                .enumerate()
+                .map(|(i, (label, _))| RowBox {
+                    lines: row_lines(rig, label, 1),
+                    y: ROW_TOP + step * i as f32,
+                    h: (step - 1.0).max(LINE_H),
+                })
+                .collect();
+        }
+    }
+}
+
+/// Fits a one-line label into `max_w`: the scale drops by steps, no lower
+/// than `min_scale`, and a label still too wide loses its tail to an
+/// ellipsis. The label and the scale it draws at come back together.
+unsafe fn fit_text(rig: &Rig, text: &str, scale: f32, min_scale: f32, max_w: f32) -> (String, f32) {
+    let mut fitted = scale;
+    while fitted > min_scale && rig.width(text, fitted) > max_w {
+        fitted = (fitted - 0.05).max(min_scale);
+    }
+    if rig.width(text, fitted) <= max_w {
+        return (text.to_owned(), fitted);
+    }
+    let mut short = String::new();
+    for ch in text.chars() {
+        let mut candidate = short.clone();
+        candidate.push(ch);
+        candidate.push('…');
+        if rig.width(&candidate, fitted) > max_w {
+            break;
+        }
+        short.push(ch);
+    }
+    short.push('…');
+    (short, fitted)
 }
 
 fn main() {
@@ -516,7 +650,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     } else {
                         "  "
                     };
-                    current_lines.push((format!("{mark}{}. {}", start + i + 1, entry.label), true));
+                    let label = format!("{mark}{}. {}", start + i + 1, entry.label);
+                    for line in wrap(&rig, &label, SCALE, PROSE_MAX_W) {
+                        current_lines.push((line, true));
+                    }
                 }
                 if library.len() > CHOICES_PER_PAGE {
                     current_lines.push((format!("{} titles in all", library.len()), false));
@@ -1003,11 +1140,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         let mut rows = build_rows!();
 
         // The tap: the row hit by the stylus at the press edge, and the
-        // action it runs. A held stylus does not repeat: after a choice the
-        // rebuilt rows would put another choice under the same finger.
+        // action it runs. The boxes come from the same layout the render
+        // uses, so a wrapped row and its tap agree.
+        let tap_boxes = layout_rows(&rig, &rows);
         let hit_row = |bx: f32, by: f32, row: usize| {
-            let y = 30.0 + ROW_H * row as f32;
-            (ROW_X0..=ROW_X1).contains(&bx) && (y..=(y + 32.0)).contains(&by)
+            tap_boxes.get(row).is_some_and(|row_box| {
+                (ROW_X0..=ROW_X1).contains(&bx)
+                    && (row_box.y..=(row_box.y + row_box.h)).contains(&by)
+            })
         };
         let mut tapped: Option<Action> = None;
         if touch_started {
@@ -1402,7 +1542,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         scene_begin(top, 240, 400);
         C2D_ViewReset();
         rect_solid(0.0, 0.0, 0.5, 240.0, BAR_H, BAR);
-        let title_text = if view == VIEW_LIBRARY {
+        let title_source = if view == VIEW_LIBRARY {
             String::from("Library")
         } else if view != VIEW_SCENE {
             VIEW_TITLES[view].to_owned()
@@ -1412,15 +1552,19 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 None => String::from("oink"),
             }
         };
+        // A long title shrinks a little, and one still too wide loses its
+        // tail, so it never draws past the bar.
+        let (title_text, title_scale) =
+            fit_text(&rig, &title_source, SCALE_TITLE, SCALE_HINT, TITLE_MAX_W);
         let title = rig.parse(&title_text);
         C2D_DrawText(
             &title,
             C2D_WITH_COLOR,
             10.0,
-            4.0,
+            (BAR_H - 30.0 * title_scale) / 2.0,
             0.6,
-            SCALE_TITLE,
-            SCALE_TITLE,
+            title_scale,
+            title_scale,
             INK,
         );
 
@@ -1601,22 +1745,30 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
 
         scene_begin(bottom, 240, 320);
         C2D_ViewReset();
-        for (row, (label, _)) in rows.iter().enumerate() {
-            let y = 30.0 + ROW_H * row as f32;
-            let hit = touch.is_some_and(|(bx, by)| hit_row(bx, by, row));
+        let row_boxes = layout_rows(&rig, &rows);
+        for row_box in &row_boxes {
+            let hit = touch.is_some_and(|(bx, by)| {
+                (ROW_X0..=ROW_X1).contains(&bx)
+                    && (row_box.y..=(row_box.y + row_box.h)).contains(&by)
+            });
             let fill = if hit { BUTTON_TAP } else { BUTTON };
-            rect_solid(ROW_X0, y, 0.5, ROW_X1 - ROW_X0, 32.0, fill);
-            let text = rig.parse(label);
-            C2D_DrawText(
-                &text,
-                C2D_WITH_COLOR | C2D_ALIGN_CENTER,
-                120.0,
-                y + 7.0,
-                0.6,
-                SCALE,
-                SCALE,
-                INK,
-            );
+            rect_solid(ROW_X0, row_box.y, 0.5, ROW_X1 - ROW_X0, row_box.h, fill);
+            let text_h = row_box.lines.len() as f32 * LINE_H;
+            let mut y = row_box.y + (row_box.h - text_h) / 2.0;
+            for line in &row_box.lines {
+                let text = rig.parse(line);
+                C2D_DrawText(
+                    &text,
+                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+                    120.0,
+                    y,
+                    0.6,
+                    SCALE,
+                    SCALE,
+                    INK,
+                );
+                y += LINE_H;
+            }
         }
         rect_solid(0.0, 308.0, 0.5, 240.0, 12.0, BAR);
 
