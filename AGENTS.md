@@ -424,18 +424,23 @@ theme, and deployment.
       panels behind the shoulder cycling with descriptions on the reading
       page, inventory detail pages, saves on the SD (three slots plus
       autosave), the library with the SD archives, and the dice overlay
-      through tex3ds textures. The player boots into the library, lists the
-      built-in game first, and SELECT returns to it from the story. The
-      804 MHz speedup runs on New models. The startup splash shows the
-      mascot with "powered by oink" for three seconds, and every game opens
-      behind the same splash. The .3dsx packs an oink icon and title
-      through smdhtool and 3dsxtool. `make 3ds-game GAME=<dir>` embeds one
-      game as the built-in title, with its art converted by `make 3ds-art`,
-      and a game from the SD card can ship its own `art/` folder beside the
-      archive: both import whole, with no PNG decode. A game packed the
-      plain way decodes its pictures at runtime (lodepng, RGBA5551 in the
-      PICA channel order). A `.cia` build stays out of scope: the player
-      ships as a `.3dsx`, and makerom is not in the devkitPro repositories.
+      through tex3ds textures. A fight shows both fighters and the round log
+      on the reading page, with the action menu on the touch page: use item
+      and special open their pick list, a rejected action writes its reason
+      under the prose, and a trigger interrupt ends the fight as
+      `interrupted` like every other player. The player boots into the
+      library, lists the built-in game first, and SELECT returns to it from
+      the story. The 804 MHz speedup runs on New models. The startup splash
+      shows the mascot with "powered by oink" for three seconds, and every
+      game opens behind the same splash. The .3dsx packs an oink icon and
+      title through smdhtool and 3dsxtool. `make 3ds-game GAME=<dir>`
+      embeds one game as the built-in title, with its art converted by
+      `make 3ds-art`, and a game from the SD card can ship its own `art/`
+      folder beside the archive: both import whole, with no PNG decode. A
+      game packed the plain way decodes its pictures at runtime (lodepng,
+      RGBA5551 in the PICA channel order). A `.cia` build stays out of
+      scope: the player ships as a `.3dsx`, and makerom is not in the
+      devkitPro repositories.
 - [x] Gamebook conversion skill: `.agents/skills/convert-gamebook` turns a
       PDF/EPUB gamebook into a bundle under a user ruleset and playtests it
       with the CLI.

@@ -22,7 +22,7 @@ use std::rc::Rc;
 use oink_bundle::Archive;
 use oink_core::data::GameData;
 use oink_core::oink_rulebook::Rulebook;
-use oink_core::Engine;
+use oink_core::{CombatAction, Engine};
 use oink_ui::config::UiConfig;
 use oink_ui::content;
 use oink_ui::content::{Log, Scene};
@@ -41,6 +41,9 @@ pub struct Story {
     /// then the compact passive results, the fight lines, and the reader
     /// notices.
     pub blocks: Vec<String>,
+    /// The action menu of the running fight, in the order the touch page
+    /// shows it. Empty outside a fight.
+    pub combat_actions: Vec<CombatAction>,
     /// The session log, newest first: the reader notices of the scenes.
     pub log: Log,
     /// The checks whose dice the overlay shows, in roll order. Empty for a
@@ -88,6 +91,7 @@ impl Story {
             ui,
             scene: Scene::default(),
             blocks: Vec::new(),
+            combat_actions: Vec::new(),
             log: Log::new(oink_ui::LOG_ENTRIES),
             dice_queue: std::collections::VecDeque::new(),
             active_map: None,
@@ -108,6 +112,74 @@ impl Story {
             .engine
             .choose(index)
             .map_err(|error| format!("that choice does not work: {error}"))?;
+        self.after(event);
+        Ok(())
+    }
+
+    /// The action the fight menu offers at one index. `None` outside a
+    /// fight, where the index picks a story choice instead.
+    pub fn combat_action(&self, index: usize) -> Option<CombatAction> {
+        self.combat_actions.get(index).copied()
+    }
+
+    /// True while the engine runs a fight.
+    pub fn in_combat(&self) -> bool {
+        self.scene.combat.is_some()
+    }
+
+    /// The consumables the fight can use, as id and display name, in the
+    /// order the engine lists them.
+    pub fn combat_items(&self) -> Vec<(String, String)> {
+        self.engine
+            .combat_item_ids()
+            .into_iter()
+            .map(|id| {
+                let name = self
+                    .rulebook
+                    .items
+                    .get(&id)
+                    .map(|item| item.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                (id, name)
+            })
+            .collect()
+    }
+
+    /// The spells the fight can cast, as id and display name.
+    pub fn combat_spells(&self) -> Vec<(String, String)> {
+        self.engine
+            .combat_spell_ids()
+            .into_iter()
+            .map(|id| {
+                let name = self
+                    .rulebook
+                    .spells
+                    .get(&id)
+                    .map(|spell| spell.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                (id, name)
+            })
+            .collect()
+    }
+
+    /// Use one consumable as the combat action. The round resolves, and a
+    /// standing enemy answers.
+    pub fn combat_use_item(&mut self, id: &str) -> Result<(), String> {
+        let event = self
+            .engine
+            .combat_use_item(id)
+            .map_err(|error| format!("that item does not work: {error}"))?;
+        self.after(event);
+        Ok(())
+    }
+
+    /// Cast one spell as the combat action. The call pays the cost, and a
+    /// standing enemy answers.
+    pub fn combat_cast_spell(&mut self, id: &str) -> Result<(), String> {
+        let event = self
+            .engine
+            .combat_cast_spell(id)
+            .map_err(|error| format!("that spell does not work: {error}"))?;
         self.after(event);
         Ok(())
     }
@@ -212,6 +284,10 @@ impl Story {
     /// diagnostic. Passive checks show one compact result each, and the
     /// reader notices close the page.
     fn after(&mut self, event: oink_core::Event) {
+        self.combat_actions = match &event {
+            oink_core::Event::Combat { actions, .. } => actions.clone(),
+            _ => Vec::new(),
+        };
         let checks = self.engine.take_checks();
         let changes = self.engine.take_changes();
         self.scene = Scene::from_event(&event, checks);

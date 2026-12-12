@@ -141,6 +141,12 @@ behind the same splash, which holds for a moment while the archive loads.
   the autosave offers Load autosave.
 - A scene with a picture adds Show picture to the touch page. Back to
   text returns to the prose.
+- A fight draws both fighters and the last round on the reading page. Tap
+  an action on the touch page: attack, use item, special, flee, or bribe.
+  Use item and special open the list of what you can use, with Back to the
+  menu. A rejected action writes its reason under the prose. Continue on
+  the last screen hands the story back, and a story trigger can stop the
+  fight early: the story then takes the `interrupted` branch.
 - A scene tagged `# dice: overlay` shows its checks as the dice overlay, with
   one real photo per die, the total, and the outcome. Tap Continue for the
   next check.

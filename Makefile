@@ -87,12 +87,16 @@ kobo-install: kobo-demo
 #   make 3ds-fetch            download the crate dependencies
 #   make 3ds-lint             formatting and clippy
 #   make 3ds-test             compile the tests (run needs 3dslink)
-#   make 3ds-copy SD=<mount>  copy the .3dsx and .smdh to an SD card
+#   make 3ds-copy SD=<mount>  copy the release .3dsx and .smdh to an SD card
 
 # The game a build embeds as its built-in title. One build is one game:
 # this is the whole game choice of the build, and the player lists it
 # first in the library.
 GAME ?= examples/high-pass
+
+# The profile `3ds-copy` reads. The release build is the one to play, and
+# `PROFILE=debug` copies the debug artifacts instead.
+PROFILE ?= release
 
 3ds:
 	cd players/3ds && cargo 3ds build $(ARGS)
@@ -143,8 +147,8 @@ GAME ?= examples/high-pass
 # Homebrew Launcher reads.
 3ds-copy:
 	@test -n "$(SD)" || { echo "usage: make 3ds-copy SD=/run/media/$$USER/<card>" >&2; exit 1; }
-	cp players/3ds/target/armv6k-nintendo-3ds/debug/oink-3ds.3dsx $(SD)/3ds/
-	cp players/3ds/target/armv6k-nintendo-3ds/debug/oink-3ds.smdh $(SD)/3ds/
+	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.3dsx $(SD)/3ds/
+	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.smdh $(SD)/3ds/
 
 # M5Paper firmware player (planned as players/m5paper, built outside the workspace).
 # Requires the espup toolchain: cargo install espup && espup install
