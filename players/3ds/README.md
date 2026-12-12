@@ -24,6 +24,13 @@ cache.
   state notices, and every description: the panels included.
 - The touch page shows only the story choices. A scene with a picture adds
   one entry: Show picture, and Back to text while the picture shows.
+- A fight shows its own page: both fighters with their damage, then the
+  lines of the last round. The touch page carries the action menu, and a
+  failed action writes its reason under the prose instead of vanishing.
+  Use item and Special open their list, one row per consumable or spell,
+  with Back to the menu. The last screen of a fight offers Continue, which
+  hands the story back; a fight a story trigger stops ends the same way and
+  branches on `interrupted` in the story.
 - The shoulder buttons (L and R, plus ZL and ZR on New models) cycle the
   views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
   out of the rotation.
