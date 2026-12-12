@@ -152,12 +152,24 @@ enum Action {
     MoreItems,
     LessItems,
     NextDice,
+    CombatItem(usize),
+    CombatSpell(usize),
+    CombatMenuBack,
     OpenGame(usize),
     PreviousGames,
     NextGames,
     SaveSlot(usize),
     LoadSlot(usize),
     LoadAutosave,
+}
+
+/// The pick list a fight action opens: the consumables behind "use item",
+/// the spells behind "special". The touch page draws the list until a pick
+/// or Back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CombatMenu {
+    Items,
+    Spells,
 }
 
 /// The text helpers: one buffer for the drawn text, one scratch buffer for
@@ -454,6 +466,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut item_page = 0usize;
     let mut selected_item: Option<String> = None;
     let mut item_image = false;
+    // The fight pick list the touch page shows, and the last action that
+    // failed, shown under the prose. Both clear on the next scene.
+    let mut combat_menu: Option<CombatMenu> = None;
+    let mut scene_error: Option<String> = None;
     let mut picture_cache = images::Cache::new();
     let mut dice_faces = dice::Faces::new();
     // The picture decoding on its own thread: one name at a time, with the
@@ -538,6 +554,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         current_lines.push((String::from("Choose a game in the library."), true));
                         current_lines.push((String::new(), false));
                         current_lines.push((String::from("Press SELECT to open it."), false));
+                    }
+                    if let Some(error) = scene_error.as_ref() {
+                        current_lines.push((String::new(), false));
+                        for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
+                            current_lines.push((line, false));
+                        }
                     }
                     scene_lines = Some(current_lines.clone());
                 }
@@ -654,6 +676,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 item_image = false;
                 item_page = 0;
             }
+            combat_menu = None;
+            scene_error = None;
             page = 0;
             dirty = true;
             relayout!();
@@ -666,6 +690,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             if view == VIEW_LIBRARY {
                 if story.is_some() {
                     view = VIEW_SCENE;
+                    combat_menu = None;
+                    scene_error = None;
                     page = 0;
                     dirty = true;
                     relayout!();
@@ -674,6 +700,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 library = scan_library(&builtin);
                 library_page = 0;
                 library_notice = None;
+                combat_menu = None;
+                scene_error = None;
                 page = 0;
                 view = VIEW_LIBRARY;
                 dirty = true;
@@ -766,6 +794,54 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             () => {{
                 let mut rows: Vec<(String, Action)> = Vec::new();
                 match view {
+                    // The fight pick list: the consumables of "use item",
+                    // or the spells of "special". A list with nothing in it
+                    // still offers Back, so the tap never looks lost.
+                    VIEW_SCENE if combat_menu.is_some() => {
+                        let mut picks: Vec<String> = Vec::new();
+                        if let Some(story) = story.as_ref().filter(|story| story.in_combat()) {
+                            picks = match combat_menu {
+                                Some(CombatMenu::Items) => story.combat_items(),
+                                Some(CombatMenu::Spells) => story.combat_spells(),
+                                None => Vec::new(),
+                            }
+                            .into_iter()
+                            .map(|(_, name)| name)
+                            .collect();
+                        }
+                        if picks.is_empty() {
+                            rows.push((
+                                match combat_menu {
+                                    Some(CombatMenu::Items) => "Nothing to use",
+                                    _ => "Nothing to cast",
+                                }
+                                .to_owned(),
+                                Action::CombatMenuBack,
+                            ));
+                        } else {
+                            let start = choice_page * CHOICES_PER_PAGE;
+                            let label = match combat_menu {
+                                Some(CombatMenu::Items) => "Use",
+                                _ => "Cast",
+                            };
+                            for (i, name) in
+                                picks.iter().skip(start).take(CHOICES_PER_PAGE).enumerate()
+                            {
+                                let index = start + i;
+                                let action = match combat_menu {
+                                    Some(CombatMenu::Items) => Action::CombatItem(index),
+                                    _ => Action::CombatSpell(index),
+                                };
+                                rows.push((format!("{label} {name}"), action));
+                            }
+                            if start + CHOICES_PER_PAGE < picks.len() {
+                                rows.push(("More →".to_owned(), Action::MoreChoices));
+                            } else if choice_page > 0 {
+                                rows.push(("← Previous".to_owned(), Action::LessChoices));
+                            }
+                        }
+                        rows.push(("Back".to_owned(), Action::CombatMenuBack));
+                    }
                     VIEW_SCENE if story.as_ref().is_some_and(|story| story.ended()) => {
                         rows.push(("Restart".to_owned(), Action::Restart));
                     }
@@ -957,6 +1033,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         scene_image = false;
                         selected_item = None;
                         item_image = false;
+                        combat_menu = None;
+                        scene_error = None;
                         page = 0;
                         choice_page = 0;
                         item_page = 0;
@@ -966,6 +1044,54 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     }
                     Err(error) => {
                         saves_error = Some(error);
+                        dirty = true;
+                        relayout!();
+                    }
+                }
+            };
+        }
+        // The autosave on every scene change, best effort.
+        macro_rules! autosave {
+            () => {
+                if let (Some(story), Some(current)) = (story.as_ref(), current.as_ref()) {
+                    if let Ok(engine) = story.engine.snapshot() {
+                        let state = saves::SaveState {
+                            engine,
+                            active_map: story.active_map.clone(),
+                            label: scene_label(story),
+                        };
+                        let _ = saves::write(&saves::autosave_path(&current.save_key), &state);
+                    }
+                }
+            };
+        }
+        // The outcome of a choice, a fight pick, or a save load: the page,
+        // the rows, the pick list, and the autosave agree on the new scene
+        // after it, and a failure shows under the prose instead of
+        // vanishing.
+        macro_rules! advance {
+            ($outcome:expr) => {
+                match $outcome {
+                    Ok(()) => {
+                        combat_menu = None;
+                        scene_error = None;
+                        choice_page = 0;
+                        scene_image = false;
+                        selected_item = None;
+                        item_image = false;
+                        item_page = 0;
+                        page = 0;
+                        scene_lines = None;
+                        dirty = true;
+                        autosave!();
+                        relayout!();
+                    }
+                    Err(error) => {
+                        scene_error = Some(error);
+                        scene_lines = None;
+                        // The reason closes the page, where the error line
+                        // lands: the relayout clamps this to the last page.
+                        page = usize::MAX;
                         dirty = true;
                         relayout!();
                     }
@@ -982,34 +1108,70 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 dirty = true;
             }
             Some(Action::Choose(index)) => {
-                let mut advanced = false;
-                if let Some(story) = story.as_mut() {
-                    if story.choose(index).is_ok() {
+                // "use item" and "special" pick a target before a round
+                // resolves, so they open their list instead of choosing.
+                let action = story.as_ref().and_then(|story| story.combat_action(index));
+                match action {
+                    Some(oink_core::CombatAction::UseItem) => {
+                        combat_menu = Some(CombatMenu::Items);
+                        scene_error = None;
                         choice_page = 0;
-                        scene_image = false;
-                        selected_item = None;
-                        item_image = false;
-                        item_page = 0;
-                        page = 0;
-                        scene_lines = None;
                         dirty = true;
                         relayout!();
-                        advanced = true;
+                    }
+                    Some(oink_core::CombatAction::Special) => {
+                        combat_menu = Some(CombatMenu::Spells);
+                        scene_error = None;
+                        choice_page = 0;
+                        dirty = true;
+                        relayout!();
+                    }
+                    _ => {
+                        let outcome = match story.as_mut() {
+                            Some(story) => story.choose(index),
+                            None => Err(String::from("no game is open")),
+                        };
+                        advance!(outcome);
                     }
                 }
-                if advanced {
-                    // The autosave on every scene change, best effort.
-                    if let (Some(story), Some(current)) = (story.as_ref(), current.as_ref()) {
-                        if let Ok(engine) = story.engine.snapshot() {
-                            let state = saves::SaveState {
-                                engine,
-                                active_map: story.active_map.clone(),
-                                label: scene_label(story),
-                            };
-                            let _ = saves::write(&saves::autosave_path(&current.save_key), &state);
+            }
+            Some(Action::CombatItem(index)) => {
+                let outcome = match story.as_mut() {
+                    Some(story) => {
+                        let picks = story.combat_items();
+                        match picks.get(index) {
+                            Some((id, _)) => {
+                                let id = id.clone();
+                                story.combat_use_item(&id)
+                            }
+                            None => Err(String::from("that item is not in the list")),
                         }
                     }
-                }
+                    None => Err(String::from("no game is open")),
+                };
+                advance!(outcome);
+            }
+            Some(Action::CombatSpell(index)) => {
+                let outcome = match story.as_mut() {
+                    Some(story) => {
+                        let picks = story.combat_spells();
+                        match picks.get(index) {
+                            Some((id, _)) => {
+                                let id = id.clone();
+                                story.combat_cast_spell(&id)
+                            }
+                            None => Err(String::from("that spell is not in the list")),
+                        }
+                    }
+                    None => Err(String::from("no game is open")),
+                };
+                advance!(outcome);
+            }
+            Some(Action::CombatMenuBack) => {
+                combat_menu = None;
+                choice_page = 0;
+                dirty = true;
+                relayout!();
             }
             Some(Action::ShowImage) => {
                 scene_image = true;
@@ -1087,6 +1249,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             scene_image = false;
                             selected_item = None;
                             item_image = false;
+                            combat_menu = None;
+                            scene_error = None;
                             page = 0;
                             choice_page = 0;
                             item_page = 0;
@@ -1197,6 +1361,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             item_page = 0;
                             selected_item = None;
                             item_image = false;
+                            combat_menu = None;
+                            scene_error = None;
                             picture_cache = images::Cache::new();
                             pending = None;
                             dirty = true;
