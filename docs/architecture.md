@@ -169,26 +169,36 @@ screen), and the LCD scans it sideways for the landscape hold, so the
 framebuffer coordinates are the book coordinates and the player applies no
 view rotation: the console reads held with the hinge on the right, reading
 page right and touch page left. The touch page carries the story choices,
-the picture entries, and the panel interactions; the shoulder buttons cycle
-the views (scene, sheet, map, inventory, log, saves, library), and the
-descriptions always show on the reading page. Text wraps with the real
-metrics of the system shared font through `C2D_TextGetDimensions`. Saves
-live on the SD card in `sdmc:/3ds/oink/saves/<game>/`, three slots plus an
-autosave written on every scene change; the library lists the embedded demo
-plus every `.oink` archive in `sdmc:/3ds/oink/`, and each game keys its own
-save directory. The dice photos reach the console as tex3ds textures
-(`make 3ds-dice`), loaded from the romfs with
-`C2D_SpriteSheetLoadFromMem`: that path is the toolchain's own, unlike the
-runtime PNG decoder (vendored lodepng in `c/`, uploaded through a
-hand-written swizzle), which still renders wrong and is an open bug. The
-scene pictures draw through that decoder, the dice overlay through tex3ds.
+the picture entries, and the panel interactions. The shoulder buttons cycle
+the views (scene, sheet, map, inventory, log, saves), SELECT opens the
+library, and the descriptions always show on the reading page. Text wraps
+with the real metrics of the system shared font through
+`C2D_TextGetDimensions`. Saves live on the SD card in
+`sdmc:/3ds/oink/saves/<game>/`, three slots plus an autosave written on
+every scene change. The library lists the embedded game plus every `.oink`
+archive in `sdmc:/3ds/oink/`, and each game keys its own save directory.
+The dice photos reach the console as tex3ds textures (`make 3ds-dice`),
+loaded from the romfs with `C2D_SpriteSheetLoadFromMem`.
+
+Scene and item pictures take one of two paths. The built-in game and a game
+that ships an `art` folder beside its archive carry tex3ds textures, and
+`src/images.rs` imports each one in a single call with the
+`image_tex_import` helper (`make 3ds-art` converts the folder). A game
+packed with its pictures inside the archive carries PNGs instead. The
+player decodes them with the vendored lodepng in `c/`, runs the decode on
+its own thread, shrinks a large picture to at most twice the page size, and
+uploads RGBA5551 in the 3DS texture layout: 8x8 tiles in row-major order,
+Morton order inside each tile. The player checks the upload against a
+tex3ds texture of the same picture. The C helpers in `c/images.c` drive the
+citro3d texture init and upload, and a picture that does not decode stays
+off the page.
 
 The build uses a local devkitPro install: the devkitARM toolchain through
 cargo-3ds, Rust nightly with the rust-src component (the 3DS target ships no
 prebuilt std, so cargo-3ds compiles it with `-Z build-std`), and clang with
 libclang for the bindgen bindings of ctru-sys. The make targets `3ds`,
-`3ds-demo`, `3ds-dice`, `3ds-fetch`, `3ds-lint`, `3ds-test`, `3ds-release`,
-and `3ds-copy` wrap it.
+`3ds-release`, `3ds-game`, `3ds-demo`, `3ds-art`, `3ds-logo`, `3ds-dice`,
+`3ds-fetch`, `3ds-lint`, `3ds-test`, and `3ds-copy` wrap it.
 
 Four Cobalt rules shape that code, and they are worth knowing before changing
 it. Screens are descriptions: the runtime measures, lays out, and refreshes,
