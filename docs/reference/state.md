@@ -144,8 +144,8 @@ let text = engine.snapshot()?;          // one JSON string
 let event = engine.restore(&text)?;     // the scene the save left
 ```
 
-The file is a versioned envelope. Version 1 holds the story state, the
-`Character`, the dice state, and the last `Event`. A file from another version
+The file is a versioned envelope. Version 4 holds the story state, the
+`Character`, the dice state, the fight state, and the last `Event`. A file from another version
 fails with `EngineError::Save` and leaves the engine unchanged. Restoring
 replaces only story and character state: the engine keeps the loaded story
 source, the rulebook, and the Ink function bindings, so a save must load with
