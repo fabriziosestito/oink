@@ -1,86 +1,139 @@
-![A pig knight reading a large red book](assets/logo.png)
+<p align="center">
+  <img src="assets/logo.png" alt="A pig knight reading a large red book" width="260">
+</p>
 
-# oink 🐽
+<h1 align="center">oink 🐽</h1>
 
-[![CI](https://github.com/fabriziosestito/oink/actions/workflows/ci.yml/badge.svg)](https://github.com/fabriziosestito/oink/actions/workflows/ci.yml)
-[![Docs](https://img.shields.io/badge/docs-oink-96292b)](https://fabriziosestito.github.io/oink/)
+<p align="center">A gamebook engine for e-ink devices, written in Rust.</p>
 
-oink is a *librogame*
-([gamebook](https://en.wikipedia.org/wiki/Gamebook)) engine for e-ink devices.
-It brings branching stories, configurable dice pools, and data-driven rules to screens
-that stay readable in sunlight. Think choose-your-own-adventure, with dice.
-Desktop builds run today, and phones and more e-ink hardware are on the roadmap.
+<p align="center">
+  <a href="https://github.com/fabriziosestito/oink/actions/workflows/ci.yml"><img src="https://github.com/fabriziosestito/oink/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://fabriziosestito.github.io/oink/"><img src="https://img.shields.io/badge/docs-oink-96292b" alt="Documentation"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
+</p>
 
-oink is in early development.
+oink plays [gamebooks](https://en.wikipedia.org/wiki/Gamebook), the kind of
+book where you choose what happens next and the dice decide if it works. Write
+the story in [Ink](https://www.inklestudios.com/ink/) and the rules in YAML.
+The same game then runs in a terminal and on a Kobo e-reader.
 
-Read the [documentation](https://fabriziosestito.github.io/oink/) for the
-rulebook, the YAML format, checks, and the engine API.
+| A scene with a portrait | A dice check |
+| --- | --- |
+| ![The shrine-keeper scene of the demo, with a portrait and two choices](assets/player-scene.png) | ![Two dice on the check screen, with the total and the outcome](assets/player-dice.png) |
 
-## 🐽 Features
+The pictures show the demo game, The High Pass, in a terminal with
+`--images halfblocks`.
 
-- 📖 **Stories that branch.** Choices, consequences, and several endings. A
-  decision can come back chapters later.
-- 🎲 **Dice your way.** Roll 2d6 in the
-  [Disco Elysium](https://en.wikipedia.org/wiki/Disco_Elysium) style, d20, percentile
-  d100, or keep-highest and keep-lowest pools. Every ruleset declares its dice,
-  roll direction, and outcome table in plain YAML, so doubles, naturals, and
-  margins decide glory or disaster. White checks can be retried, red
-  checks are one shot.
-- 🧾 **Your world, your rules.** Define abilities, perks, conditions, and items
-  in plain text. The engine tracks them and uses them in checks. See the
-  [documentation](documentation.md).
-- 🐽 **Built for e-ink.** E-ink devices are the main event, and the same engine
-  runs on Linux, Windows, macOS, iOS, and Android.
-## 🚧 Coming soon
+oink is in early development, so the file formats and the Rust API can change.
 
-- 📟 [M5Paper](https://docs.m5stack.com/en/core/m5paper) firmware, then
-  more e-ink devices.
-- 🧩 Presentation layouts: prose, dialog, and image scenes chosen by story tags, and a fixed map page.
-- 💾 Bookmarks: save and load your place in the story.
-- 📱 iOS and Android builds.
+## Quickstart
 
-## 🚀 Quickstart
-
-Play the demo story in your terminal, no hardware needed. You need Rust stable.
+You need stable Rust and no reading device.
 
 ```sh
-make run    # play The High Pass in the terminal
-make test   # the engine walks the test story in milliseconds
+git clone https://github.com/fabriziosestito/oink.git
+cd oink
+make run
 ```
 
-`make run` builds the `oink` command and runs `oink run examples/high-pass`.
-The game opens full screen in your terminal. Press a key from 1 to 9, move with
-the arrow keys and press Enter, or click a choice to pick it. Press Esc or q to
-quit. Terminals that speak the Kitty, iTerm2, or Sixel graphics protocol
-(WezTerm, Kitty, Ghostty, iTerm2, foot) show the cover and the scene pictures
-through it. Other terminals show alt text instead, and `--images text` or
-`--images halfblocks` force one of the two.
+The demo opens full screen. Press a number to pick a choice, or click it. Press
+`m` to save or load, and `q` to quit. Kitty, WezTerm, Ghostty, iTerm2, and foot
+draw the pictures in full detail. [CONTRIBUTING.md](CONTRIBUTING.md) lists every
+key and flag.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full command list and the
-flags that make `oink run` scriptable.
+## Features
 
-## 📖 Documentation
+- Stories with branches, several endings, portraits, scene pictures, and a map
+  page.
+- Dice pools that you define: 2d6, d20, percentile, or keep the highest or the
+  lowest. An outcome table turns each roll into a success, a failure, or a
+  critical result.
+- Characters with abilities, perks, conditions, items, spells, and levels. The
+  engine applies their modifiers to each check.
+- Turn-based fights. The reader can attack, use an item, cast a spell, flee, or
+  bribe the enemy. A story event can interrupt the fight.
+- Three save slots for each game.
 
-The pages live in [`docs/`](docs/). Run `make docs` to serve them on your
-machine with hot reload.
+## Write a game
 
-The `convert-gamebook` skill converts an existing PDF or EPUB gamebook into
-a playable bundle under your ruleset, then playtests it with the CLI. See
+A game is a directory with three files. This one has a single check.
+
+`config.yaml` holds the title and the screen layout:
+
+```yaml
+title: The Cellar
+```
+
+`rulebook.yaml` holds the rules:
+
+```yaml
+characteristics:
+  body: { name: Body, min: 1, max: 12, default: 7, bonus: direct }
+
+abilities:
+  strength: { name: Strength, characteristic: body }
+
+items:
+  lantern: { name: Lantern, description: A brass lantern. }
+```
+
+`story.ink` holds the story:
+
+```ink
+EXTERNAL roll_check(ability, difficulty, tags, modifier)
+EXTERNAL add_item(id)
+VAR outcome = ""
+
+The cellar door is stuck.
++ [Push it]
+    ~ outcome = roll_check("strength", 15, "", 0)
+    { outcome == "success" or outcome == "critical_success":
+        It opens, and a lantern hangs inside.
+        ~ add_item("lantern")
+    - else:
+        It does not move.
+    }
+    -> END
+```
+
+To play it, run `cargo run -p oink-cli -- run path/to/game`. The
+[rulebook overview](docs/rulebook.md) explains the files, and
+[`examples/high-pass`](examples/high-pass) is a complete game.
+
+If you own a gamebook as a PDF or an EPUB, the `convert-gamebook` agent skill
+can turn it into an oink game and playtest it. See
 [Convert a gamebook](docs/converting.md).
 
-## 📟 Kobo
+## Play on a Kobo
 
-oink also runs on a Kobo e-reader through [Cobalt](https://bandarlabs.github.io/Cobalt/),
-a runtime for Kobo devices. The player lives in `players/kobo`, and the demo
-story is built in. With the reader plugged in:
+The Kobo player runs on [Cobalt](https://bandarlabs.github.io/Cobalt/), an
+application runtime for Kobo e-readers. It includes the demo and keeps an
+autosave and three save slots. It is tested on a Libra 2. During a fight, it
+cannot use items or cast spells yet.
 
-```sh
-make kobo-install VOLUME=/run/media/$USER/KOBOeReader
-```
+[Play on a Kobo](docs/kobo.md) describes how to install the player and how to
+send your own game to the reader.
 
-See [Play on a Kobo](docs/kobo.md) for the rest, including how to send a game
-to the reader.
+## Roadmap
 
-## 📜 License
+- A Nintendo 3DS player, in progress in
+  [#33](https://github.com/fabriziosestito/oink/pull/33).
+- iOS and Android players.
+- Story and world state, such as flags and counters.
+- Scriptable minigames, proposed in
+  [#7](https://github.com/fabriziosestito/oink/issues/7).
 
-[Apache-2.0](LICENSE).
+## Documentation
+
+Read the [documentation site](https://fabriziosestito.github.io/oink/), or run
+`make docs` to serve it on your machine. These pages are a good start:
+
+- [YAML reference](docs/reference/yaml.md) for the rules.
+- [Ink API](docs/reference/ink-api.md) for the functions and the scene tags.
+- [Architecture](docs/architecture.md) for the crates and the players.
+
+To work on oink itself, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[Apache-2.0](LICENSE)
