@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean m5paper kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install docs docs-build docs-serve
+.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install docs docs-build docs-serve
 
 all: build
 
@@ -69,8 +69,3 @@ kobo-install: kobo-demo
 	@test -n "$(VOLUME)" || { echo "usage: make kobo-install VOLUME=/run/media/$$USER/KOBOeReader" >&2; exit 1; }
 	players/kobo/scripts/build-package.sh $(COBALT_DIR)
 	players/kobo/scripts/install-package.sh target/kobo/KoboRoot.tgz $(VOLUME)
-
-# M5Paper firmware player (planned as players/m5paper, built outside the workspace).
-# Requires the espup toolchain: cargo install espup && espup install
-m5paper:
-	@echo "players/m5paper not created yet."
