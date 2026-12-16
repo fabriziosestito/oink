@@ -76,6 +76,9 @@ The build writes the `.elf`, the `.3dsx`, and the `.smdh` to
 `smdhtool`, so the Homebrew Launcher shows the mascot and the name Oink.
 It starts the `.3dsx` file.
 
+The first build also converts the demo art, the mascot logo, and the dice
+photos to romfs textures. If you change one of these pictures, convert it again.
+
 The dice face photos become textures with tex3ds, which ships with devkitPro:
 
 ```sh

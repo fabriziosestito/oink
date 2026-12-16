@@ -98,7 +98,21 @@ GAME ?= examples/high-pass
 # `PROFILE=debug` copies the debug artifacts instead.
 PROFILE ?= release
 
-3ds:
+# The textures that a fresh checkout does not have. Existing art stays, so a
+# game packed with `3ds-game` is not replaced.
+ROMFS_3DS := players/3ds/romfs
+ASSETS_3DS := $(ROMFS_3DS)/art/index.txt $(ROMFS_3DS)/logo.t3x $(ROMFS_3DS)/dice/d6_6.t3x
+
+$(ROMFS_3DS)/art/index.txt:
+	$(MAKE) 3ds-game
+
+$(ROMFS_3DS)/logo.t3x:
+	$(MAKE) 3ds-logo
+
+$(ROMFS_3DS)/dice/d6_6.t3x:
+	$(MAKE) 3ds-dice
+
+3ds: $(ASSETS_3DS)
 	cd players/3ds && cargo 3ds build $(ARGS)
 	sh players/3ds/scripts/pack3ds.sh debug
 
@@ -133,7 +147,7 @@ PROFILE ?= release
 3ds-fetch:
 	cd players/3ds && cargo fetch
 
-3ds-release:
+3ds-release: $(ASSETS_3DS)
 	cd players/3ds && cargo 3ds build --release
 	sh players/3ds/scripts/pack3ds.sh release
 
