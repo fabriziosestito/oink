@@ -27,6 +27,7 @@ use std::ffi::CString;
 use std::sync::mpsc;
 
 use ctru::prelude::*;
+use oink_core::markup::{Emphasis, Run};
 
 mod c2d;
 mod dice;
@@ -253,39 +254,130 @@ impl Rig {
     }
 }
 
+/// A piece of one wrapped line with one emphasis, at its offset from the
+/// start of the line.
+#[derive(Clone)]
+struct Span {
+    text: String,
+    emphasis: Emphasis,
+    x: f32,
+}
+
+/// One line of the reading page.
+#[derive(Clone)]
+struct PageLine {
+    spans: Vec<Span>,
+    heading: bool,
+}
+
+impl PageLine {
+    /// A line without emphasis. An empty text is a blank line.
+    fn plain(text: impl Into<String>, heading: bool) -> Self {
+        let text = text.into();
+        let mut spans = Vec::new();
+        if !text.is_empty() {
+            spans.push(Span {
+                text,
+                emphasis: Emphasis::default(),
+                x: 0.0,
+            });
+        }
+        Self { spans, heading }
+    }
+}
+
 /// Greedy word wrap at the real font metrics, over the cached widths: a
 /// paragraph costs one cache lookup per word, and the widths accumulate,
 /// so a scene re-wraps in the time its new words take to parse. Explicit
 /// newlines stay, and a single word wider than the page goes on its own
-/// line whole.
-unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
+/// line whole. A word can hold more than one emphasis, as in `**bo**ld`.
+unsafe fn wrap_runs(rig: &Rig, runs: &[Run], scale: f32, max_w: f32) -> Vec<Vec<Span>> {
     let space = rig.space_advance() * scale;
     let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut line = String::new();
-        let mut line_w = 0.0f32;
-        for word in paragraph.split_whitespace() {
-            let word_w = rig.width(word, scale);
+    let mut line: Vec<Span> = Vec::new();
+    let mut line_w = 0.0f32;
+    let mut word: Vec<(String, Emphasis)> = Vec::new();
+    let chars = runs
+        .iter()
+        .flat_map(|run| run.text.chars().map(|ch| (ch, run.emphasis)));
+    // The last newline closes the last word and the last line.
+    for (ch, emphasis) in chars.chain([('\n', Emphasis::default())]) {
+        if !ch.is_whitespace() {
+            match word.last_mut() {
+                Some((text, last)) if *last == emphasis => text.push(ch),
+                _ => word.push((ch.to_string(), emphasis)),
+            }
+            continue;
+        }
+        if !word.is_empty() {
+            let word_w: f32 = word.iter().map(|(text, _)| rig.width(text, scale)).sum();
             if !line.is_empty() && line_w + space + word_w > max_w {
                 lines.push(std::mem::take(&mut line));
                 line_w = 0.0;
             }
-            if line.is_empty() {
-                line.push_str(word);
-                line_w = word_w;
-                if word_w > max_w {
-                    lines.push(std::mem::take(&mut line));
-                    line_w = 0.0;
+            if !line.is_empty() {
+                line_w += space;
+            }
+            for (index, (text, emphasis)) in word.drain(..).enumerate() {
+                let x = line_w;
+                line_w += rig.width(&text, scale);
+                match line.last_mut() {
+                    Some(span) if span.emphasis == emphasis => {
+                        if index == 0 {
+                            span.text.push(' ');
+                        }
+                        span.text.push_str(&text);
+                    }
+                    _ => line.push(Span { text, emphasis, x }),
                 }
-            } else {
-                line.push(' ');
-                line.push_str(word);
-                line_w += space + word_w;
             }
         }
-        lines.push(line);
+        if ch == '\n' {
+            lines.push(std::mem::take(&mut line));
+            line_w = 0.0;
+        }
     }
     lines
+}
+
+/// `wrap_runs` for a text without emphasis.
+unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
+    let run = Run {
+        text: text.to_owned(),
+        emphasis: Emphasis::default(),
+    };
+    wrap_runs(rig, &[run], scale, max_w)
+        .into_iter()
+        .map(|line| line.into_iter().map(|span| span.text).collect())
+        .collect()
+}
+
+/// Draws one span with its top-left corner at x, y. The system font has one
+/// face, so bold draws twice with a small offset, and italic leans the text.
+unsafe fn draw_span(rig: &Rig, span: &Span, x: f32, y: f32, color: u32) {
+    let text = rig.parse(&span.text);
+    let passes: &[f32] = if span.emphasis.bold {
+        &[0.0, 0.6]
+    } else {
+        &[0.0]
+    };
+    C2D_ViewTranslate(x, y + LINE_H);
+    if span.emphasis.italic {
+        C2D_ViewShear(-0.2, 0.0);
+    }
+    for offset in passes {
+        C2D_DrawText(
+            &text,
+            C2D_WITH_COLOR,
+            *offset,
+            -LINE_H,
+            0.6,
+            SCALE,
+            SCALE,
+            color,
+        );
+    }
+    C2D_ViewReset();
 }
 
 /// The lines of one touch row: the label wrapped to the row width at the
@@ -545,10 +637,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut pending: Option<(String, mpsc::Receiver<Decoded>)> = None;
     // The wrapped scene, cached until the story changes: the shoulder
     // cycling returns to the scene without re-wrapping the prose.
-    let mut scene_lines: Option<Vec<(String, bool)>> = None;
+    let mut scene_lines: Option<Vec<PageLine>> = None;
     // The last save or load failure, shown in the saves panel.
     let mut saves_error: Option<String> = None;
-    let mut current_lines: Vec<(String, bool)> = Vec::new();
+    let mut current_lines: Vec<PageLine> = Vec::new();
     let mut was_touching = false;
     // The frames since the last touch sample, and the cooldown that
     // closes the press edge. The resistive panel drops stray samples
@@ -568,7 +660,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             if view == VIEW_LIBRARY {
                 // The library page lists the titles of this touch page, so
                 // the reading page and the rows never disagree.
-                current_lines.push((String::from("Bundles"), true));
+                current_lines.push(PageLine::plain("Bundles", true));
                 let start = library_page * CHOICES_PER_PAGE;
                 for (i, entry) in library
                     .iter()
@@ -586,26 +678,28 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     };
                     let label = format!("{mark}{}. {}", start + i + 1, entry.label);
                     for line in wrap(&rig, &label, SCALE, PROSE_MAX_W) {
-                        current_lines.push((line, true));
+                        current_lines.push(PageLine::plain(line, true));
                     }
                 }
                 if library.len() > CHOICES_PER_PAGE {
-                    current_lines.push((format!("{} titles in all", library.len()), false));
+                    current_lines.push(PageLine::plain(
+                        format!("{} titles in all", library.len()),
+                        false,
+                    ));
                 }
                 if let Some(notice) = library_notice.as_ref() {
-                    current_lines.push((String::new(), false));
+                    current_lines.push(PageLine::plain("", false));
                     for line in wrap(&rig, &format!("Error: {notice}"), SCALE, PROSE_MAX_W) {
-                        current_lines.push((line, false));
+                        current_lines.push(PageLine::plain(line, false));
                     }
                 }
-                current_lines.push((String::new(), false));
-                current_lines.push((
+                current_lines.push(PageLine::plain("", false));
+                current_lines.push(PageLine::plain(
                     if story.is_some() {
                         "Tap a title to play. SELECT returns to the game."
                     } else {
                         "Tap a title to play."
-                    }
-                    .to_owned(),
+                    },
                     false,
                 ));
             } else if view == VIEW_SCENE {
@@ -615,21 +709,24 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     if let Some(story) = story.as_ref() {
                         for (i, block) in story.blocks.iter().enumerate() {
                             if i > 0 {
-                                current_lines.push((String::new(), false));
+                                current_lines.push(PageLine::plain("", false));
                             }
-                            for line in wrap(&rig, block, SCALE, PROSE_MAX_W) {
-                                current_lines.push((line, false));
+                            for spans in wrap_runs(&rig, block, SCALE, PROSE_MAX_W) {
+                                current_lines.push(PageLine {
+                                    spans,
+                                    heading: false,
+                                });
                             }
                         }
                     } else {
-                        current_lines.push((String::from("Choose a game in the library."), true));
-                        current_lines.push((String::new(), false));
-                        current_lines.push((String::from("Press SELECT to open it."), false));
+                        current_lines.push(PageLine::plain("Choose a game in the library.", true));
+                        current_lines.push(PageLine::plain("", false));
+                        current_lines.push(PageLine::plain("Press SELECT to open it.", false));
                     }
                     if let Some(error) = scene_error.as_ref() {
-                        current_lines.push((String::new(), false));
+                        current_lines.push(PageLine::plain("", false));
                         for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
-                            current_lines.push((line, false));
+                            current_lines.push(PageLine::plain(line, false));
                         }
                     }
                     scene_lines = Some(current_lines.clone());
@@ -710,7 +807,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 };
                 for (text, heading) in panel {
                     for wrapped in wrap(&rig, &text, SCALE, PROSE_MAX_W) {
-                        current_lines.push((wrapped, heading));
+                        current_lines.push(PageLine::plain(wrapped, heading));
                     }
                 }
             }
@@ -1640,27 +1737,18 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
         } else {
             let first = page * LINES_PER_PAGE;
-            for (i, (line, heading)) in current_lines
+            for (i, line) in current_lines
                 .iter()
                 .skip(first)
                 .take(LINES_PER_PAGE)
                 .enumerate()
             {
-                if line.is_empty() {
-                    continue;
+                let y = PROSE_TOP + LINE_H * i as f32;
+                for span in &line.spans {
+                    let strong = line.heading || span.emphasis.bold;
+                    let color = if strong { INK } else { BODY };
+                    draw_span(&rig, span, 12.0 + span.x, y, color);
                 }
-                let text = rig.parse(line);
-                let color = if *heading { INK } else { BODY };
-                C2D_DrawText(
-                    &text,
-                    C2D_WITH_COLOR,
-                    12.0,
-                    PROSE_TOP + LINE_H * i as f32,
-                    0.6,
-                    SCALE,
-                    SCALE,
-                    color,
-                );
             }
             if pages > 1 {
                 let indicator = rig.parse(&format!("page {} of {}", page + 1, pages));
