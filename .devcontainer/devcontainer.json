@@ -1,0 +1,5 @@
+{
+  "name": "oink 3DS",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "nonroot"
+}

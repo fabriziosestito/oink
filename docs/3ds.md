@@ -21,15 +21,35 @@ One binary covers every model, because they share the `armv6k` target: 3DS,
 
 ## Build the player
 
+### Use the dev container
+
+The repository has a dev container with the full toolchain, so you need only
+Docker. Open the repository in an editor that supports dev containers, or run
+the build from a shell:
+
+```sh
+docker build -t oink-3ds .devcontainer
+docker run --rm -v "$PWD":/workspaces/oink -w /workspaces/oink oink-3ds make 3ds
+```
+
+On Linux, use the editor, because it maps your user ID into the container.
+
+### Install the toolchain
+
 The build needs a local devkitPro install with devkitARM. The 3DS target ships
 no prebuilt std, so cargo-3ds compiles std from source and needs the rust-src
 component. bindgen needs clang with libclang for the ctru-sys bindings.
 
 1. Install devkitPro with devkitARM. Follow the
    [devkitPro getting started guide](https://devkitpro.org/wiki/Getting_Started).
-2. Set `DEVKITPRO` and `DEVKITARM`. The devkitPro environment script sets
-   them, for example `DEVKITPRO=/opt/devkitpro` and
-   `DEVKITARM=/opt/devkitpro/devkitARM`.
+2. Set `DEVKITPRO` and `DEVKITARM`, and add the tools and the linker to
+   `PATH`:
+
+   ```sh
+   export DEVKITPRO=/opt/devkitpro
+   export DEVKITARM=$DEVKITPRO/devkitARM
+   export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH
+   ```
 3. Install Rust nightly, the rust-src component, and clippy:
 
    ```sh
