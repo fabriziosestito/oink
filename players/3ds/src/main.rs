@@ -797,11 +797,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         // out of the rotation: SELECT opens it. hidKeysDown is the press
         // edge, so one press steps once. ZL and ZR join on New models.
         let cycle = if keys.contains(KeyPad::R) || keys.contains(KeyPad::ZR) {
-            1usize
+            1
         } else if keys.contains(KeyPad::L) || keys.contains(KeyPad::ZL) {
-            4usize
+            STORY_VIEWS - 1
         } else {
-            0usize
+            0
         };
         if cycle != 0 && view != VIEW_LIBRARY {
             view = (view + cycle) % STORY_VIEWS;
