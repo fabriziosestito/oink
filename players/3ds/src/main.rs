@@ -916,7 +916,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         }
         dirty = false;
 
-        // The dice overlay owns the touch while it shows: one Continua
+        // The dice overlay owns the touch while it shows: one Continue
         // per check.
         let mut dice_shown = view == VIEW_SCENE
             && story
@@ -1572,28 +1572,26 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         );
 
         if dice_shown {
-            // The dice overlay: one photo per rolled die in a centered row,
-            // with the total and the outcome under it.
+            // The dice overlay: one photo per rolled die, with the total and
+            // the outcome under them.
             let check = story.as_ref().and_then(|story| story.dice_check());
             let roll = check.and_then(|check| check.dice.as_ref());
             if let Some(roll) = roll {
-                let tile = 64.0f32;
-                let gap = 8.0f32;
-                let count = roll.dice.len() as f32;
-                let mut x = (240.0 - (count * tile + (count - 1.0) * gap)) / 2.0;
+                let grid = dice::Grid::new(roll.dice.len());
+                let tile = grid.tile;
                 for (index, face) in roll.dice.iter().enumerate() {
+                    let (x, top) = grid.position(index);
                     if let Some(stem) = dice::face_stem(roll.kind, roll.die, index, *face) {
                         if let Some(face_image) = dice_faces.get(&stem) {
                             let w = (*face_image.image.subtex).width as f32;
                             let h = (*face_image.image.subtex).height as f32;
                             let scale = (tile / w).min(tile / h);
-                            let y = 110.0 + (tile - h * scale) / 2.0;
+                            let y = top + (tile - h * scale) / 2.0;
                             draw_image_at(face_image.image, x, y, 0.6, scale, scale);
                         }
                     }
-                    x += tile + gap;
                 }
-                let total = rig.parse(&format!("Totale: {}", roll.total));
+                let total = rig.parse(&format!("Total: {}", roll.total));
                 C2D_DrawText(
                     &total,
                     C2D_WITH_COLOR | C2D_ALIGN_CENTER,
