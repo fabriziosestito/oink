@@ -35,7 +35,7 @@ Preconditions: the baseline in [README.md](./README.md), and no run named `story
 
 ## Gotchas
 
-- One key closes the dice overlay and does nothing else. A pick sent too early is lost.
+- Enter, a number from 1 to 9, or a click closes the dice overlay and does nothing else. A pick sent too early is lost. `q` and Escape quit the player from the overlay too.
 - A roll without the `# dice: overlay` tag shows nothing. The rolls of the rockfall and the shrine are silent on purpose.
 - After an ending, Enter closes the player. On every other scene it takes the highlighted choice.
 - With seed 7, the scores above hold only for these exact picks.
