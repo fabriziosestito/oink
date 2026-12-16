@@ -898,11 +898,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         }
         if let Some(result) = finished {
             if let Some((name, _)) = pending.take() {
-                if let Ok((pixels, w, h)) = result {
-                    if let Ok(image) = unsafe { images::upload_rgba(&pixels, w, h) } {
-                        picture_cache.insert(&name, image);
-                    }
-                }
+                let image = result
+                    .and_then(|(pixels, w, h)| unsafe { images::upload_rgba(&pixels, w, h) })
+                    .ok();
+                picture_cache.insert(&name, image);
             }
             dirty = true;
         }
@@ -1636,13 +1635,13 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             };
             let mut drawn = false;
             if let Some(name) = &name {
-                if picture_cache.peek(name).is_none() {
+                if !picture_cache.tried(name) {
                     // The converted texture of the game, at its own root:
                     // the romfs for the built-in game, the game folder on
                     // the card otherwise.
                     if let Some(path) = story.as_ref().and_then(|story| story.art_path(name)) {
                         if let Some(image) = images::load_t3x_art(&path) {
-                            picture_cache.insert(name, image);
+                            picture_cache.insert(name, Some(image));
                         }
                     }
                 }
@@ -1669,7 +1668,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     drawn = true;
                 } else {
                     let queued = pending.as_ref().is_some_and(|(q, _)| q == name);
-                    if !queued {
+                    if !queued && !picture_cache.tried(name) {
                         if let Some(bytes) = story
                             .as_ref()
                             .and_then(|story| story.images.get(name))
@@ -1685,7 +1684,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
             }
             if !drawn {
-                rect_solid(12.0, 12.0, 0.5, 216.0, 320.0, BUTTON);
+                rect_solid(12.0, PROSE_TOP, 0.5, 216.0, 330.0, BUTTON);
                 let loading = pending
                     .as_ref()
                     .is_some_and(|(queued, _)| name.as_deref() == Some(queued.as_str()));
@@ -1698,7 +1697,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     &caption,
                     C2D_WITH_COLOR | C2D_ALIGN_CENTER,
                     120.0,
-                    160.0,
+                    PROSE_TOP + 157.0,
                     0.6,
                     SCALE,
                     SCALE,

@@ -172,8 +172,11 @@ pub fn load_t3x_art(path: &str) -> Option<Image> {
 
 /// The pictures of one session, uploaded lazily by bundle-relative path and
 /// kept alive until the story closes.
+///
+/// A picture that does not load stays here as `None`, so the player tries it
+/// once and not on every redraw.
 pub struct Cache {
-    images: BTreeMap<String, Image>,
+    images: BTreeMap<String, Option<Image>>,
 }
 
 impl Cache {
@@ -186,11 +189,16 @@ impl Cache {
     /// The picture by name, if it is already uploaded. The upload happens
     /// outside, because the decode runs on its own thread.
     pub fn peek(&self, name: &str) -> Option<&Image> {
-        self.images.get(name)
+        self.images.get(name)?.as_ref()
     }
 
-    /// Inserts an uploaded picture.
-    pub fn insert(&mut self, name: &str, image: Image) {
+    /// True after the first attempt to load the picture, good or bad.
+    pub fn tried(&self, name: &str) -> bool {
+        self.images.contains_key(name)
+    }
+
+    /// Records the result of one load.
+    pub fn insert(&mut self, name: &str, image: Option<Image>) {
         self.images.insert(name.to_owned(), image);
     }
 }
