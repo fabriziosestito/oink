@@ -14,6 +14,7 @@ set -e
 SRC=${1:-examples/high-pass}
 DST=${2:-players/3ds/romfs/art}
 rm -rf "$DST"
+mkdir -p "$DST"
 find "$SRC" -name '*.png' | while read -r png; do
     rel=${png#"$SRC"/}
     out="$DST/$rel.t3x"
