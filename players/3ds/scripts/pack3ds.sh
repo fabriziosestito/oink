@@ -9,7 +9,7 @@ profile=${1:-debug}
 cd players/3ds
 dir=target/armv6k-nintendo-3ds/$profile
 smdhtool --create Oink "a gamebook engine" "Z4RD0Z/Fabrizio Sestito" \
-    ../assets/icon48.png "$dir/oink.smdh"
+    ../assets/icon48.png "$dir/oink-3ds.smdh"
 3dsxtool "$dir/oink-3ds.elf" "$dir/oink-3ds.3dsx" \
-    --smdh="$dir/oink.smdh" --romfs=romfs
+    --smdh="$dir/oink-3ds.smdh" --romfs=romfs
 ls -l "$dir/oink-3ds.3dsx"
