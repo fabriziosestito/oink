@@ -31,16 +31,16 @@ cache.
   failed action writes its reason under the prose instead of vanishing.
   Use item and Special open their list, one row per consumable or spell,
   with Back to the menu. The last screen of a fight offers Continue, which
-  hands the story back; a fight a story trigger stops ends the same way and
-  branches on `interrupted` in the story.
+  returns to the story. A story trigger can stop a fight early. The story then
+  takes the `interrupted` branch.
 - The shoulder buttons (L and R, plus ZL and ZR on New models) cycle the
   views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
   out of the rotation.
-- The Sheet, the Map, and the Log show their panels; the Map marks
+- The Sheet, the Map, and the Log show their panels. The Map marks
   the active map of the scene. These menus take no touch interaction.
 - The Inventory lists the carried items, and a tap on one opens its page
   on the reading page: description, weight, tags, consumable flag, count,
-  and picture when the game has one.
+  and the picture of the item, if there is one.
 - The Saves panel holds three save slots on the SD card, plus the autosave
   the player writes on every scene change. A tap saves into a slot, a
   filled slot offers Load, and the autosave offers Load autosave.
@@ -83,6 +83,7 @@ clang with libclang for the ctru-sys bindings.
    export DEVKITARM=$DEVKITPRO/devkitARM
    export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH
    ```
+
 3. Install Rust nightly, the rust-src component, and clippy:
 
    ```sh
@@ -140,10 +141,9 @@ make 3ds-logo             # assets/logo.png -> romfs texture
 ```
 
 Artifacts land in `players/3ds/target/armv6k-nintendo-3ds/debug/`: the
-`.elf` and the `.3dsx` (the file the Homebrew Launcher runs). The build
-ends with `3dsxtool` re-packing the `.3dsx` with the oink icon and the
-title from `smdhtool`, so the launcher shows the mascot and the name
-Oink.
+`.elf` and the `.3dsx` (the file the Homebrew Launcher runs). The last
+step adds the oink icon and title to the `.3dsx`. The launcher then shows the
+mascot and the name Oink.
 
 ## Run on the console
 
@@ -188,9 +188,9 @@ sh players/3ds/scripts/art.sh path/to/bundle <card>/3ds/oink/my-story/art
 
 ## Limits
 
-- A `.cia` build needs makerom and bannertool, which the devkitPro repositories do not carry; they would come from their GitHub releases.
+- A `.cia` build needs makerom and bannertool, which the devkitPro repositories do not carry. You can get them from their GitHub releases.
 - A panel longer than one page pages with the touch entries in the
-  Inventory and Saves; the Sheet, the Map, and the Log have no
+  Inventory and Saves. The Sheet, the Map, and the Log have no
   touch interaction, so their overflows wait for physical paging.
 
 ## Licence
