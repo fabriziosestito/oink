@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy docs docs-build docs-serve
+.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy docs docs-build docs-serve pr-check
 
 all: build
 
@@ -164,3 +164,8 @@ $(ROMFS_3DS)/dice/d6_6.t3x:
 	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.3dsx $(SD)/3ds/
 	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.smdh $(SD)/3ds/
 
+# Fails when a pull request has no assignee or no label. CI runs it too.
+pr-check:
+	@test -n "$(PR)" || { echo "usage: make pr-check PR=<number>" >&2; exit 1; }
+	@missing=$$(gh pr view "$(PR)" --json assignees,labels --jq '[(select(.assignees == []) | "--add-assignee @me"), (select(.labels == []) | "--add-label <label>")] | join(" ")') || exit 1; \
+	test -z "$$missing" || { echo "Pull request $(PR) needs an assignee and at least one label. Run: gh issue edit $(PR) $$missing" >&2; echo "To see the labels, run: gh label list" >&2; exit 1; }

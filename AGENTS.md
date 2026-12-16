@@ -41,9 +41,11 @@ show. Do not add feature descriptions, API lists, or plans here.
 - Do not run `make kobo-install` without a request from the user. It replaces the
   Cobalt runtime on the connected reader.
 
-## Commits
+## Commits and pull requests
 
 - Write one Conventional Commits line of at most 100 characters, with no body:
   `fix(cli): clamp the scroll offset`. A `Signed-off-by:` trailer is allowed.
+- Open each pull request with `--assignee @me` and at least one `--label`. The
+  `pr-metadata` check fails without them. To run it, use `make pr-check PR=<number>`.
 - Never add `Co-Authored-By:`, "Generated with", or any other tool credit. The
   user is the only author.
