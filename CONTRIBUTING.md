@@ -123,7 +123,8 @@ page. In the transcript, the detail prints under each reader line.
 - Use Conventional Commits: `feat: add map renderer`, `fix: clamp inventory
   size`, `docs: update tag contract`.
 - Keep the subject line under 100 characters. Do not add a body, a bullet list,
-  or a signature. commitlint enforces this in CI.
+  or a tool credit. A `Signed-off-by:` trailer is allowed. In CI, commitlint
+  checks only the commit format, not the length or the body.
 - Do not add co-author trailers or tool bylines. The author is the author.
 
 ## Code

@@ -167,6 +167,9 @@ The demo plays without any transfer. For your own game:
 - A scene tagged `# dice: overlay` shows each active check on its own page: a
   real photo of every die face, the total, and the outcome. A large pool pages
   with the page arrows. Tap Continue for the next check.
+- A fight has no screen of its own. The hit points and the last round show as
+  text, and the actions are the choices. The `use item` and `special` actions
+  do nothing, because this player cannot pick an item or a spell.
 - Tap Panels for the character sheet, the map, the inventory, the log, and
   the save slots. The inventory lists the items carried, and a tap on one
   opens its page with the picture, the weight, and the tags.
