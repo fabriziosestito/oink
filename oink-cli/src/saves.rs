@@ -1,9 +1,10 @@
 //! The numbered save slots of one bundle.
 //!
 //! A save is one JSON file per slot in a `saves` directory beside the bundle.
-//! The engine writes the file contents; this module owns the paths, the slot
-//! range, and the file access.
+//! This module owns the paths, the slot range, the file access, and the
+//! contents: the engine snapshot with the state only the player knows.
 
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,29 @@ pub const DIR: &str = "saves";
 
 /// The number of numbered save slots. A fixed player default.
 pub const SAVE_SLOTS: usize = 3;
+
+/// The contents of one slot: the engine snapshot and the session state the
+/// engine does not hold.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SlotState {
+    pub engine: String,
+    pub active_map: Option<String>,
+}
+
+impl SlotState {
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string(self).map_err(|error| error.to_string())
+    }
+
+    /// Read the contents of a slot. Earlier players wrote the bare engine
+    /// snapshot, so any other text goes to the engine, which validates it.
+    pub fn from_json(text: String) -> Self {
+        serde_json::from_str(&text).unwrap_or(Self {
+            engine: text,
+            active_map: None,
+        })
+    }
+}
 
 /// The numbered save slots of a bundle.
 #[derive(Debug, Clone)]

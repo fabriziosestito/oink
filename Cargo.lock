@@ -1113,6 +1113,8 @@ dependencies = [
  "oink-ui",
  "ratatui",
  "ratatui-image",
+ "serde",
+ "serde_json",
  "unicode-width",
 ]
 
