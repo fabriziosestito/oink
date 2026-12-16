@@ -1,0 +1,17 @@
+# The smallest rulebook that rolls five dice at once.
+difficulties: { easy: 8 }
+dice:
+  default: pool
+  profiles:
+    pool:
+      notation: "5d6"
+      direction: over
+      degrees: margin
+      passive: 10
+      outcomes:
+        - { margin_at_least: 0, outcome: success }
+        - { outcome: failure }
+characteristics:
+  body: { name: Body, min: 1, max: 10, default: 5 }
+abilities:
+  climb: { name: Climb, characteristic: body }

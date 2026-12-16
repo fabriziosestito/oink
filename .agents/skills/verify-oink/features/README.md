@@ -1,7 +1,7 @@
 # oink verification map
 
 This directory is the maintained source for verifying what a reader sees in the
-oink terminal player. Read this index, then follow the file of the feature.
+oink terminal player and the 3DS player. Read this index, then follow the file of the feature.
 
 ## Baseline preconditions
 
@@ -41,6 +41,8 @@ Each file has a title, one paragraph, and four sections in this order:
 - [Character pages](./character-pages.md): sheet, map, inventory, item, and log.
 - [Save and load](./save-and-load.md): slots, empty slots, and a new process.
 - [Transcript](./transcript.md): scripted runs, debug details, and errors.
+- [3DS player](./3ds-player.md): views, choices, dice, pictures, paging, and saves
+  in the Azahar emulator, with its own driver.
 
 These surfaces are not mapped yet:
 
