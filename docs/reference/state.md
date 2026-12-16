@@ -155,7 +155,8 @@ A save keeps the dice repeatable. The restored dice continue the same roll
 sequence when the engine set a seed, so a loaded game follows the same path as
 the original. The terminal player saves to numbered slots in a `saves`
 directory beside the bundle: `saves/slot-1.json`, `saves/slot-2.json`, and
-`saves/slot-3.json`. The player keeps three fixed slots. Press `m` to open the
+`saves/slot-3.json`. Each file holds the engine save and the active map of the
+map page. The player keeps three fixed slots. Press `m` to open the
 menu. Each slot has a save row and a load row. A save stays in the menu and reports its slot; a load
 returns to the restored scene. A failed save or load reports a message and
 keeps the menu open.

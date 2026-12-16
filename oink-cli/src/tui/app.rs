@@ -14,7 +14,7 @@ use oink_ui::{
 use ratatui::layout::{Position, Rect};
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::saves::Saves;
+use crate::saves::{Saves, SlotState};
 
 /// The `# dice: <id>` id that shows the checks of a scene as the dice
 /// overlay. A scene without the tag, or with an id the player does not
@@ -973,6 +973,13 @@ impl App {
                     .engine
                     .snapshot()
                     .map_err(|error| error.to_string())
+                    .and_then(|engine| {
+                        SlotState {
+                            engine,
+                            active_map: self.active_map.clone(),
+                        }
+                        .to_json()
+                    })
                     .and_then(|text| self.saves.write(row.slot, &text));
                 self.menu_message = Some(match result {
                     Ok(()) => format!("Saved slot {}.", row.slot),
@@ -991,8 +998,10 @@ impl App {
                         return Ok(());
                     }
                 };
-                match self.engine.restore(&text) {
+                let state = SlotState::from_json(text);
+                match self.engine.restore(&state.engine) {
                     Ok(event) => {
+                        self.active_map = state.active_map;
                         self.log.push(format!("Loaded slot {}.", row.slot));
                         self.show(event);
                     }

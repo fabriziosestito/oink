@@ -262,8 +262,9 @@ state. The dice state keeps a seeded run repeatable across a save.
 
 The host owns the files. The terminal player writes `saves/slot-<n>.json`
 beside the bundle, with one file per numbered slot up to the fixed count of
-three slots. UI notification queues are not part of the save; the session log
-and the notices restart empty on load.
+three slots. Each file wraps the engine envelope with the active map, because the
+engine does not know the map page. UI notification queues are not part of the
+save; the session log and the notices restart empty on load.
 
 Story facts that must survive a save belong in Ink variables. Pending changes
 and checks are drained before a save in the normal player loop.
