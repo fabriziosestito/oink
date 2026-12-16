@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use oink_bundle::Archive;
 use oink_core::data::GameData;
+use oink_core::markup::{Emphasis, Run};
 use oink_core::oink_rulebook::Rulebook;
 use oink_core::{CombatAction, Engine};
 use oink_ui::config::UiConfig;
@@ -37,10 +38,10 @@ pub struct Story {
     pub rulebook: Rc<Rulebook>,
     pub ui: UiConfig,
     pub scene: Scene,
-    /// The prose of the page as plain text blocks: the paragraphs first,
+    /// The prose of the page as blocks of emphasis runs: the paragraphs first,
     /// then the compact passive results, the fight lines, and the reader
     /// notices.
-    pub blocks: Vec<String>,
+    pub blocks: Vec<Vec<Run>>,
     /// The action menu of the running fight, in the order the touch page
     /// shows it. Empty outside a fight.
     pub combat_actions: Vec<CombatAction>,
@@ -314,35 +315,57 @@ impl Story {
         // tag shows no active check at all: its calculation is a diagnostic
         // the reader never sees.
         self.dice_queue = dice_queue_for(&self.scene);
-        self.blocks = self.scene_heading().into_iter().collect();
+        self.blocks = self
+            .scene_heading()
+            .map(|text| bold(&text))
+            .into_iter()
+            .collect();
         for paragraph in &self.scene.paragraphs {
-            let text: String = paragraph.iter().map(|span| span.text.as_str()).collect();
-            if !text.trim().is_empty() {
-                self.blocks.push(text);
+            if paragraph.iter().any(|run| !run.text.trim().is_empty()) {
+                self.blocks.push(paragraph.clone());
             }
         }
         for check in &self.scene.checks {
             if check.dice.is_none() {
                 self.blocks
-                    .push(reader::passive_result(check, &self.rulebook));
+                    .push(plain(&reader::passive_result(check, &self.rulebook)));
             }
         }
         if let Some(combat) = &self.scene.combat {
             for line in combat.lines() {
-                self.blocks.push(line);
+                self.blocks.push(plain(&line));
             }
         }
         for change in &changes {
             if let Some(notice) = reader::notice(change, &self.rulebook) {
-                self.log.push(notice.text.clone());
-                self.blocks.push(notice.text);
+                self.blocks.push(plain(&notice.text));
+                self.log.push(notice.text);
             }
         }
         if self.scene.ending {
             self.log.push(oink_bundle::THE_END.to_owned());
-            self.blocks.push(oink_bundle::THE_END.to_owned());
+            self.blocks.push(plain(oink_bundle::THE_END));
         }
     }
+}
+
+/// One block of text without emphasis.
+fn plain(text: &str) -> Vec<Run> {
+    vec![Run {
+        text: text.to_owned(),
+        emphasis: Emphasis::default(),
+    }]
+}
+
+/// One block of bold text.
+fn bold(text: &str) -> Vec<Run> {
+    vec![Run {
+        text: text.to_owned(),
+        emphasis: Emphasis {
+            bold: true,
+            italic: false,
+        },
+    }]
 }
 
 /// Read the texture index of the game from `<root>/art/index.txt`. An absent

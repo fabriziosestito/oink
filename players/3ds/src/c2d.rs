@@ -117,6 +117,8 @@ extern "C" {
     pub fn C2D_CreateScreenTarget(screen: c_int, side: c_int) -> C3D_RenderTarget;
     pub fn C2D_TargetClear(target: C3D_RenderTarget, color: u32);
     pub fn C2D_ViewReset();
+    pub fn C2D_ViewTranslate(x: f32, y: f32);
+    pub fn C2D_ViewShear(x: f32, y: f32);
     pub fn C2D_DrawImage(
         img: C2D_Image,
         params: *const C2D_DrawParams,
