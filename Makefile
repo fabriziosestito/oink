@@ -73,4 +73,4 @@ kobo-install: kobo-demo
 # M5Paper firmware player (planned as players/m5paper, built outside the workspace).
 # Requires the espup toolchain: cargo install espup && espup install
 m5paper:
-	@echo "players/m5paper not created yet. See AGENTS.md."
+	@echo "players/m5paper not created yet."

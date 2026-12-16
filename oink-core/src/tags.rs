@@ -1,7 +1,7 @@
 //! Scene tags from Ink, parsed into engine events.
 //!
 //! Ink passes tags through as text. The engine reads the tags of the scene
-//! contract in `AGENTS.md`:
+//! contract in `docs/reference/ink-api.md`:
 //!
 //! - `# mode: <id>` selects the page layout of a scene.
 //! - `# speaker: <id>` names the character that speaks in a dialog scene.
