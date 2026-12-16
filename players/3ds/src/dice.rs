@@ -85,6 +85,42 @@ unsafe fn load_t3x(bytes: &[u8]) -> Option<Face> {
     })
 }
 
+/// The tiles of one roll on the 240 px reading page: one row up to five dice,
+/// two rows for the larger pools, centered above the total.
+pub struct Grid {
+    pub tile: f32,
+    count: usize,
+    columns: usize,
+}
+
+impl Grid {
+    const GAP: f32 = 8.0;
+    const WIDTH: f32 = 224.0;
+    const CENTER_Y: f32 = 142.0;
+
+    pub fn new(count: usize) -> Self {
+        let columns = if count > 5 { count.div_ceil(2) } else { count }.max(1);
+        let gaps = Self::GAP * (columns - 1) as f32;
+        Self {
+            tile: ((Self::WIDTH - gaps) / columns as f32).min(64.0),
+            count,
+            columns,
+        }
+    }
+
+    /// The top-left corner of the tile of one die.
+    pub fn position(&self, index: usize) -> (f32, f32) {
+        let step = self.tile + Self::GAP;
+        let (row, column) = (index / self.columns, index % self.columns);
+        let in_row = (self.count - row * self.columns).min(self.columns) as f32;
+        let rows = self.count.div_ceil(self.columns) as f32;
+        (
+            (240.0 - (in_row * step - Self::GAP)) / 2.0 + column as f32 * step,
+            Self::CENTER_Y - (rows * step - Self::GAP) / 2.0 + row as f32 * step,
+        )
+    }
+}
+
 /// The file stem of the photo for die `index` of a roll, when the photos
 /// ship. A kind, index, or face missing from the manifest returns `None`.
 pub fn face_stem(kind: RollKind, die: Die, index: usize, face: u16) -> Option<String> {
