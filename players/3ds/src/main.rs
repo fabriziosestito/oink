@@ -973,14 +973,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             }
                             if start + CHOICES_PER_PAGE < picks.len() {
                                 rows.push(("More →".to_owned(), Action::MoreChoices));
-                            } else if choice_page > 0 {
+                            }
+                            if choice_page > 0 {
                                 rows.push(("← Previous".to_owned(), Action::LessChoices));
                             }
                         }
                         rows.push(("Back".to_owned(), Action::CombatMenuBack));
-                    }
-                    VIEW_SCENE if story.as_ref().is_some_and(|story| story.ended()) => {
-                        rows.push(("Restart".to_owned(), Action::Restart));
                     }
                     VIEW_SCENE => {
                         let choices = story
@@ -991,6 +989,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         if last_page {
                             if page > 0 {
                                 rows.push(("← Previous page".to_owned(), Action::PageBack));
+                            }
+                            if story.as_ref().is_some_and(|story| story.ended()) {
+                                rows.push(("Restart".to_owned(), Action::Restart));
                             }
                             let start = choice_page * CHOICES_PER_PAGE;
                             for (i, choice) in choices
@@ -1006,7 +1007,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             }
                             if start + CHOICES_PER_PAGE < choices.len() {
                                 rows.push(("More choices →".to_owned(), Action::MoreChoices));
-                            } else if choice_page > 0 {
+                            }
+                            if choice_page > 0 {
                                 rows.push(("← Previous choices".to_owned(), Action::LessChoices));
                             }
                             if story
@@ -1066,7 +1068,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             }
                             if start + CHOICES_PER_PAGE < ids.len() {
                                 rows.push(("More items →".to_owned(), Action::MoreItems));
-                            } else if item_page > 0 {
+                            }
+                            if item_page > 0 {
                                 rows.push(("← Previous items".to_owned(), Action::LessItems));
                             }
                         }
