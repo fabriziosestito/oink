@@ -6,6 +6,8 @@ members = ["oink-core", "oink-rulebook", "oink-bundle", "oink-cli", "oink-ui"]
 [workspace.package]
 edition = "2021"
 license = "Apache-2.0"
+# oink is an application. Another crate owns the name `oink` on crates.io.
+publish = false
 
 [workspace.dependencies]
 base64 = "0.22"
