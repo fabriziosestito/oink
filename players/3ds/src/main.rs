@@ -1716,11 +1716,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
 
 /// The label of a save: the first line of the scene, trimmed short.
 fn scene_label(story: &Story) -> String {
-    let text = story
-        .blocks
-        .first()
-        .map(String::as_str)
-        .unwrap_or(story.title.as_str());
+    let text = story.first_words().unwrap_or_else(|| story.title.clone());
     let text = text.trim();
     if text.chars().count() > 40 {
         let mut out: String = text.chars().take(40).collect();
@@ -1762,8 +1758,7 @@ unsafe fn open_game(game: &GameRef) -> Result<(Story, GameRef), String> {
     } else {
         format!("{SD_ROOT}/{save_key}")
     };
-    let mut story = Story::open(archive, None)?;
-    story.load_art_dir(&art_root);
+    let story = Story::open(archive, &art_root, None)?;
     Ok((
         story,
         GameRef {

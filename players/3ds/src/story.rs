@@ -11,7 +11,7 @@
 //! way carries their bytes inside the archive, and the player decodes the
 //! PNGs at runtime. A game packed with `--no-images` carries none, and a
 //! folder named `art` beside the archive holds the converted tex3ds
-//! textures with an `index.txt` that names them. [`Story::load_art_dir`]
+//! textures with an `index.txt` that names them. [`Story::open`]
 //! reads that index, so the game knows what its folder carries without
 //! walking the file system, and [`Story::has_picture`] joins the two
 //! sources.
@@ -63,7 +63,10 @@ pub struct Story {
 
 impl Story {
     /// Build the engine from a decoded archive and start the story.
-    pub fn open(archive: Archive, seed: Option<u64>) -> Result<Self, String> {
+    ///
+    /// `art_root` holds the `art` folder of the game: `romfs:` for the
+    /// built-in game and the game folder on the card otherwise.
+    pub fn open(archive: Archive, art_root: &str, seed: Option<u64>) -> Result<Self, String> {
         let data = GameData::from_yaml(&archive.config, &archive.rulebook)
             .map_err(|error| format!("the rulebook does not load: {error}"))?;
         let rulebook = Rc::clone(&data.rulebook);
@@ -95,8 +98,8 @@ impl Story {
             log: Log::new(oink_ui::LOG_ENTRIES),
             dice_queue: std::collections::VecDeque::new(),
             active_map: None,
-            art_root: String::new(),
-            art_names: BTreeSet::new(),
+            art_root: art_root.to_owned(),
+            art_names: read_art_index(art_root),
         };
         let event = story
             .engine
@@ -221,21 +224,33 @@ impl Story {
         !self.dice_queue.is_empty()
     }
 
-    /// Read the texture index of the game from `<root>/art/index.txt`. The
-    /// root is the romfs for the built-in game and the game folder on the
-    /// card otherwise. An absent index is fine: the game keeps its
-    /// pictures inside the archive, or carries none.
-    pub fn load_art_dir(&mut self, root: &str) {
-        self.art_root = root.to_owned();
-        self.art_names = std::fs::read_to_string(format!("{root}/art/index.txt"))
-            .map(|text| {
-                text.lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+    /// The first words of the scene, for the label of a save.
+    pub fn first_words(&self) -> Option<String> {
+        self.scene
+            .paragraphs
+            .iter()
+            .map(|runs| runs.iter().map(|run| run.text.as_str()).collect::<String>())
+            .find(|text| !text.trim().is_empty())
+    }
+
+    /// The line above the prose: the speaker of a dialog scene, or the
+    /// `# alt:` text of a picture the game does not carry.
+    fn scene_heading(&self) -> Option<String> {
+        match self.scene.mode.as_str() {
+            "dialog" => {
+                let id = self.scene.speaker.as_deref()?;
+                let character = self.ui.characters.get(id);
+                Some(
+                    character
+                        .map_or(id, |character| character.name.as_str())
+                        .to_owned(),
+                )
+            }
+            "image" if self.scene_image().is_none() => {
+                Some(format!("[ {} ]", self.scene.alt.as_deref()?))
+            }
+            _ => None,
+        }
     }
 
     /// The converted texture of a picture, when the game's art folder
@@ -299,7 +314,7 @@ impl Story {
         // tag shows no active check at all: its calculation is a diagnostic
         // the reader never sees.
         self.dice_queue = dice_queue_for(&self.scene);
-        self.blocks = Vec::new();
+        self.blocks = self.scene_heading().into_iter().collect();
         for paragraph in &self.scene.paragraphs {
             let text: String = paragraph.iter().map(|span| span.text.as_str()).collect();
             if !text.trim().is_empty() {
@@ -328,6 +343,21 @@ impl Story {
             self.blocks.push(oink_bundle::THE_END.to_owned());
         }
     }
+}
+
+/// Read the texture index of the game from `<root>/art/index.txt`. An absent
+/// index is fine: the game keeps its pictures inside the archive, or carries
+/// none.
+fn read_art_index(root: &str) -> BTreeSet<String> {
+    std::fs::read_to_string(format!("{root}/art/index.txt"))
+        .map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The checks whose dice the overlay shows, in roll order.
