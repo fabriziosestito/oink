@@ -5,7 +5,8 @@ description: |
   transcript) the way a reader does, and capture evidence. Use to prove that a
   change to oink-cli, oink-core, oink-rulebook, oink-bundle, or the demo game
   works in the real app: scenes, choices, dice rolls, fights, the dice overlay,
-  the sheet, map, inventory, and log pages, saves, and endings. It does not
+  the sheet, map, inventory, and log pages, saves, and endings. It also drives
+  the Nintendo 3DS player (players/3ds) in the Azahar emulator. It does not
   cover the Kobo player.
 ---
 
@@ -120,6 +121,11 @@ This stops the tmux server of this run and deletes the bundle copy with its
 saves. The evidence stays. If you use the same run name again, new snapshots
 join the old ones. Run `stop` after failed attempts too. Never use
 `pkill oink` or `tmux kill-server`: the user can have a game open.
+
+## The 3DS player
+
+The 3DS player has its own driver, `scripts/drive3ds.py`, and needs the Azahar
+emulator. Follow [features/3ds-player.md](features/3ds-player.md).
 
 ## Limits
 

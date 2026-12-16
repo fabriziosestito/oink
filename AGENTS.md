@@ -26,19 +26,18 @@ show. Do not add feature descriptions, API lists, or plans here.
 - Put future designs in GitHub issues, not in the docs.
 - Do not use `examples/high-pass/` in `oink-core` or `oink-rulebook` tests. Use
   `oink-core/tests/fixtures/` or inline YAML, because the demo story changes.
-- Load the `simple-english` skill before you write docs or error messages.
 
 ## Before you finish
 
 - Run `make fmt`, `make lint`, and `make test`.
-- If you change what a reader sees in the terminal player, prove it with the
-  `verify-oink` skill.
+- If you change what a reader sees in the terminal player or the 3DS player,
+  prove it with the `verify-oink` skill.
 - The workspace commands skip `players/kobo`. If you change `oink-core`,
   `oink-bundle`, or `oink-ui`, also run `make kobo-test`. It needs a Cobalt
   checkout at `../Cobalt`. If there is none, report that you did not run it.
 - The workspace commands also skip `players/3ds`. If you change it or one of those
-  crates, run `make 3ds-lint` and `make 3ds-test`. They need devkitPro. If it is
-  not installed, report that you did not run them.
+  crates, run `make 3ds-lint` and `make 3ds-test`. They need devkitPro, which the
+  dev container in `.devcontainer/` has. If you cannot run them, report it.
 - Do not run `make kobo-install` without a request from the user. It replaces the
   Cobalt runtime on the connected reader.
 
