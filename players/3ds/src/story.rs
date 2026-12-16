@@ -291,6 +291,10 @@ impl Story {
         let checks = self.engine.take_checks();
         let changes = self.engine.take_changes();
         self.scene = Scene::from_event(&event, checks);
+        // The active map stays until a scene names another one.
+        if let Some(map) = &self.scene.map {
+            self.active_map = Some(map.clone());
+        }
         // The overlay shows the rolls that have dice. A scene without the
         // tag shows no active check at all: its calculation is a diagnostic
         // the reader never sees.
