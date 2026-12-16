@@ -2,7 +2,7 @@
 //!
 //! The saves live in `sdmc:/3ds/oink/saves/<game>/`: three numbered slots
 //! plus the autosave, one JSON file each. The game key comes from the
-//! library (the archive file stem, or `demo` for the embedded one). The file
+//! library (the archive file stem, or the story fingerprint for the built-in one). The file
 //! carries the engine snapshot and a short label (the first line of the
 //! saved scene) so the panel can show what each slot holds without loading
 //! it.
@@ -43,13 +43,18 @@ pub fn slot_info(path: &str) -> Option<String> {
     Some(state.label)
 }
 
-/// Writes one save file, creating the directory on the first save.
+/// Writes one save file, creating the directory on the first save. The text
+/// goes to a temporary file first, so a power loss during the write keeps the
+/// old save.
 pub fn write(path: &str, state: &SaveState) -> Result<(), String> {
     fs::create_dir_all(dir_of(path))
         .map_err(|error| format!("the save directory does not open: {error}"))?;
     let text =
         serde_json::to_string(state).map_err(|error| format!("the game does not save: {error}"))?;
-    fs::write(path, text).map_err(|error| format!("the game does not save: {error}"))
+    let temporary = format!("{path}.tmp");
+    fs::write(&temporary, text)
+        .and_then(|()| fs::rename(&temporary, path))
+        .map_err(|error| format!("the game does not save: {error}"))
 }
 
 /// The directory part of a save path, for `create_dir_all`.
