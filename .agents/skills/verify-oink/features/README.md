@@ -37,10 +37,16 @@ Each file has a title, one paragraph, and four sections in this order:
 
 - [Play a story](./play-story.md): picks by key, highlight, and mouse, the dice
   overlay, level-up, the ending, and the exit.
-- [Fight](./fight.md): the combat screen, rounds, and the return to the story.
+- [Fight](./fight.md): the combat screen, all five actions, and the return to the story.
 - [Character pages](./character-pages.md): sheet, map, inventory, item, and log.
 - [Save and load](./save-and-load.md): slots, empty slots, and a new process.
 - [Transcript](./transcript.md): scripted runs, debug details, and errors.
 
-Not mapped yet: `oink pack`, the cover screen (the demo has no `cover.png`),
-drawn pictures, and the `--debug` hover.
+These surfaces are not mapped yet:
+
+- `oink pack`
+- the cover screen, because the demo has no `cover.png`
+- drawn pictures
+- the `--debug` hover
+- the scroll of long prose
+- a fight that a story trigger ends

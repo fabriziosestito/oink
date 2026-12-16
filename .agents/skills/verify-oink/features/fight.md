@@ -10,6 +10,8 @@ and picks an action each round. After the last round, the story goes on.
 - `fight-empty` reports that there is no item to use.
 - `fight-spell` casts a spell and spends focus.
 - `fight-attack` resolves a round and lowers the health of the enemy.
+- `fight-flee` leaves the fight after an endurance check.
+- `fight-bribe` pays the enemy after an empathy check, and a failed check costs a round.
 - `fight-return` shows the last round, then the story goes on.
 
 ## How to get to it (user POV)
@@ -19,7 +21,7 @@ and picks an action each round. After the last round, the story goes on.
 
 ## Driving it with drive.sh
 
-Preconditions: the baseline in [README.md](./README.md), and no run named `fight`.
+Preconditions: the baseline in [README.md](./README.md), and no run named `fight`, `fight-empty`, `fight-flee`, or `fight-bribe`.
 
 - **Collect rations.** Run `$D start fight --seed 7` and `$D wait fight "Take the veteran preset"`. Run `$D keys fight 1` and `$D wait fight "Shoulder the pack"`. Run `$D keys fight 1` and `$D wait fight "Search the cairn"`. Run `$D keys fight 3` and `$D wait fight "Leave an offering"`.
 - **Open the fight.** Run `$D keys fight 2` and `$D wait fight "5. bribe"`. The columns show `You  12/12` and `Orc  4/4`. Run `$D snap fight open`.
@@ -32,9 +34,16 @@ Preconditions: the baseline in [README.md](./README.md), and no run named `fight
 - **Try without items.** Run `$D start fight-empty --seed 7` and `$D wait fight-empty "Take the veteran preset"`. Run `$D keys fight-empty 1` and `$D wait fight-empty "Shoulder the pack"`. Run `$D keys fight-empty 1` and `$D wait fight-empty "Climb the rockfall"`. Run `$D keys fight-empty 1` and `$D wait fight-empty "Leave an offering"`. Run `$D keys fight-empty 1` and `$D wait fight-empty "5. bribe"`. Run `$D keys fight-empty 2` and `$D wait fight-empty "Nothing to use."`. Run `$D snap fight-empty nothing`.
 - **Cast a spell.** Run `$D keys fight-empty 3` and `$D wait fight-empty "Telekinesis"`, then `$D keys fight-empty Enter` and `$D wait fight-empty "arcana check"`. The bottom bar shows `Focus 3/5`. Run `$D snap fight-empty spell`.
 - **Clean up.** Run `$D stop fight-empty`.
+- **Flee.** Run `$D start fight-flee --seed 7` and `$D wait fight-flee "Take the veteran preset"`. Run `$D keys fight-flee 1` and `$D wait fight-flee "Shoulder the pack"`. Run `$D keys fight-flee 1` and `$D wait fight-flee "Climb the rockfall"`. Run `$D keys fight-flee 3` and `$D wait fight-flee "Leave an offering"`. Run `$D keys fight-flee 2` and `$D wait fight-flee "5. bribe"`. Run `$D snap fight-flee open`. Run `$D keys fight-flee 4` and `$D wait fight-flee "score 8 vs 8"`, then `$D keys fight-flee Enter` and `$D wait fight-flee "You slip away."`. The orc still has `4/4`. Run `$D snap fight-flee fled`.
+- **Go on after the escape.** Run `$D keys fight-flee Enter` and `$D wait fight-flee "any key or click"`, then `$D keys fight-flee Enter` and `$D wait fight-flee "You slip past"`. Run `$D snap fight-flee story`.
+- **Clean up.** Run `$D stop fight-flee`.
+- **Fail a bribe.** Run `$D start fight-bribe --seed 7` and `$D wait fight-bribe "Take the veteran preset"`. Run `$D keys fight-bribe 1` and `$D wait fight-bribe "Shoulder the pack"`. Run `$D keys fight-bribe 1` and `$D wait fight-bribe "Climb the rockfall"`. Run `$D keys fight-bribe 1` and `$D wait fight-bribe "Leave an offering"`. Run `$D keys fight-bribe 1` and `$D wait fight-bribe "5. bribe"`. Run `$D snap fight-bribe open`. Run `$D keys fight-bribe 5` and `$D wait fight-bribe "score 10 vs 12"`, then `$D keys fight-bribe Enter` and `$D wait fight-bribe "score 7 vs 12"`. Run `$D keys fight-bribe Enter` and `$D wait fight-bribe "The Orc waves you off."`. The orc attacked and missed, and the actions are back. Run `$D snap fight-bribe refused`.
+- **Bribe again.** Run `$D keys fight-bribe 5` and `$D wait fight-bribe "score 13 vs 12"`, then `$D keys fight-bribe Enter` and `$D wait fight-bribe "The Orc takes your coin."`. Run `$D snap fight-bribe bribed`.
+- **Go on after the bribe.** Run `$D keys fight-bribe Enter` and `$D wait fight-bribe "any key or click"`, then `$D keys fight-bribe Enter` and `$D wait fight-bribe "waves you through"`. Run `$D snap fight-bribe story`.
+- **Clean up.** Run `$D stop fight-bribe`.
 
 ## Gotchas
 
 - A round can open two overlays, one for each fighter. Wait for the score line, not only for `any key or click`.
 - `Nothing to use.` replaces the bottom bar and goes away at the next key.
-- The flee and bribe actions are not in these steps. If you change them, drive them too.
+- The demo has no story trigger that ends a fight. To prove one, use another bundle with `OINK_BUNDLE`.
