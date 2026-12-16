@@ -14,12 +14,6 @@ publish = false
 [build-dependencies]
 cc = "1"
 
-[features]
-# Staged spike builds for hardware bisection; no feature selects the full
-# spike. Pass exactly one stage feature when building a stage.
-spike0 = []
-spike1 = []
-
 [dependencies]
 # The `ctru` crate is not on crates.io: it comes from git. The package name
 # is `ctru-rs`, and its lib target is named `ctru`, which is what `use ctru`

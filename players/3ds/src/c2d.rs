@@ -5,7 +5,6 @@
 //! from the C headers (C2D_SceneBegin, C2D_DrawRectSolid) get Rust helpers
 //! here instead.
 #![allow(non_camel_case_types)]
-#![allow(dead_code)]
 
 use core::ffi::{c_char, c_int, c_uint};
 
@@ -97,7 +96,6 @@ pub const C3D_FRAME_SYNCDRAW: c_int = 1;
 // citro2d text.h flags.
 pub const C2D_WITH_COLOR: c_uint = 1 << 1;
 pub const C2D_ALIGN_CENTER: c_uint = 2 << 2;
-pub const C2D_WORD_WRAP: c_uint = 1 << 4;
 
 /// C2D_Color32 from citro2d's base.h.
 pub const fn color32(r: u8, g: u8, b: u8, a: u8) -> u32 {
@@ -119,8 +117,6 @@ extern "C" {
     pub fn C2D_CreateScreenTarget(screen: c_int, side: c_int) -> C3D_RenderTarget;
     pub fn C2D_TargetClear(target: C3D_RenderTarget, color: u32);
     pub fn C2D_ViewReset();
-    pub fn C2D_ViewRotate(rotation: f32);
-    pub fn C2D_ViewTranslate(x: f32, y: f32);
     pub fn C2D_DrawImage(
         img: C2D_Image,
         params: *const C2D_DrawParams,
@@ -140,7 +136,6 @@ extern "C" {
 
     // citro2d text.h
     pub fn C2D_TextBufNew(max_glyphs: usize) -> C2D_TextBuf;
-    pub fn C2D_TextBufDelete(buf: C2D_TextBuf);
     pub fn C2D_TextBufClear(buf: C2D_TextBuf);
     pub fn C2D_TextFontParse(
         text: *mut C2D_Text,

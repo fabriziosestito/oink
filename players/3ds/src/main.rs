@@ -20,12 +20,6 @@
 //! reads horizontally in book view, along the short side as the layout
 //! requires. The touch mapping follows the same hold: native tap
 //! coordinates are 320x240, and book x = 240 - ty, book y = tx.
-//!
-//! Two debug stages of the M0 spike remain behind cargo features:
-//! - `spike0`: services only, a ctru console on the top screen.
-//! - `spike1`: citro2d frames with rectangles, no text.
-
-#![allow(dead_code)] // temporary: the staged spike leaves items unused
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -424,68 +418,8 @@ fn main() {
     // Rust panics show through the error applet instead of a bare abort.
     ctru::set_panic_hook(true);
 
-    #[cfg(feature = "spike0")]
-    spike0(&apt, &mut hid, &gfx);
-    #[cfg(all(feature = "spike1", not(feature = "spike0")))]
-    spike1(&apt, &mut hid, &gfx);
-    #[cfg(not(any(feature = "spike0", feature = "spike1")))]
     unsafe {
         play(&apt, &mut hid, &gfx);
-    }
-}
-
-/// Stage 0: services and link only. No citro2d call anywhere.
-#[cfg(feature = "spike0")]
-fn spike0(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
-    let _console = Console::new(gfx.top_screen.borrow_mut());
-    println!("oink spike stage 0: services and link OK");
-    println!("std, ctru, and the loader work if you read this.");
-    println!("Press START to exit.");
-    while apt.main_loop() {
-        gfx.wait_for_vblank();
-        hid.scan_input();
-        if hid.keys_down().contains(KeyPad::START) {
-            break;
-        }
-    }
-}
-
-/// Stage 1: the citro2d frame path with rectangles only, no text.
-#[cfg(all(feature = "spike1", not(feature = "spike0")))]
-fn spike1(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
-    unsafe {
-        assert!(C3D_Init(C3D_DEFAULT_CMDBUF_SIZE), "C3D_Init failed");
-        assert!(C2D_Init(4096), "C2D_Init failed");
-        C2D_Prepare();
-
-        let top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
-        let bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
-        assert!(!top.is_null() && !bottom.is_null(), "screen targets failed");
-
-        while apt.main_loop() {
-            hid.scan_input();
-            let exit = hid.keys_down().contains(KeyPad::START);
-
-            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-            C2D_TargetClear(top, PAPER);
-            C2D_TargetClear(bottom, PAPER);
-
-            scene_begin(top, 240, 400);
-            C2D_ViewReset();
-            rect_solid(0.0, 0.0, 0.5, 240.0, 28.0, BAR);
-            rect_solid(16.0, 150.0, 0.5, 208.0, 100.0, BUTTON);
-
-            scene_begin(bottom, 240, 320);
-            C2D_ViewReset();
-            rect_solid(0.0, 0.0, 0.5, 240.0, 28.0, BAR);
-
-            C3D_FrameEnd(0);
-
-            gfx.wait_for_vblank();
-            if exit {
-                break;
-            }
-        }
     }
 }
 
