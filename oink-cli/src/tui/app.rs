@@ -2105,6 +2105,63 @@ Two ways down.
         }
     }
 
+    /// Open the menu and activate one row.
+    fn activate_row(app: &mut App, row: usize) {
+        app.update(Action::Open(View::Menu)).unwrap();
+        app.menu_selection = row;
+        app.update(Action::Confirm).unwrap();
+    }
+
+    /// Play to the ending, past the scene that names the valley map.
+    fn play_past_the_map(app: &mut App) {
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Confirm).unwrap();
+        app.update(Action::Pick(0)).unwrap();
+        assert_eq!(app.screen, Screen::End);
+        assert_eq!(app.map_title(), "valley");
+    }
+
+    #[test]
+    fn a_load_in_a_new_process_keeps_the_active_map() {
+        let saves = saves();
+        let open = || App::new(engine(), false, presentation(), saves.clone(), false).unwrap();
+        let mut first = open();
+        play_past_the_map(&mut first);
+        activate_row(&mut first, 0);
+        assert_eq!(first.menu_message.as_deref(), Some("Saved slot 1."));
+
+        let mut second = open();
+        assert_eq!(second.map_title(), "Map");
+        activate_row(&mut second, 1);
+        assert_eq!(second.screen, Screen::End);
+        assert_eq!(second.map_title(), "valley");
+    }
+
+    #[test]
+    fn a_load_drops_a_map_the_save_did_not_have() {
+        let mut app = app();
+        activate_row(&mut app, 0);
+        app.update(Action::Close).unwrap();
+        play_past_the_map(&mut app);
+        activate_row(&mut app, 1);
+        assert_eq!(app.screen, Screen::Page);
+        assert_eq!(app.map_title(), "Map");
+    }
+
+    #[test]
+    fn a_slot_with_a_bare_engine_snapshot_still_loads() {
+        let mut app = app();
+        let snapshot = app.engine.snapshot().unwrap();
+        app.saves.write(1, &snapshot).unwrap();
+        app.update(Action::Pick(0)).unwrap();
+        app.update(Action::Confirm).unwrap();
+        activate_row(&mut app, 1);
+        assert_eq!(app.screen, Screen::Page);
+        assert_eq!(app.page.mode, "prose");
+        assert_eq!(app.page.choices.len(), 2);
+    }
+
     #[test]
     fn an_empty_slot_reports_itself_and_keeps_the_menu_open() {
         let mut app = app();
