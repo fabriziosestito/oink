@@ -1,228 +1,179 @@
 ---
 title: Play on a Kobo
-sidebar_position: 8
 ---
 
 # Play on a Kobo
 
-oink runs on Kobo e-readers through Cobalt, an application runtime for Kobo
-devices. This page describes how to install the player, how to add a bundle,
-and how to play.
+oink runs on Kobo e-readers through [Cobalt](https://bandarlabs.github.io/Cobalt/),
+an application runtime for Kobo devices. The player includes the demo, The High
+Pass. You can add your own games over Wi-Fi.
 
-## What you need
+## Check what you need
 
-- A supported Kobo. The player runs on a Libra 2 with firmware 4.38.23852 and
-  is checked on the Clara BW panel in the simulator. Other models that Cobalt
-  supports also work and show an untested-device notice.
-- Firmware older than 5.x. Cobalt refuses firmware 5.x.
-- A computer with Rust, and a Cobalt checkout beside this one (see
-  [Build the player from source](#build-the-player-from-source)).
-- Wi-Fi on the reader for the bundle transfer.
+- A Kobo that Cobalt supports, with firmware older than 5.x. Cobalt refuses
+  firmware 5.x. oink is tested on a Libra 2 with firmware 4.38.23852, and in the
+  simulator with the screen of a Clara BW. Other models show an untested-device
+  notice.
+- A computer with stable Rust and a USB cable.
+- A C cross-compiler for ARM. Install one of these:
+  - On Debian or Ubuntu, run `sudo apt-get install gcc-arm-linux-gnueabihf`.
+  - On other systems, download zig from [ziglang.org](https://ziglang.org/download/)
+    and put it on the `PATH`.
+- Wi-Fi on the reader, to add your own games.
 
-## Install Cobalt on the reader
+## Install Cobalt
 
-Connect the reader to the computer with a USB cable. The reader asks whether
-to connect. Tap Connect.
+1. Connect the reader to the computer, and tap **Connect** on the reader.
+2. Run the Cobalt installer in a terminal:
 
-Then run one of these:
+   ```sh
+   curl -fsSL https://bandarlabs.github.io/Cobalt/install.sh | sh
+   ```
 
-- Open [the Cobalt installer](https://bandarlabs.github.io/Cobalt/install/) in a browser. The page
-  writes Cobalt into the reader.
-- In a terminal, run:
+   This installer also turns on SSH with a key that only this computer holds. You
+   need SSH to add games. The
+   [browser installer](https://bandarlabs.github.io/Cobalt/install/) also
+   installs Cobalt.
 
-  ```sh
-  curl -fsSL https://bandarlabs.github.io/Cobalt/install.sh | sh
-  ```
+3. Eject the drive, and then unplug the reader.
+4. Hold the power button until the reader restarts.
+5. Open the menu in the bottom-right corner and choose **Cobalt**.
 
-The terminal installer also turns on SSH with a key that only this computer
-holds. The bundle transfer needs that SSH connection. Keep the reader on
-Wi-Fi for the remaining steps.
+## Install the player
 
-Eject the drive before you unplug the reader. Hold the power button until the
-reader restarts. Open the menu in the bottom-right corner and choose Cobalt.
-
-## Build the player from source
-
-The player needs the Cobalt source code, because `kobo-sdk` is not published
-to crates.io. Put the two checkouts side by side:
-
-```text
-oink/
-  players/kobo/
-Cobalt/
-```
-
-Then run:
-
-```sh
-make kobo-demo                       # packs the demo story
-cd players/kobo
-cargo test                           # checks every screen fits a Clara BW
-cargo build                          # host build, for the simulator
-```
-
-The build for the reader happens inside the Cobalt checkout, because the
-player ships as part of the runtime. See
-[Install the player on the reader](#install-the-player-on-the-reader).
-
-## Try it in the simulator
-
-The simulator draws the application on this computer, with the same layout
-and the same measured text sizes as the reader:
-
-```sh
-cd players/kobo
-kobo dev
-```
-
-Open `http://127.0.0.1:8787`. Tap The High Pass. The story starts with the
-built-in demo.
-
-## Install the player on the reader
-
-A Cobalt app cannot be side-loaded as a file. The runtime accepts an
-application only through the Store or as part of the runtime's own build,
-because it checks a signature that a build on this computer does not have.
-The player therefore goes onto the reader inside Cobalt itself.
-
-This installs a runtime built on this computer, so it replaces the Cobalt
-that is already on the reader. The reader's books, settings, and application
-data stay where they are; the runtime binaries and the launcher's list of
-built-in applications are replaced. Undo it by installing the published
+The player is built into Cobalt, so you build both on your computer. The install
+replaces the Cobalt on the reader and its list of built-in applications. It keeps
+your books, settings, and application data. To undo it, install the published
 Cobalt again.
 
-Plug the reader in, tap Connect on its screen, and find where the drive
-mounted. Then one command builds the package and copies it across:
+1. Put a checkout of [Cobalt](https://github.com/BandarLabs/Cobalt) beside the
+   oink checkout:
+
+   ```text
+   oink/
+   Cobalt/
+   ```
+
+2. Connect the reader, tap **Connect**, and find where the computer mounted the
+   drive.
+3. From the root of the oink checkout, build the package and copy it. Replace the
+   path with the path of your drive:
+
+   ```sh
+   make kobo-install VOLUME=/run/media/$USER/KOBOeReader
+   ```
+
+4. Eject the drive, and then unplug the reader.
+5. Hold the power button until the reader restarts. The install runs during the
+   restart.
+
+If a step fails, run its two parts on their own:
 
 ```sh
-make kobo-install VOLUME=/run/media/$USER/KOBOeReader
-```
-
-The command needs a C cross-compiler for ARM, because the network and
-database libraries contain C. Either an ARM gcc:
-
-```sh
-sudo apt-get install gcc-arm-linux-gnueabihf
-```
-
-or zig from [ziglang.org](https://ziglang.org/download/) on the PATH.
-
-When the command finishes, eject the drive, unplug the reader, and hold the
-power button until it restarts. It installs while it boots and returns to the
-home screen.
-
-The steps behind the command, for when something needs looking at:
-
-```sh
-players/kobo/scripts/build-package.sh /path/to/Cobalt   # target/kobo/KoboRoot.tgz
+players/kobo/scripts/build-package.sh /path/to/Cobalt
 players/kobo/scripts/install-package.sh target/kobo/KoboRoot.tgz /run/media/$USER/KOBOeReader
 ```
 
-`build-package.sh` copies the player into the Cobalt checkout as `apps/oink`,
-adds it to the runtime's workspace, adds `bin/kobo-oink` to the installed
-binaries, and adds the tile to the launcher. It builds with Rust stable,
-because the checkout pins 1.85.1 and the oink engine's Ink runtime needs a
-newer compiler. `install-package.sh` refuses a drive that has no `.kobo`
-folder, checks the copy against the source size, renames it into place, and
-flushes it.
+The first script adds the player to the Cobalt checkout and builds
+`target/kobo/KoboRoot.tgz`. The second script stops if the drive has no `.kobo`
+folder, and checks the size of the copy.
 
-## Play
+## Add a game
 
-The demo plays without any transfer. For your own game:
-
-1. Pack the game into one file on the computer:
+1. Pack the game into one file:
 
    ```sh
    cargo run -p oink-cli -- pack path/to/game -o my-game.oink
    ```
 
-   The pack step reads `config.yaml`, `rulebook.yaml`, and the story. It
-   compiles `story.ink` into the story JSON that the reader loads, and it
-   copies every picture the game references. The reader never compiles Ink.
+   The file holds the rules, the compiled story, and the pictures.
 
-2. Send the file to the application shelf:
+2. Connect the reader to Wi-Fi.
+3. Send the file. Replace `<address>` with the network address of the reader:
 
    ```sh
    players/kobo/scripts/push.sh my-game.oink <address>
    ```
 
-   The script copies the file through SSH, checks its size and checksum, and
-   renames it into place only when it is complete.
+4. Open oink on the reader and tap **Refresh**. The game appears under the demo.
 
-3. On the reader, open oink and tap Refresh. The game appears under the demo.
+You cannot copy a game over USB. [Architecture](architecture.md#kobo) explains
+why.
 
-## Controls
+## Play
 
-- Tap a numbered choice to take it. The choices appear on the last page of a
+- Tap a numbered choice to take it. The choices start on the last page of a
   scene.
-- A scene with a picture shows it above the prose, fitted to the page. When
-  the picture is missing, its alt text shows in brackets instead.
-- A dialog scene names the speaker and shows the portrait above the prose.
-- A passive check has one compact result line, such as `Logic check: passed
-  (7 vs 5)`. A change on the sheet has one short notice, such as `Added to
-  inventory: Climbing Rope`. Both sit after the prose and before the
-  choices, and they page with the rest. Check calculations, environment
-  entries, and character tags never appear on the reading page or in the
-  log.
-- A scene tagged `# dice: overlay` shows each active check on its own page: a
-  real photo of every die face, the total, and the outcome. A large pool pages
-  with the page arrows. Tap Continue for the next check.
-- A fight has no screen of its own. The hit points and the last round show as
-  text, and the actions are the choices. The `use item` and `special` actions
-  do nothing, because this player cannot pick an item or a spell.
-- Tap Panels for the character sheet, the map, the inventory, the log, and
-  the save slots. The inventory lists the items carried, and a tap on one
-  opens its page with the picture, the weight, and the tags.
-- The page arrows and the physical page-turn buttons move through a long
-  scene, a long choice list, or a long inventory. The choices start on the
-  last page of the prose and take further pages when they do not fit.
-- Back leaves a panel, then the story, then the application.
+- Use the page arrows on the screen, or the page-turn buttons, to move through a
+  long scene, choice list, or inventory.
+- Tap **Panels** to open the character sheet, the map, the inventory, the log, and
+  the save slots. Tap an item in the inventory to see its details.
+- Tap **Back** to leave a panel, then the story, then the application.
 
-## Saves
+Pictures and portraits show above the prose. If a picture is missing, its
+description shows in brackets.
 
-The player saves to one autosave slot every time you leave the application or
-put the reader to sleep. The autosave keeps the game it belongs to, so the
-player reopens that game and restores its place together.
+Some scenes show the dice on their own page after a roll. Tap **Continue** to go
+on. A passive check shows one line, such as `Logic check: passed (7 vs 5)`. The
+player never shows the calculation.
 
-Three numbered slots hold manual saves. Open Panels, then Save and load, and
-choose a slot. A slot also keeps the game it belongs to. Loading a slot for
-another game opens that game first. A save also records a fingerprint of the
-story and rulebook. If a newer bundle under the same name changed them, the
-player refuses the save instead of restoring state into different rules.
+A fight shows the hit points and the last round as text, and the actions as
+choices. The `use item` and `special` actions do nothing on a Kobo, because the
+player cannot pick an item or a spell yet.
 
-## Why there is no /oink folder
+## Save and load
 
-Other e-reader software reads a folder on the card. A Cobalt application
-cannot: it reads its own private shelf, and the platform has no public call
-for a shared folder yet. The push script above writes into that shelf through
-SSH. A plain copy into a folder called `/oink` over USB does not reach the
-application.
+The player saves automatically when you leave the application or the reader goes
+to sleep. When you open oink again, it returns to the same game and scene.
 
-The push needs SSH, which the Cobalt terminal installer turns on during
-`kobo setup`. A game can also be packed and pushed from a computer that never
-ran the installer, but then the reader has no key it trusts.
+To save by hand, tap **Panels**, then **Save and load**, and choose one of the
+three slots. The slots are shared by all games. If you load a slot from another
+game, that game opens.
 
-## Troubleshooting
+If you replace a game with a version that has a different story or rulebook, its
+old saves stop working. The player refuses them.
 
-If the game does not appear after Refresh, run `kobo shell --device <address>
-ls -1 /mnt/onboard/.adds/cobalt/data/oink` and compare the name with the one
-in the library.
+## Try the simulator
 
-If the reader refuses the application, check the firmware version. Cobalt
-refuses firmware 5.x.
+The simulator shows the player in a browser, with the layout and text sizes of
+the reader.
 
-If the player says a bundle is not valid, pack it again. A file that was
-truncated in transfer fails the checksum in the push script, so it never
-reaches the shelf under its final name.
+1. Install the `kobo` command from the Cobalt checkout:
 
-Read the runtime log with `kobo logs --device <address>`.
+   ```sh
+   cargo install --path crates/kobo-cli
+   ```
 
-## Build the player from source, step by step
+2. From the root of the oink checkout, start the simulator:
 
-The player crate is `players/kobo`, outside the oink workspace. It depends on
-the oink crates by relative path and on `kobo-sdk` from the Cobalt checkout.
-The four paths are in `players/kobo/Cargo.toml`. Move either checkout and
-update them.
+   ```sh
+   make kobo-sim
+   ```
 
-The demo asset `players/kobo/assets/high-pass.oink` is generated by
-`make kobo-demo`. Rebuild it after you change the demo story.
+3. Open `http://127.0.0.1:8787` and tap **The High Pass**.
+
+If you change the player, run `make kobo-test` to check that every screen fits a
+Clara BW.
+
+## Fix problems
+
+**The game does not appear after Refresh.** List the games on the reader, and
+compare the names with the library:
+
+```sh
+kobo shell --device <address> ls -1 /mnt/onboard/.adds/cobalt/data/oink
+```
+
+**The push cannot connect.** The reader accepts only the computer that ran the
+terminal installer. Send the game from that computer.
+
+**The reader refuses the application.** Check the firmware version. Cobalt does
+not run on 5.x.
+
+**The player says that a game is not valid.** Pack the game again, and send it
+again.
+
+**Cargo cannot find Cobalt.** If the checkouts are not side by side, change the
+Cobalt paths in `players/kobo/Cargo.toml`.
+
+For any other problem, read the log with `kobo logs --device <address>`.

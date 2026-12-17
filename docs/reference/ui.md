@@ -13,11 +13,11 @@ never reads it. The `--plain` transcript ignores it.
 A bundle without the block uses the player defaults. The block is not
 required.
 
-The block has four parts. `top_bar` and `bottom_bar` set the two bars. They
-list the values to show and the fixed-page buttons to draw. `characters`
-names the speakers a scene can show. `maps` names the map pages. Page sizes,
-the sheet order, and the palettes are fixed player choices, so the block
-does not set them.
+The block has four parts. `top_bar` and `bottom_bar` set the two bars.
+Each bar lists the values to show and the fixed-page buttons to draw.
+`characters` names the characters a scene can show. `maps` names the map
+pages. The block does not set the page sizes, the sheet order, or the
+palettes. Those are fixed player choices.
 
 ## Example
 
@@ -59,37 +59,37 @@ in display order. `buttons` lists the fixed-page buttons in display order.
 `false`. A player draws each bar with its values on the left and its buttons
 on the right. A hidden bar takes no space.
 
-`stats` is a list. Each value has a `type` and, for two of the types, a
-`name`. The types are:
+`stats` is a list of values. Each value has a `type`. The `resource` and
+`characteristic` types also take a `name`. The types are:
 
 - `resource` shows a live resource value such as `Focus 5/5`. It needs a
   `name` that exists in `rulebook.yaml`.
 - `characteristic` shows a live characteristic value such as `Intellect 5`.
   It needs a `name` that exists in `rulebook.yaml`.
 - `level` shows the character level. It takes no `name`.
-- `conditions` shows the active condition names. It takes no `name`. It
-  hides itself when the character has no conditions.
+- `conditions` shows the active condition names. It takes no `name`. A
+  player hides the value when the character has no conditions.
 
 A `name` on `level` or `conditions` is an error. A missing `name` on
-`resource` or `characteristic` is an error too. A player hides a `level`
-value when the character cannot level up.
+`resource` or `characteristic` is also an error. A player hides a `level`
+value when the rulebook has no `levelling` block.
 
 `buttons` is a list of fixed-page buttons. The values are `sheet`, `map`,
-`inventory`, `log`, and `menu`. A name can appear once. The default for
-`bottom_bar` is all five buttons. The default for `top_bar` is an empty
-list. An empty list draws no buttons. The buttons open the fixed pages. They
-do not depend on the mode of the scene.
+`inventory`, `log`, and `menu`. A name can appear once in a bar. The
+default for `bottom_bar` is all five buttons. The default for `top_bar` is
+an empty list. An empty list draws no buttons. The buttons open the fixed
+pages. The buttons do not depend on the mode of the scene.
 
 ## Characters
 
-`characters` names the people a scene can show. The key is the id from the
+`characters` names the characters a scene can show. The key is the id from the
 `# speaker: <id>` and `# portrait: <id>` tags. See the
 [scene tags](ink-api.md#scene-tags). Each entry has a `name` and two optional
 fields.
 
-`name` is the display name and is required. `portrait` is a picture file,
-relative to the bundle directory. A player that draws pictures loads the file
-when a scene shows the character.
+`name` is the display name. It is required. `portrait` is the path of a
+picture file, relative to the bundle directory. A player that draws pictures
+loads the file when a scene shows the character.
 
 `moods` maps a mood id to a variant. The key is the id from the
 `# mood: <id>` tag. A variant has an optional `portrait` and an optional
@@ -97,29 +97,29 @@ when a scene shows the character.
 The style applies to the prose of the scene. The values are `normal`, `bold`,
 `italic`, and `dim`. The default is `normal`.
 
-A character without a portrait file, or with a file that does not read, draws
-with the name only. A terminal without a graphics protocol draws the name
-only too, and shows the alt text of a scene picture in its place. An id that
-is not in the block falls back to the raw id as the display name.
+When a character has no portrait file, or the file does not read, a player
+draws the name only. A terminal without a graphics
+protocol also draws the name only. That terminal shows the alt text of a
+scene picture in place of the picture. An id that is not in the block falls
+back to the raw id as the display name.
 
 ## Maps
 
 `maps` names the map pages. The key is the id from the `# map: <id>` tag.
-`label` is the display name and is required. The map page draws the label and
-the locations the current scene offers. An id that is not in the block falls
-back to the raw id as the label.
+`label` is the display name. It is required. The map page draws the label
+and the locations that the current scene offers. An id that is not in the
+block falls back to the raw id as the label.
 
 ## Fixed pages and modes
 
 The player has five fixed pages: `sheet`, `map`, `inventory`, `log`, and
-`menu`. A bar button opens one of them, and the terminal player also opens
-each from a key. The pages do not change between scenes. The map page shows
-the map of the active scene, which the `# map: <id>` tag sets.
+`menu`. A bar button opens one fixed page. The terminal player also opens
+each fixed page from a key. The pages do not change between scenes. The map
+page shows the map that the `# map: <id>` tag of the active scene sets.
 
-The scene layout is a story choice, not a configuration choice. The
-`# mode: <id>` tag picks one of four layouts: `prose` (the default),
-`dialog`, `image`, and `combat`. The story picks the layout in Ink. The `ui`
-block cannot change it. See the [scene tags](ink-api.md#scene-tags) for the
+The story sets the scene layout in Ink. The `# mode: <id>` tag picks one of
+four layouts: `prose`, `dialog`, `image`, and `combat`. The default is
+`prose`. The `ui` block cannot change the layout. See the [scene tags](ink-api.md#scene-tags) for the
 tags that each layout reads.
 
 ## Fixed player choices
@@ -139,17 +139,26 @@ set them:
 
 ## Defaults
 
-Every field is optional. A missing field keeps its default. A missing or
-empty block keeps every default too. Unknown fields in the block are errors,
-so a typo fails instead of passing in silence.
+A stat needs a `type`, a character needs a `name`, and a map needs a
+`label`. Every other field is optional. A missing field keeps its default.
+A missing or empty block keeps every default. An unknown field in the block
+is an error. A misspelled field name is an unknown field, so it stops the
+player.
 
 ## Errors
 
-The player stops with an error when the block has bad YAML, an unknown
-field, a `resource` or `characteristic` without a `name`, a `level` or
-`conditions` with a `name`, a `name` that is not in the rulebook, an unknown
-stat type, a bottom bar with an unknown or repeated button, a character
-without a `name`, a map without a `label`, or a mood style that is not known.
+The player stops with an error when the block has any of these problems:
+
+- YAML that does not parse.
+- An unknown field.
+- A `resource` or `characteristic` without a `name`.
+- A `level` or `conditions` with a `name`.
+- A `name` that is not in the rulebook.
+- An unknown stat type.
+- A bar with an unknown or repeated button.
+- A character without a `name`.
+- A map without a `label`.
+- An unknown mood style.
 
 ## Demo
 

@@ -1,52 +1,45 @@
 ---
 title: Play on a Nintendo 3DS
-sidebar_position: 9
 ---
 
 # Play on a Nintendo 3DS
 
-oink runs on the Nintendo 3DS and 2DS family as homebrew, software that runs
-without a signature from Nintendo. The player lives in `players/3ds` and ships
-as a `.3dsx` file that the Homebrew Launcher starts.
-One binary covers every model, because they share the `armv6k` target: 3DS,
-2DS, New 3DS, and New 2DS XL.
+oink runs on every Nintendo 3DS and 2DS model as homebrew, which is software
+without a signature from Nintendo. One `.3dsx` file works on all of them.
 
-## What you need
+## Check what you need
 
-- A Nintendo 3DS or 2DS family console with custom firmware (CFW). CFW
-  software that runs unsigned code is a requirement for homebrew.
-- A computer with devkitPro, Rust nightly, and cargo-3ds.
+- A 3DS or 2DS with custom firmware and the Homebrew Launcher.
 - An SD card reader on the computer.
-- Azahar, the community fork of Citra, to run a `.3dsx` on the computer.
+- Docker, or a local toolchain, to build the player.
+
+To try the player without a console, open the `.3dsx` file in Azahar, a 3DS
+emulator for the computer.
 
 ## Build the player
 
-### With the dev container
+Run the commands from the root of the oink checkout.
 
-The easiest way to get the toolchain is the dev container in `.devcontainer/`:
-it ships devkitARM, a pinned Rust nightly with rust-src, clang, and cargo-3ds,
-so Docker is all you need on the host. Open the repository in any editor with
-dev container support, or build straight from a shell:
+### With Docker
+
+The dev container has the whole toolchain. It holds devkitARM, a pinned Rust
+nightly with rust-src, clang, and cargo-3ds:
 
 ```sh
 docker build -t oink-3ds .devcontainer
-docker run --rm -v "$PWD":/workspaces/oink -w /workspaces/oink oink-3ds make 3ds
+docker run --rm -v "$PWD":/workspaces/oink -w /workspaces/oink oink-3ds make 3ds-release
 ```
 
-On Linux, prefer the editor route: it maps your user ID into the container, so
-the build output stays owned by you.
+On Linux, open the repository in an editor that supports dev containers instead,
+and run `make 3ds-release` there. The editor maps your user ID into the
+container, so the build output belongs to you.
 
-### With a local install
-
-The build needs a local devkitPro install with devkitARM. The 3DS target ships
-no prebuilt std, so cargo-3ds compiles std from source and needs the rust-src
-component. bindgen needs clang with libclang for the ctru-sys bindings.
+### With a local toolchain
 
 1. Install devkitPro with devkitARM. Follow the
    [devkitPro getting started guide](https://devkitpro.org/wiki/Getting_Started).
-2. Set `DEVKITPRO` and `DEVKITARM`, and put the devkitPro tools and the
-   devkitARM linker on your `PATH` (the build calls `arm-none-eabi-gcc`,
-   `tex3ds`, `smdhtool`, and `3dsxtool` by name):
+2. Install clang with libclang.
+3. Set the devkitPro variables:
 
    ```sh
    export DEVKITPRO=/opt/devkitpro
@@ -54,147 +47,136 @@ component. bindgen needs clang with libclang for the ctru-sys bindings.
    export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH
    ```
 
-3. Install Rust nightly, the rust-src component, and clippy:
+   The build calls `arm-none-eabi-gcc`, `tex3ds`, `smdhtool`, and `3dsxtool`
+   from `PATH`.
+
+4. Install Rust nightly and cargo-3ds:
 
    ```sh
    rustup toolchain install nightly
    rustup component add rust-src clippy --toolchain nightly
-   ```
-
-4. Install cargo-3ds:
-
-   ```sh
    cargo install --locked cargo-3ds
    ```
 
-5. Build the player from the repository root:
+5. Build the player:
 
    ```sh
-   make 3ds             # debug
-   make 3ds-release     # release
+   make 3ds-release
    ```
 
-The build writes the `.elf`, the `.3dsx`, and the `.smdh` to
-`players/3ds/target/armv6k-nintendo-3ds/debug/`. The build ends with
-`3dsxtool` re-packing the `.3dsx` with the oink icon and the title from
-`smdhtool`, so the Homebrew Launcher shows the mascot and the name Oink.
-It starts the `.3dsx` file.
-
-On a fresh checkout, the first build also converts the demo art, the mascot
-logo, and the dice photos to romfs textures. Later builds reuse them, so rerun
-the matching target below after you change one of those pictures.
-
-The dice face photos become textures with tex3ds, which ships with devkitPro:
-
-```sh
-make 3ds-dice
-```
-
-The demo art and the mascot logo become romfs textures the same way, so the
-console imports the scene pictures and the splash with no PNG decode:
-
-```sh
-make 3ds-art
-make 3ds-logo
-```
-
-The built-in game packs without its pictures, because the console loads them
-from the romfs textures; the startup parses the story alone. One build is one
-game: `make 3ds-game` packs the game of your choice into the player romfs,
-story and art together, and the library lists it first:
-
-```sh
-make 3ds-demo                       # the demo as the built-in game
-make 3ds-game GAME=path/to/bundle   # your game as the built-in game
-```
-
-The built-in game keys its saves by the fingerprint of its story, so two
-builds never share save slots.
+The build writes `oink-3ds.3dsx` and `oink-3ds.smdh` to
+`players/3ds/target/armv6k-nintendo-3ds/release/`. The `.smdh` file holds the icon
+and the title.
 
 ## Copy the player to the console
 
-Put the SD card in the computer and find its mount point. Then run:
+1. Put the SD card in the computer, and find where the computer mounted it.
+2. Copy the player. Replace the path with the path of your card:
 
-```sh
-make 3ds-copy SD=/run/media/$USER/<card>
-```
+   ```sh
+   make 3ds-copy SD=/run/media/$USER/<card>
+   ```
 
-The command copies the `.3dsx` and the `.smdh` to `<card>/3ds/`. Put the card
-back in the console, open the Homebrew Launcher, and start oink. Azahar runs
-the same `.3dsx` file on the computer.
+3. Put the card back in the console.
+4. Open the Homebrew Launcher and start oink.
+
+`make 3ds-copy` copies the release build. If you built a debug version with
+`make 3ds`, add `PROFILE=debug`.
 
 ## Add a game
 
-The player boots into the library: the built-in game first, then every
-`.oink` archive in `<card>/3ds/oink/`, by file name. Tap a title to open it.
+1. Pack the game into one file:
 
-Pack a bundle into one `.oink` archive on the computer:
+   ```sh
+   cargo run -p oink-cli -- pack path/to/game -o my-game.oink
+   ```
+
+2. Copy `my-game.oink` to `<card>/3ds/oink/`.
+
+The library lists the built-in game first, then your games by file name.
+
+### Make the pictures load faster
+
+The console is slow to read the pictures inside a `.oink` file. You can convert
+them on the computer instead. This needs `tex3ds`, which comes with devkitPro.
+
+1. Pack the game without pictures:
+
+   ```sh
+   cargo run -p oink-cli -- pack path/to/game --no-images -o my-game.oink
+   ```
+
+2. Convert the pictures into an `art` folder on the card:
+
+   ```sh
+   sh players/3ds/scripts/art.sh path/to/game <card>/3ds/oink/my-game/art
+   ```
+
+   Name the folder above `art` after the `.oink` file. The script deletes the
+   `art` folder first if it exists.
+
+3. Copy `my-game.oink` to `<card>/3ds/oink/`.
+
+## Play
+
+Hold the console like a book, with the hinge on the right. You read on the top
+screen and tap on the bottom screen.
+
+| Control | Action |
+| --- | --- |
+| Tap a title | Open the game |
+| Tap a numbered choice | Take the choice |
+| R, or ZR on New models | Go to the next view |
+| L, or ZL on New models | Go to the previous view |
+| SELECT | Open the library, or return to the game |
+| START | Exit to the Homebrew Launcher |
+
+The views are Text, Sheet, Map, Inventory, Log, and Saves.
+
+- Long scenes and lists have buttons for the next and the previous page.
+- In the Inventory, tap an item to see its details.
+- If a scene has a picture, tap **Show picture** to see it and **Back to text** to
+  return.
+- Some scenes show the dice after a roll. Tap **Continue** to go on.
+- In a fight, tap an action. **Use item** and **Special** open a list to pick from.
+  If the game rejects an action, the reason shows under the prose. Tap
+  **Continue** at the end of the fight.
+- At the end of a story, tap **Restart** to play again.
+
+## Save and load
+
+The player saves automatically on every scene change. To save by hand, go to the
+Saves view and tap one of the three slots. A slot with a save also shows a load
+button, and **Load autosave** returns to the last scene.
+
+Each game has its own saves, in `<card>/3ds/oink/saves/<game>/`.
+
+## Change the built-in game
+
+Each build holds one game, which is the demo by default. To build with another
+game, run:
 
 ```sh
-cargo run -p oink-cli -- pack path/to/game -o my-game.oink
+make 3ds-game GAME=path/to/game
+make 3ds-release
 ```
 
-Copy the archive to `<card>/3ds/oink/`. Each game keeps its own saves.
+To return to the demo, run `make 3ds-demo` and build again.
 
-A game loads faster without the pictures inside the archive. Pack it with
-`--no-images` and convert its pictures beside the archive instead:
+The first build converts the pictures, the logo, and the dice photos. Later
+builds reuse them. If you change one, convert it again before you build:
 
-```sh
-cargo run -p oink-cli -- pack path/to/game --no-images -o my-game.oink
-sh players/3ds/scripts/art.sh path/to/game <card>/3ds/oink/my-game/art
-```
+| Change | Command |
+| --- | --- |
+| Pictures of the demo | `make 3ds-art` |
+| Pictures of another built-in game | `make 3ds-game GAME=path/to/game` |
+| Logo | `make 3ds-logo` |
+| Dice photos | `make 3ds-dice` |
 
-The folder must sit under the name of the archive without the `.oink`
-suffix, and it must be named `art`. The console then imports every picture
-as a texture, with no PNG decode on the way. A game packed the plain way
-still works: the player decodes its pictures at runtime.
+## Know the limits
 
-## Controls
-
-Hold the console with the hinge on the right, like a book with the spine on
-the right. The reading page (top screen) shows the prose, the check records,
-the notices, the pictures, and every description. The touch page (bottom
-screen) shows the library and the story choices. The startup shows the mascot
-with "powered by oink" for three seconds, then the library. A game opens
-behind the same splash, which holds for a moment while the archive loads.
-
-- Tap a title in the library to open it.
-- Press SELECT in game to open the library. SELECT there returns to the
-  open game.
-- Tap a numbered choice to take it.
-- Press L or R to cycle the views: Text, Sheet, Map, Inventory, Log, and
-  Saves. New models also use ZL and ZR.
-- Tap an item in the Inventory to open its page on the reading page.
-- Tap a slot in the Saves panel to save. A filled slot offers Load, and
-  the autosave offers Load autosave.
-- A scene with a picture adds Show picture to the touch page. Back to
-  text returns to the prose. A long choice wraps inside its button, and a
-  long title shrinks in the top bar, so neither runs off the screen.
-- A fight draws both fighters and the last round on the reading page. Tap
-  an action on the touch page: attack, use item, special, flee, or bribe.
-  Use item and special open the list of what you can use, with Back to the
-  menu. A rejected action writes its reason under the prose. Continue on
-  the last screen hands the story back, and a story trigger can stop the
-  fight early: the story then takes the `interrupted` branch.
-- A scene tagged `# dice: overlay` shows its checks as the dice overlay, with
-  one real photo per die, the total, and the outcome. Tap Continue for the
-  next check.
-- Press START to exit to the Homebrew Launcher.
-
-## Saves
-
-The player writes one autosave on every scene change and holds three numbered
-slots. The files live in `<card>/3ds/oink/saves/<game>/` and come from the
-same snapshot format as the terminal player and the Kobo player.
-
-## Limits
-
-- The player ships as a `.3dsx` only. A `.cia` build needs makerom and
-  bannertool, which the devkitPro repositories do not carry.
-- A panel longer than one page pages with the touch entries in the Inventory
-  and Saves. The Sheet, the Map, and the Log have no touch interaction, so
-  their overflows wait for physical paging.
-- The built-in game ships its pictures as romfs textures, and a game from
-  the card can ship a converted `art` folder beside its archive. A game
-  packed the plain way decodes its PNGs at runtime; a picture that does not
-  decode stays off the page.
+- The Sheet, Map, and Log views show one page. Text past the end of the page does
+  not show.
+- A picture that the console cannot read does not show.
+- There is no `.cia` file to install on the home menu. That build needs makerom
+  and bannertool, which the devkitPro repositories do not have.

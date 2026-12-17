@@ -7,13 +7,15 @@ sidebar_position: 1
 
 The engine loads `config.yaml` and `rulebook.yaml` as two separate documents.
 `config.yaml` requires a string `title`. All sections below belong to
-`rulebook.yaml` and are optional unless a referenced definition needs them.
+`rulebook.yaml`. Each section is optional unless a referenced definition
+needs it.
 
 ## IDs and display names
 
 Definitions are maps keyed by stable string IDs, such as `lockpicking` or
 `night_vision`. Each definition requires a string `name`.
 Descriptions are optional strings. Lists and modifier maps default to empty.
+The `names` block sets the display label of each section.
 
 ```yaml
 names:
@@ -44,10 +46,10 @@ only. YAML keys and Ink function names stay the same.
 | `bonus` | string | Threshold table | `direct` passes the stored value untouched |
 
 The loader sorts thresholds from highest to lowest. The highest threshold
-reached by the value supplies the bonus. Values below the lowest threshold use
-its bonus. An empty table returns 0 and produces a loader warning.
-Use `bonus: direct` for percentile systems where the characteristic forms the
-target base.
+reached by the value supplies the bonus. A value below the lowest threshold
+uses the bonus of the lowest threshold. An empty table returns 0 and produces
+a loader warning. `bonus: direct` is for percentile systems, where the
+characteristic is the target base.
 
 ```yaml
 characteristics:
@@ -70,9 +72,10 @@ characteristics:
 
 ## Abilities and difficulties
 
-An ability requires `name` and `characteristic`, which references a characteristic ID.
-It also accepts `description` and a list of `tags`.
-The starting character assigns ability levels. A missing ability contributes level 0.
+An ability requires `name` and `characteristic`. The `characteristic` field
+holds a characteristic ID. An ability also accepts `description` and a list of
+`tags`. The starting character assigns ability levels. A missing ability
+contributes level 0.
 
 ```yaml
 abilities:
@@ -86,9 +89,10 @@ difficulties:
   hard: 12
 ```
 
-Difficulty names map to integers. There is no built-in difficulty table when
-the section is omitted. The sample rulebook provides one.
-Ability tags are metadata today; pass check tags explicitly to the check API.
+The `difficulties` section maps difficulty names to integers. Without the
+section, the rulebook has no difficulty table. The sample rulebook defines one.
+Ability tags are metadata, and a check does not read them. The tags of a check
+come from the check API call and the active environments.
 
 ## Modifiers
 
@@ -101,9 +105,10 @@ modifiers:
   tags: { physical: 2 }
 ```
 
-These are signed integer adjustments to the check total.
-Characteristic modifiers apply to checks based on that characteristic.
-They do not rewrite the stored characteristic or recalculate its threshold bonus.
+Each value is a signed integer that the engine adds to the check total.
+A characteristic modifier applies to checks based on that characteristic.
+The modifier does not rewrite the stored characteristic or recalculate its
+threshold bonus.
 Tag modifiers apply when the check has the named tag.
 See [checks and modifiers](checks.md) for stacking rules.
 
@@ -113,9 +118,10 @@ Perks accept `name`, `description`, `modifiers`, `grants_tags`, `advantage`,
 and `disadvantage`. Conditions accept those fields plus an optional nonnegative
 integer `duration`. The duration counts explicit `end_scene()` calls, as
 described in [scene boundaries](state.md#scene-boundaries).
-A perk or condition with `advantage: true` selects the profile advantage pool.
-One with `disadvantage: true` selects the disadvantage pool. Both together
-cancel to the base profile. Several sources on one side do not stack.
+A perk or condition with `advantage: true` selects the profile advantage pool,
+and `disadvantage: true` selects the disadvantage pool.
+Advantage and disadvantage together cancel to the base profile. Several
+sources on one side do not stack.
 
 ```yaml
 perks:
@@ -141,8 +147,9 @@ A duration of 0 expires at the next `end_scene()` call.
 ## Prerequisites
 
 The optional `prerequisites` map gates perks, abilities, items, and spells by
-id behind minimum values. Characteristics read stored values, abilities read
-owned levels with absent meaning 0, resources read current balances.
+ID behind minimum values. A characteristic requirement reads the stored value.
+An ability requirement reads the owned level, and an absent ability counts as
+level 0. A resource requirement reads the current balance.
 
 ```yaml
 prerequisites:
@@ -155,14 +162,16 @@ prerequisites:
       resources: { focus: 2 }
 ```
 
-Ink `add_perk`, `add_item`, and `cast_spell` refuse gated ids with an error. Creation
-`spend_point` returns false and presets skip gated perks.
+The Ink functions `add_perk`, `add_item`, and `cast_spell` refuse a gated ID
+with an error. During character creation, `spend_point` returns false, and
+presets skip gated perks.
 
 ## Environments
 
 Environments accept `name`, `description`, `tags`, and `modifiers`.
-They describe the current environment. Their tags join the explicit check tags
-while active, and their modifiers apply to both active and passive checks.
+An environment describes the current surroundings of the story. While an
+environment is active, its tags join the explicit check tags. Its modifiers
+apply to both active and passive checks.
 
 ```yaml
 environments:
@@ -173,8 +182,8 @@ environments:
       abilities: { climbing: -2 }
 ```
 
-The story enters and clears environments by ID. They do not expire when a
-condition expires or when a scene ends.
+The story enters and clears environments by ID. An environment does not
+expire when a condition expires or when a scene ends.
 
 ## Items
 
@@ -182,9 +191,9 @@ Items accept `name`, `description`, `image`, `tags`, `modifiers`, a
 nonnegative integer `weight` (default 0), `consumable` (default false),
 `applies_conditions`, and `effects`. Each condition in `applies_conditions`
 must exist in the rulebook. `image` is a picture file, relative to the bundle
-directory. It can be a PNG, a PGM, or a PPM. A player that draws pictures
-shows it on the item detail page. A missing or unreadable file draws no
-picture.
+directory. The picture can be a PNG, a PGM, or a PPM. A player that draws
+pictures shows the picture on the item detail page. A missing or unreadable
+file draws no picture.
 
 ```yaml
 items:
@@ -215,34 +224,41 @@ conditions:
     duration: 2
 ```
 
-Inventory stores item IDs with a count for each one. Repeated additions form a
-stack. It has no equipment slots. Carried items supply modifiers and tags.
-Weight is metadata; the engine does not enforce a carrying limit.
-`use_item()` applies the `effects.resources` amounts and the conditions, and
-consumes one owned unit of a consumable. A positive resource amount restores
-the resource, a negative amount spends it. It returns true when it consumed a
-unit. An absent item or a non-consumable is left unchanged and returns false.
-`remove_item()` drops the whole stack. In combat, the largest `effects.damage`
-of the carried items is the player weapon damage.
+The inventory stores item IDs with a count for each one. Repeated additions
+form a stack. The inventory has no equipment slots. Carried items supply
+modifiers and tags. Weight is metadata, and the engine enforces no carrying
+limit.
+
+For a carried consumable, `use_item()` applies the `effects.resources`
+amounts and the conditions of `applies_conditions` and `effects.conditions`.
+It then consumes one unit and returns true. A positive resource amount
+restores the resource, and a negative amount spends it. For an item the
+character does not carry, or for a non-consumable, `use_item()` changes
+nothing and returns false. `remove_item()` drops the
+whole stack. In combat, the largest `effects.damage` of the carried items is
+the player weapon damage.
 
 ### Effects
 
-`effects` is the shared block of items and spells. It accepts `resources` (a
-map of resource ID to amount; positive restores, negative spends), a
-nonnegative integer `damage`, and a `conditions` list. Every resource and
-condition must exist in the rulebook. For an item the effects apply when the
-item is used, in and out of combat; combat use is limited to consumables, so
-an effect cannot repeat every round from a permanent item. For a spell they
-apply when the spell check lands in combat: `damage` hits the enemy,
-`conditions` apply to the enemy sheet, and the resource amounts restore or
-spend the caster's balance. A fizzled cast delivers no effects; the cost
-alone is paid, and a resolved cast pays it on success or failure.
+`effects` is the shared block of items and spells. It accepts `resources`, a
+nonnegative integer `damage`, and a `conditions` list. `resources` maps a
+resource ID to an amount. A positive amount restores the resource, and a
+negative amount spends it. Every resource and condition must exist in the
+rulebook.
+
+For an item, the effects apply when the item is used, in and out of combat.
+Only a consumable can be used, so a permanent item cannot repeat an effect
+every round. For a spell, the effects apply when the spell check lands
+in combat. `damage` hits the enemy, and `conditions` apply to the enemy
+sheet. The resource amounts restore or spend the balance of the caster. A
+fizzled cast delivers no effects and pays only the cost. A resolved cast pays
+the cost on success or failure.
 
 ## Tags and grants
 
 Tags accept `name`, `description`, and optional `grants.abilities` and
-`grants.perks` lists. Granted abilities start at level 0.
-Existing ability levels are preserved.
+`grants.perks` lists. Granted abilities start at level 0. A grant keeps an
+existing ability level.
 
 ```yaml
 tags:
@@ -255,15 +271,17 @@ tags:
 ```
 
 Character tags, perk tags, condition tags, and carried item tags contribute to
-`has_tag()`. Environment tags belong to checks and do not enter that character-tag set.
-Grants remain after their source tag is removed. Grant expansion continues until
-the sheet stops changing.
+`has_tag()`. Environment tags belong to checks. They do not count for
+`has_tag()`. Grants remain after their source tag is removed. Grant
+expansion continues until the sheet stops changing.
 
 ## Resources
 
-Resources require `name` and either integer `max` or a `max_from` derivation
-list. They accept integer `min` (default 0) and boolean `start_full`
-(default true). `starting_character.resources` overrides the initial value.
+Resources require `name`. A resource sets its maximum with integer `max`
+(default 0) or with a `max_from` derivation list. A non-empty `max_from`
+replaces `max`. Resources also accept integer `min` (default 0) and boolean
+`start_full` (default true). `starting_character.resources` overrides the
+initial value.
 
 ```yaml
 resources:
@@ -284,22 +302,26 @@ resources:
 ```
 
 A `thresholds` entry reads the highest `at` the characteristic reaches, like a
-bonus table. A `per_point` entry computes `base + value_per_point *
-characteristic`. Entries sum together, and derivation reads stored
-characteristic values, so temporary conditions never move resource maxima.
-Character creation pools live in `character_creation`: each pool grants points
-that `spend_point` consumes at the flat `costs` rate, presets mark every pool
-spent, and `validate: all_points_spent` requires each pool to reach zero. See
+bonus table. A `per_point` entry computes
+`base + value_per_point * characteristic`. The maximum is the sum of the
+entries. Derivation reads stored characteristic values, so a condition never
+changes a resource maximum.
+
+Character creation pools are in `character_creation`. Each pool grants points
+that `spend_point` consumes at the flat `costs` rate. A preset marks every
+pool spent. `validate: all_points_spent` requires each pool to reach zero. See
 [Character creation](#character-creation).
 
-Starting values are clamped to the bounds. Payments are all-or-nothing above
-the minimum. Restoration stops at the maximum.
+Starting values are clamped to the bounds. A payment succeeds only when the
+balance stays at or above the minimum. A refused payment spends nothing.
+Restoration stops at the maximum.
 
 ## Spells
 
 Spell definitions require `name`, `ability`, `cost`, and `check`.
-`description` is optional. Cost requires a resource ID and a nonnegative
-integer amount. Difficulty accepts an integer or a name from `difficulties`.
+`description` is optional. `cost` requires a `resource` ID and a
+nonnegative integer `amount`. `check.difficulty` accepts an integer or a
+name from `difficulties`.
 
 ```yaml
 spells:
@@ -310,13 +332,16 @@ spells:
     check: { difficulty: medium, tags: [physical] }
 ```
 
+Every build loads and casts spells. See the
+[Ink API](ink-api.md#spells) for cost and failure behavior.
+
 ## Enemies and combat
 
-The optional `combat` block describes the player side of every fight, and the
+The optional `combat` block describes the player side of every fight. The
 optional `enemies` section defines one entry per enemy. A rulebook without
-enemies needs neither: fights only exist when a story calls `start_combat()`.
-When enemies exist, `combat` requires `hp_resource`, `attack_ability`, and
-`player_defense`.
+enemies needs neither section. A fight exists only when a story calls
+`start_combat()`. When enemies exist, `combat` requires `hp_resource`,
+`attack_ability`, and `player_defense`.
 
 ```yaml
 combat:
@@ -343,22 +368,22 @@ enemies:
 
 `hp` must be positive. `attack.ability` must exist in the rulebook. Every
 condition in `on_hit` applies to the player when the enemy hits. An enemy with
-`actions.flee: true` needs the `combat.flee` rule; an enemy with a `bribe`
-rule needs its ability and difficulty (an integer or a name from
-`difficulties`). A rulebook that carries enemies but misses one of the three
-`combat` fields fails to load with a clear error.
+`actions.flee: true` needs the `combat.flee` rule. An enemy with a `bribe`
+rule needs its `ability` and `difficulty`. The difficulty is an integer or a
+name from `difficulties`. A rulebook that carries enemies but misses one of
+the three `combat` fields fails to load. The error names the missing field.
 
-See the checks reference for the attack resolution and the Ink reference for
-the fight knot pattern.
+See [Combat attacks](checks.md#combat-attacks) for the attack resolution and
+[Combat](ink-api.md#combat) for the fight knot pattern.
 
 ## Character creation
 
-The optional `character_creation` section describes point-buy creation. When
-absent, stories use `starting_character` directly. Levelling needs no
-creation section: without one, level rewards still grant points and each
-pick costs 1 point. Creation runs only when the
-story calls its functions, so a story can also apply a preset silently and
-skip spending entirely.
+The optional `character_creation` section describes point-buy creation.
+Without the section, stories use `starting_character` directly. Levelling
+needs no creation section. Without one, level rewards still grant points, and
+each pick costs 1 point. Creation runs only when the story calls its
+functions. A story can apply a preset without showing it and skip point
+spending.
 
 ```yaml
 character_creation:
@@ -383,17 +408,17 @@ character_creation:
       tags: [strong]
 ```
 
-Costs are flat points per pick, default to 1, and must be positive. The
-loader rejects a zero cost for characteristics or abilities. Each point
-pool must hold a multiple of its cost. The loader rejects a pool that
-leaves a remainder. The loader rejects preset and
-base entries that reference unknown characteristics, abilities, or perks.
+Each cost is a flat number of points per pick. A cost defaults to 1. The
+loader rejects a zero cost for characteristics or abilities. Each point pool
+must hold a multiple of its cost. A pool that leaves a remainder fails to
+load. Preset and base entries that reference
+unknown characteristics, abilities, or perks also fail to load.
 
 ## Levelling
 
 The optional `levelling` section sets the XP curve, the level cap, and the
 rewards. Sheets start at level 1 with 0 XP. Experience comes only from the
-story through `add_xp`; checks never grant XP. Rewards work without a
+story through `add_xp`. Checks never grant XP. Rewards work without a
 `character_creation` section. Each pick then costs 1 point.
 
 ```yaml
@@ -411,23 +436,28 @@ levelling:
       perk_points: 1
 ```
 
-Each entry names the XP needed to reach that level. `level_up()` rises one
-level when banked XP reaches the next curve entry, granting the per-level
-points plus the interval perk points when the new level hits the interval.
-Curve levels must sit within 2 and the cap with no duplicates, and the
-interval must be positive when present.
-
-Definitions load in all builds, and casting works in every build.
-See the [Ink API](ink-api.md#spells) for cost and failure behavior.
+Each curve entry names the XP needed to reach its level. `level_up()` rises
+one level when the banked XP reaches the next curve entry. Each new level
+grants the per-level points. A new level that is a multiple of
+`interval.every` also grants the interval perk points. Curve levels must lie
+from 2 to `max_level`, with no duplicates. A present `interval.every`
+must be positive.
 
 ## Dice pools
 
 The `dice` section names the default profile and the named profiles. Each
-profile sets a notation string, a direction (`over` or `under`), a degrees
-formula (`margin`, `tens`, or `none`), an optional passive constant, optional
-advantage and disadvantage pool names, and an ordered outcome table. The first
-matching outcome row wins. A row without tests always matches. An unmatched
-table returns `failure` with a loader warning.
+profile accepts these fields:
+
+- `notation`, the dice notation string.
+- `direction`, `over` or `under`.
+- `degrees`, the degrees formula: `margin`, `tens`, or `none`.
+- `passive`, an optional passive constant.
+- `advantage` and `disadvantage`, optional pool names.
+- `outcomes`, the ordered outcome table.
+
+The first matching outcome row wins. A row without tests always matches. When
+no row matches, the check returns `failure`. The loader warns about a table
+without a catch-all row.
 
 ```yaml
 dice:
@@ -457,14 +487,15 @@ dice:
         - { margin_at_least: 0, outcome: success }
         - { outcome: failure }
 ```
-A pool can contain 1 to 10 dice. Supported dice are d2, d4, d6, d8, d10, 
-d12,
-d20, and d%. Use keep notation
-for advantage pools, such as `2d20kh1` and `2d20kl1`. `d100` and `1d100`
-are aliases for `d%`. A plain `2d10` stays a sum. When the section is absent,
-the loader inserts the 2d6 standard profile above. That profile keeps the old
-double-based criticals and adds margin-based ones: margin 5 or more is a
-critical success, margin -5 or less is a critical failure.
+
+A pool holds 1 to 10 dice. The supported dice are d2, d4, d6, d8, d10, d12,
+d20, and d%. Advantage pools use keep notation, such as `2d20kh1` and
+`2d20kl1`. `d100` and `1d100` are aliases for `d%`. A plain `2d10` stays a
+sum. When the section is absent, the loader inserts the 2d6 `standard` profile
+above. In that profile, a roll with every die at its maximum is a critical
+success, and a roll with every die at its minimum is a critical failure. On
+2d6, these rows match double sixes and double ones. A margin of 5 or more is
+also a critical success, and a margin of -5 or less is a critical failure.
 
 ## Starting character
 
@@ -485,19 +516,29 @@ Conditions and environments start empty.
 
 ## Loading errors and warnings
 
-The loader rejects malformed YAML, reversed bounds on characteristics,
-resources, and outcome row pairs, invalid characteristic
-defaults, unknown ability parents, unknown grant targets, unknown starting IDs,
-bad dice notation, unknown die sizes, unknown dice defaults, and unknown
-advantage pools. It also rejects unknown conditions applied by items and
-invalid spell references or negative spell costs. Prerequisite entries must
-gate a known perk, ability, item, or spell and reference known characteristics,
-abilities, and resources. Levelling curve levels must sit within 2 and the cap
-with no duplicates, and a present interval must be positive.
+The loader rejects a rulebook with any of these problems:
 
-Unknown tags used by abilities, grants, environments, spell checks, or tag
-modifiers produce warnings. Descriptive item tags need no registry entry.
-Missing bonus tables produce warnings. `GameData.warnings` exposes these to the host.
+- Malformed YAML.
+- Reversed bounds on characteristics, resources, and outcome row pairs.
+- Invalid characteristic defaults.
+- Unknown ability parents.
+- Unknown grant targets.
+- Unknown starting IDs.
+- Bad dice notation and unknown die sizes.
+- Unknown dice defaults and unknown advantage or disadvantage pools.
+- Unknown conditions applied by items.
+- Invalid spell references and negative spell costs.
+- Prerequisite entries that gate an unknown perk, ability, item, or spell, or
+  that reference unknown characteristics, abilities, or resources.
+- Levelling curve levels outside 2 to `max_level`, duplicate curve levels,
+  and a zero `interval.every`.
 
-Validation is not exhaustive today. Unknown YAML fields are ignored, and
-characteristic or ability IDs inside modifier maps are not checked.
+An unknown tag produces a warning when one of these uses it: an ability, the
+`grants_tags` of a perk or condition, an environment, a spell check, a tag
+modifier, the starting character, or a creation preset. Descriptive item tags
+need no registry entry. An empty or missing bonus table also produces a
+warning.
+`GameData.warnings` exposes the warnings to the host.
+
+Validation is not exhaustive. The loader ignores unknown YAML fields. The
+loader does not check characteristic or ability IDs inside modifier maps.
