@@ -12,8 +12,8 @@ publish = false
 base64 = "0.23"
 # Pinned exactly: 2.1.0 moved StoryError to a different module, so a fresh
 # resolve breaks oink-core. Move both lines together with that import.
-bladeink = "=2.1.0"
-bladeink-compiler = "=2.1.0"
+bladeink = "=2.0.0"
+bladeink-compiler = "=2.0.0"
 embedded-graphics = "0.8"
 profont = "0.7"
 serde = { version = "1", features = ["derive"] }

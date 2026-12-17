@@ -178,16 +178,14 @@ dependencies = [
 
 [[package]]
 name = "bladeink"
-version = "2.1.0"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "099f21a8f9eaaa443d7bcc003468a00546e28d6343028e0adc99f8464c2b5bcf"
+checksum = "9eb6da801d1e74db1ff241c04133c8e419a40a1367b9ae470bfdd99984178f10"
 dependencies = [
  "as-any",
- "core3",
  "getrandom 0.4.3",
- "hashbrown 0.16.1",
- "libm",
  "rand 0.10.3",
+ "serde",
  "serde_json",
  "strum",
  "web-time",
@@ -195,9 +193,9 @@ dependencies = [
 
 [[package]]
 name = "bladeink-compiler"
-version = "2.1.0"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d2894f74646e681227fe2b9fdfe694db635361d3b1915f582bb2ac6bcc8dd5d"
+checksum = "857790e3374ffb086136858acecd8206a04eb14f11b628525be2382a6f74409c"
 dependencies = [
  "bladeink",
  "ryu",
@@ -356,15 +354,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
 dependencies = [
  "unicode-segmentation",
-]
-
-[[package]]
-name = "core3"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cbcb5224cf18d0beaecf52c52a58b248213de007fa72bc212d916224e26ceb8"
-dependencies = [
- "memchr",
 ]
 
 [[package]]
