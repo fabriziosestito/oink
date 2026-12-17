@@ -53,20 +53,22 @@ cache.
 
 ## Build
 
-### Use the dev container
+### With the dev container
 
-The repository has a dev container with the full toolchain, so you need only
-Docker. Open the repository in an editor that supports dev containers, or run
-the build from a shell:
+The easiest way to get the toolchain is the dev container in `.devcontainer/`:
+it ships devkitARM, a pinned Rust nightly with rust-src, clang, and cargo-3ds,
+so Docker is all you need on the host. Open the repository in any editor with
+dev container support, or build straight from a shell:
 
 ```sh
 docker build -t oink-3ds .devcontainer
 docker run --rm -v "$PWD":/workspaces/oink -w /workspaces/oink oink-3ds make 3ds
 ```
 
-On Linux, use the editor, because it maps your user ID into the container.
+On Linux, prefer the editor route: it maps your user ID into the container, so
+the build output stays owned by you.
 
-### Install the toolchain
+### With a local install
 
 The build needs a local devkitPro install with devkitARM, the Rust nightly
 toolchain, and cargo-3ds. The 3DS target ships no prebuilt std, so cargo-3ds
@@ -75,8 +77,9 @@ clang with libclang for the ctru-sys bindings.
 
 1. Install devkitPro with devkitARM. Follow the
    [devkitPro getting started guide](https://devkitpro.org/wiki/Getting_Started).
-2. Set `DEVKITPRO` and `DEVKITARM`, and add the tools and the linker to
-   `PATH`:
+2. Set `DEVKITPRO` and `DEVKITARM`, and put the devkitPro tools and the
+   devkitARM linker on your `PATH` (the build calls `arm-none-eabi-gcc`,
+   `tex3ds`, `smdhtool`, and `3dsxtool` by name):
 
    ```sh
    export DEVKITPRO=/opt/devkitpro

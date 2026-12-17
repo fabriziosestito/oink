@@ -53,8 +53,9 @@ cross-compiler: `gcc-arm-linux-gnueabihf`, or zig on the PATH. See
 
 The 3DS player is its own crate and its own workspace, so the commands above
 do not reach it. It needs devkitPro with devkitARM, the Rust nightly toolchain,
-and cargo-3ds. The dev container in `.devcontainer/` has all of them. For a
-local install, set `DEVKITPRO`, `DEVKITARM`, and `PATH` before you build:
+and cargo-3ds; the dev container in `.devcontainer/` bundles all of them. With
+a local install instead, set `DEVKITPRO` and `DEVKITARM` and put the devkitPro
+tools on your `PATH` before you build:
 
 ```sh
 make 3ds             # build the debug .3dsx
