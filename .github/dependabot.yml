@@ -1,0 +1,51 @@
+version: 2
+
+# Minor and patch updates come in one pull request per ecosystem and merge
+# themselves when CI passes. See .github/workflows/dependabot.yml.
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  # CI does not build the players, so these updates never merge themselves.
+  - package-ecosystem: cargo
+    directories:
+      - /players/3ds
+      - /players/kobo
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      players:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      github-actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      website:
+        update-types: [minor, patch]

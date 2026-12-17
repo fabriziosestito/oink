@@ -14,7 +14,7 @@ concurrency:
 jobs:
   pr-metadata:
     name: pr-metadata
-    # Bots such as Renovate cannot assign themselves.
+    # Bots such as Dependabot cannot assign themselves.
     if: github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     permissions:
