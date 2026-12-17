@@ -1,84 +1,91 @@
 ---
-title: Writing docs
-sidebar_position: 5
+title: Write documentation
 ---
 
-# Writing docs
+# Write documentation
 
-The pages live in `docs/` at the repository root. The Docusaurus site in
-`website/` renders them and serves them at the site root. Only the theme and
-the build configuration live in `website/`; all content stays in `docs/`.
+The pages live in `docs/`. A Docusaurus site in `website/` renders them. The
+`website/` folder holds only the theme and the build configuration.
 
-## Run the site locally
+## Preview the site
 
-Install Node 20 or newer.
+1. Install Node 20 or newer.
+2. Start the site:
 
-```sh
-make docs
-```
+   ```sh
+   make docs
+   ```
 
-The first run installs the site dependencies. The server starts at
-`http://localhost:3000/oink/` and reloads when you change a page in `docs/` or
-a file in `website/`.
+3. Open `http://localhost:3000/oink/`.
 
-Other commands:
+The first run installs the site dependencies. The page reloads when you save a
+file in `docs/` or `website/`.
 
-- `make docs-build` builds the static site into `website/build`.
-- `make docs-serve` serves a build at `http://localhost:3000/oink/`.
+## Add a page
 
-## Write a page
+1. Choose one type for the page. Each type has its own sidebar section:
 
-- Add a Markdown file in `docs/` or in a subfolder. The sidebar is generated
-  from the file tree.
-- Add front matter with the page title and its order:
+   | Type | Section | Purpose | Example |
+   | --- | --- | --- | --- |
+   | Tutorial | Get started | Teaches a beginner by building something | [Write your first game](first-game.md) |
+   | How-to | Guides | Gives the steps to one goal | [Play on a Kobo](kobo.md) |
+   | Explanation | Concepts | Says how something works and why | [Architecture](architecture.md) |
+   | Reference | Reference | Lists facts to look up | [YAML reference](reference/yaml.md) |
 
-  ```markdown
-  ---
-  title: Page title
-  sidebar_position: 2
-  ---
-  ```
+   If the content needs two types, write two pages and link them.
 
-- A folder becomes a sidebar category. `docs/reference/_category_.json` names
-  the Reference group.
-- Link between pages with relative links that keep the `.md` extension, for
-  example `[YAML reference](reference/yaml.md)`. The build fails on a broken
-  link.
-- Keep pages plain Markdown. Do not add React components and do not import
-  theme code.
+2. Create a Markdown file. Put a reference page in `docs/reference/` and every
+   other page in `docs/`.
+3. Add the title at the top:
 
-## Display modes
+   ```markdown
+   ---
+   title: Page title
+   ---
+   ```
 
-The site has two display modes. The switch is in the navbar next to the light
-and dark switch, and the browser remembers the choice:
+   On a reference page, also add `sidebar_position` to set its place in the
+   Reference section.
 
-- **Color (default):** the same layout with muted red and ochre accents.
-- **E-paper:** grayscale, paper texture, dithered art.
+4. For a page outside `docs/reference/`, add its file name without `.md` to
+   its section in `website/sidebars.js`.
+5. Add the page to the [index](index.md) and to `documentation.md` in the
+   repository root.
 
-The light and dark switch works in both modes. The default is set in
+Use plain Markdown, without React components. Link to other pages with relative
+paths that keep the `.md` extension, such as `[YAML](reference/yaml.md)`.
+
+## Update a reference page
+
+When you change an Ink function, a scene tag, a YAML field, or a public Rust API,
+change its reference page in the same commit. Document the argument types, the
+defaults, the return value, the errors, and the side effects.
+
+Put plans in GitHub issues, not in these pages.
+
+## Test your changes
+
+1. Run `make test`. It compiles and plays every Ink example in `rulebook.md`,
+   `reference/checks.md`, `reference/state.md`, and `reference/ink-api.md`.
+2. Run `make docs-build`. It builds the site into `website/build` and fails on a
+   broken link.
+3. To look at that build, run `make docs-serve`.
+
+The test reads the second YAML block of `rulebook.md` as the rulebook for that
+page, so keep the blocks in order. No test checks the other YAML examples or the
+tutorial. Run those yourself.
+
+## Publish
+
+Merge to `main`. The workflow in `.github/workflows/docs.yml` publishes the site
+to [GitHub Pages](https://fabriziosestito.github.io/oink/) when `docs/`,
+`website/`, or the workflow changes. It also builds the site on pull requests.
+
+The repository settings must use "GitHub Actions" as the GitHub Pages source.
+
+## Change the display modes
+
+The site has a color mode and an e-paper mode, and each one has a light and a
+dark version. The reader switches them in the top bar, and the browser remembers
+the choice. Color is the default. To change it, edit
 `website/src/plugins/displayModeInit.js`.
-
-## Deployment
-
-GitHub Actions builds the site on pull requests and publishes `main` to
-[the GitHub Pages site](https://fabriziosestito.github.io/oink/). The workflow
-is `.github/workflows/docs.yml`, and it runs when `docs/`, `website/`, or the
-workflow itself changes. In the repository settings, GitHub Pages must use
-"GitHub Actions" as the source.
-
-## Other generators
-
-MkDocs and similar tools can read the same Markdown files. Define their
-navigation from the [index](index.md); Docusaurus sidebar metadata is optional
-for other tools. Keep page links relative when moving content between
-generators.
-
-## Maintenance
-
-Update the relevant reference page when changing an exposed function or YAML field.
-Document argument types, defaults, returns, errors, and side effects together.
-Keep architecture descriptions separate from user instructions and future designs.
-
-The engine tests compile and execute the complete Ink examples in these pages.
-The small YAML blocks illustrate individual sections and are not all standalone
-rulebooks. The overview includes a complete minimal rulebook and matching story.

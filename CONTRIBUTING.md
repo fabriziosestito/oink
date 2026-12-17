@@ -72,6 +72,8 @@ console setup.
 
 ## Run the player
 
+[Play in a terminal](docs/terminal.md) is the guide for readers.
+
 `make run` builds the `oink` command and runs `oink run examples/high-pass`.
 Pass flags with `ARGS`, for example `make run ARGS="--seed 7"`.
 

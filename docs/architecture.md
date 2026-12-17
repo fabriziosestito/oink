@@ -1,320 +1,168 @@
 ---
 title: Architecture
-sidebar_position: 4
 ---
 
 # Architecture
 
-oink separates game rules, story execution, and presentation.
-Rules operate on in-memory values. The engine connects them to the story.
-The host application owns display, input, and file access.
+oink keeps rules, story, and presentation apart. The rules work on values in
+memory. The engine connects them to the story. A player owns the display, the
+input, and the files.
+
+This split is why one game runs on very different devices. The engine never draws
+and never opens a file, so a new device needs a new player and no engine change.
+It also keeps tests fast, because they run the engine without a screen.
 
 ## Crates
 
+| Crate | Owns |
+| --- | --- |
+| `oink-rulebook` | YAML models, validation, the character, modifiers, checks, and spells |
+| `oink-core` | The story runtime, the Ink functions, fights, scene tags, emphasis, and saves |
+| `oink-bundle` | Reading a game folder, and the `.oink` archive |
+| `oink-ui` | The `ui` block, the panels, the pager, the wording for readers, and an `embedded-graphics` renderer |
+| `oink-cli` | The `oink` command, with the terminal player and `pack` |
+| `players/kobo` | The Kobo player |
+| `players/3ds` | The Nintendo 3DS player |
+
 ```text
-oink-cli
-  -> oink-bundle
-       -> oink-core
-            -> bladeink / bladeink-compiler
-            -> oink-rulebook
-       -> bladeink-compiler (optional, `fs` feature, pack only)
-  -> oink-ui (config only, no renderer)
+oink-core    -> oink-rulebook, bladeink, bladeink-compiler
+oink-bundle  -> oink-core
+oink-ui      -> oink-core
 
-players/kobo (a Cobalt app, outside this workspace)
-  -> oink-core, oink-bundle (no `fs`), oink-ui (no `render`)
-  -> kobo-sdk and kobo-ui from the Cobalt checkout
-
-oink-ui
-  -> oink-core (rulebook ids in the ui block)
-  -> embedded-graphics (optional, `render` feature)
+oink-cli      -> oink-bundle, oink-ui (no renderer)
+players/kobo  -> oink-core, oink-bundle (no files), oink-ui (no renderer), Cobalt
+players/3ds   -> oink-core, oink-bundle (no files), oink-ui (no renderer), libctru, citro2d
 ```
 
-`oink-rulebook` defines YAML models, validation, character operations,
-modifiers, checks, and spell resolution. It contains no database,
-file-storage, display, or Ink runtime integration. `SystemDice` is the current
-host default and reads the clock and process ID; tests can inject `SeededDice`.
+Two features keep the device builds small. The `fs` feature of `oink-bundle`
+reads folders and compiles Ink. The `render` feature of `oink-ui` draws through
+`embedded-graphics`. Both are on by default, and the device players turn them off.
+`oink-core` never reads the `ui` block.
 
-`oink-core` loads the engine inputs, creates the runtime, and binds Ink external
-functions. It owns the live character, dice source, and notification queues.
-Rulebook operations perform the character mutations.
+Both device players are outside the workspace, because each one needs its own
+toolchain. The Kobo player is also under another license, AGPL-3.0-only, because
+`kobo-sdk` is.
 
-`oink-bundle` holds the game bundle code shared by every player. A bundle is
-one directory with `config.yaml`, `rulebook.yaml`, and `story.ink` or a
-precompiled `story.ink.json`, plus optional pictures. `Bundle::open` reads
-that directory and `game::load` builds the engine from it. Both sit behind
-the default `fs` feature when they touch files. The bytes-only path always
-builds: `game::load_parts` takes the two YAML strings and the story, and
-`Archive` packs or reads one versioned JSON envelope, the `.oink` archive.
-The envelope carries the YAML documents, the story compiled to JSON, and
-every referenced picture as base64. The raw content stays under a 24 MiB
-limit, and the serialized envelope stays under the 32 MiB shelf download
-limit. A player with brokered file access, like the Kobo app, downloads one
-envelope and calls `Archive::decode` and `Archive::load`; it never reads a
-directory and never runs the Ink compiler.
+## Games and archives
 
-`oink-cli` is the first player. It builds the `oink` command. The `run`
-subcommand reads a game bundle from disk through `oink-bundle` and plays it
-in the terminal. The `pack` subcommand compiles the story on the host and
-writes one `.oink` archive for device players.
-In a terminal the player draws a full-screen page with ratatui: the prose in a
-centered column, the check records and state notices under it, the choices
-below, and the two bars with the typed values and the fixed-page buttons.
-Picks come from keys 1 to 9, the arrow keys with Enter, or mouse clicks.
-The keys `s`, `a`, `i`, and `l` open the character sheet, the map, the
-inventory, and the session log as paged panels over the page. Backspace closes
-the open panel, and the wheel or PgUp/PgDn turn its pages. In the inventory the
-arrow keys select an item, and Enter or a click opens its detail page with the
-description, weight, tags, consumable flag, modifiers, and picture.
-The scene layout comes from the `# mode:` tag. A `prose` scene draws text
-only. A `dialog` scene draws the speaker name above the prose and the speaker
-portrait in a column on the `# side:` side of the prose, with the mood style
-on the prose. An `image` scene draws the scene picture above the prose. The map
-is a fixed page rather than a layout: the `# map:` tag sets its active map,
-and the page draws the map label above the locations of the current scene and
-marks each one with a location glyph.
-The cover, the portraits, and the scene and item pictures show through
-ratatui-image: through the Kitty, iTerm2, or Sixel graphics protocol when the
-terminal has one, and as alt text otherwise. The alt text of a scene picture
-comes from the `# alt:` tag; the game title, the speaker name, and the item
-name stand in for the other pictures. `--images text` forces the alt text,
-and `--images halfblocks` draws every picture as Unicode half blocks.
-When stdin or stdout is not a terminal, or with `--plain`, the player prints a
-transcript and reads one pick per line.
-The `--seed` and `--choices` flags make a run repeatable without input.
-`--debug` reveals the diagnostics: the check calculations and the internal
-state changes, on hover in the player and inline in the transcript. The
-compact passive results and the reader notices come from `oink-ui/src/reader.rs`,
-so the transcript, the full-screen player, and the Kobo player share one
-wording.
+On a computer, a game is a folder with two YAML files, a story, and optional
+pictures. A device gets one `.oink` file instead. `oink pack` compiles the story
+and puts everything into one versioned JSON file, with the pictures as base64.
 
-The emphasis markup in story and choice text, `**bold**`, `*italic*`, and
-`_italic_`, is parsed in `oink-core/src/markup.rs`, as described in the
-[Ink API reference](reference/ink-api.md#emphasis-in-prose). The engine passes
-the text through unchanged, and every player applies the same parser.
+One file suits devices for two reasons. The transfer is all or nothing, so a
+device never sees half a game. And the device does not need the Ink compiler.
 
-`oink-ui` is the shared reader layout for device players. It owns the three
-zones, the pager, and the sheet, inventory, and log views. It draws through
-`embedded-graphics` `DrawTarget` and has no file, network, or terminal access.
-Ports supply screen metrics, input events, and storage. A page without a bar
-gives its space to the center, and `DirtyZones` reports the zones whose
-geometry changed between two frames for a partial e-ink refresh.
-
-The `oink-ui::config` module is always compiled. It parses the optional `ui`
-block of `config.yaml` into the two bars, the characters with their portraits
-and mood variants, and the map labels. Each bar holds a list of typed stat
-values, a list of fixed-page buttons, and a hidden flag. The stat types are
-`resource`, `characteristic`, `level`, and `conditions`. The parser validates
-the structure, and a second pass validates the rulebook ids, because the first
-pass has no rulebook. Page sizes, the sheet order, and the palettes are fixed
-player choices, so the block does not carry them. The drawing modules sit
-behind the default `render` feature, so a player that needs only the
-presentation settings can use `oink-ui` without `embedded-graphics`.
-The terminal player does that: it reads the two bars, the characters, and the
-maps, and draws with ratatui. `oink-core` never reads the `ui` block.
-See the [UI configuration reference](reference/ui.md).
-
-The `oink-ui::content` module is always compiled too. It turns an engine event
-into wrapped lines through the shared markup parser, keeps the scene mode,
-the speaker, mood, portrait, side, map, and image values, puts check records
-before the numbered choices, and paginates the result with `Pager`. It also
-reads the bar values from the character sheet and builds the character-sheet
-panel in the fixed group order, the inventory panel with a fixed item count,
-and the log panel from a host-side ring buffer. The renderer uses
-ProFont and `Metrics` to fit the lines in the center zone, fills each bar with
-its configured values on the left and its configured buttons on the right, and
-draws the page controls. A hidden bar has no zone and draws nothing. The
-focused button draws inverted. Every draw reports its touch targets: the choice rows,
-the page arrows, the bar buttons, and the back label. The terminal player
-keeps its ratatui drawing and reuses the panels, the pager, and the log from
-`content`. A device player uses both modules.
-
-Each player is a separate crate with its own binary. Device players live
-under `players/`, with the Kobo player first. Their shared layout is `oink-ui`.
-The terminal player draws with ratatui and uses only the `config` and
-`content` modules.
-
-The Kobo player, `players/kobo`, is a Cobalt application. Cobalt is a runtime
-for Kobo e-readers: it owns the panel, the input, and the files, and an
-application describes screens with the SDK's `ScreenBuilder`. So this player
-uses no `embedded-graphics` and draws nothing itself. It reads no directory:
-a bundle arrives as one `.oink` archive on the application's shelf,
-`oink-bundle` decodes it, and the engine loads the
-precompiled story. The scene page paginates with the SDK's own prose measure,
-so the last paragraph of a page never falls off the panel; the choices are
-rows under the last page. A scene picture is decoded with `kobo-image`,
-fitted to the prose width, and handed to the runtime once per bundle. When
-the picture is missing, the `# alt:` text is the first block of the page. The
-fixed pages come from `oink-ui::content`, the same panels the terminal player
-shows, and the inventory opens an item page with its picture. A dialog names
-its speaker above the prose and shows the portrait there, because the runtime
-lays prose out at the full page width and has no column beside it. A scene
-tagged `# dice: overlay` shows each active check as one real face photo per
-die. The photos live in `players/assets/dice`, the same folder the terminal
-player embeds. `players/kobo/src/dice_faces.rs` maps a roll onto one file and
-embeds it with `include_bytes!`, `kobo-image` decodes it onto white paper, and
-the player fits it inside the die tile before the upload: a photo smaller than
-the tile keeps its own size. A face with no photo, or one that does not decode
-or fit, keeps the generated greys of `players/kobo/src/dice_art.rs`.
-
-Four Cobalt rules shape that code, and they are worth knowing before changing
-it. Screens are descriptions: the runtime measures, lays out, and refreshes,
-so nothing in the player draws. A lifecycle callback must return within
-250 ms, so bundle decoding and story loading happen in one step and a test
-asserts the demo fits. Files are brokered: an application reads its own store
-and shelf, never a directory or a socket, which is why a bundle is one archive
-on the shelf and saves are store keys (`save.1` to `save.3`, `save.auto`, and
-`last.bundle`). And the runtime only admits signed Store packages or
-applications built into it, so the player reaches a reader inside a locally
-built Cobalt package rather than as a file of its own. That build copies this
-crate to `apps/oink` in the Cobalt checkout and the dice photos to
-`apps/assets/dice` beside it, which is the folder the copied source embeds.
-The photos travel inside the compiled binary, so the reader needs no loose
-picture files.
-
-The crate is outside the workspace, because it needs the Cobalt checkout and
-its toolchain, and it is AGPL-3.0-only, because `kobo-sdk` is.
-
-The Nintendo 3DS/2DS player, `players/3ds`, is a homebrew application built
-outside the workspace with the devkitARM toolchain through cargo-3ds and the
-nightly toolchain (the 3DS target ships no prebuilt std, so the build
-compiles it with `-Z build-std`). The player runs the engine on hardware
-with the same crates the Kobo player uses: `oink-core`, `oink-bundle`
-without `fs`, and `oink-ui` without `render`. It draws with citro2d through
-a hand-written bindings layer (`src/c2d.rs`): only the functions the player
-uses are declared, and the C statics of the headers get Rust helpers. The
-3DS framebuffer is natively portrait (240 wide, 400 tall on the top
-screen), and the LCD scans it sideways for the landscape hold, so the
-framebuffer coordinates are the book coordinates and the player applies no
-view rotation: the console reads held with the hinge on the right, reading
-page right and touch page left. The touch page carries the story choices,
-the picture entries, and the panel interactions. The shoulder buttons cycle
-the views (scene, sheet, map, inventory, log, saves), SELECT opens the
-library, and the descriptions always show on the reading page. Text wraps
-with the real metrics of the system shared font through
-`C2D_TextGetDimensions`. Saves live on the SD card in
-`sdmc:/3ds/oink/saves/<game>/`, three slots plus an autosave written on
-every scene change. The library lists the embedded game plus every `.oink`
-archive in `sdmc:/3ds/oink/`, and each game keys its own save directory.
-The dice photos reach the console as tex3ds textures (`make 3ds-dice`),
-loaded from the romfs with `C2D_SpriteSheetLoadFromMem`.
-
-Scene and item pictures take one of two paths. The built-in game and a game
-that ships an `art` folder beside its archive carry tex3ds textures, and
-`src/images.rs` imports each one in a single call with the
-`image_tex_import` helper (`make 3ds-art` converts the folder). A game
-packed with its pictures inside the archive carries PNGs instead. The
-player decodes them with the vendored lodepng in `c/`, runs the decode on
-its own thread, shrinks a large picture to at most twice the page size, and
-uploads RGBA5551 in the 3DS texture layout: 8x8 tiles in row-major order,
-Morton order inside each tile. The player checks the upload against a
-tex3ds texture of the same picture. The C helpers in `c/images.c` drive the
-citro3d texture init and upload, and a picture that does not decode stays
-off the page.
-
-The build uses a local devkitPro install: the devkitARM toolchain through
-cargo-3ds, Rust nightly with the rust-src component (the 3DS target ships no
-prebuilt std, so cargo-3ds compiles it with `-Z build-std`), and clang with
-libclang for the bindgen bindings of ctru-sys. The make targets `3ds`,
-`3ds-release`, `3ds-game`, `3ds-demo`, `3ds-art`, `3ds-logo`, `3ds-dice`,
-`3ds-fetch`, `3ds-lint`, `3ds-test`, and `3ds-copy` wrap it.
-
-## Fixed definitions and live state
-
-The current implementation uses these names and fields:
-
-```rust
-pub struct Config {
-    pub title: String,
-}
-
-pub struct GameData {
-    pub config: Config,
-    pub rulebook: Rc<Rulebook>,
-    pub warnings: Vec<String>,
-}
-
-pub(crate) struct RuleState {
-    pub(crate) rulebook: Rc<Rulebook>,
-    pub(crate) character: Character,
-    pub(crate) dice: Box<dyn Dice>,
-    pub(crate) changes: Vec<StateChange>,
-    pub(crate) checks: Vec<CheckRecord>,
-}
-
-pub(crate) type Shared = Rc<RefCell<RuleState>>;
-
-pub struct Engine {
-    story: Story,
-    pub data: GameData,
-    state: Shared,
-}
-```
-
-`Config` and `Rulebook` are fixed inputs during play.
-The two `Rc<Rulebook>` handles point to the same allocation, not two copies.
-`Character`, the dice position, and both queues change during play.
-These structs show the current code; the proposed naming cleanup is not implemented.
-
-`Rc` shares ownership within one thread. `RefCell` permits checked mutable
-borrows at runtime. Bound closures need these handles because the story invokes
-them while it advances. Do not retain a character borrow while advancing the engine.
+The content can be at most 24 MiB, and the finished file at most 32 MiB, which is
+the download limit of the Kobo application shelf.
 
 ## One story step
 
-1. The host calls `Engine::start()` or `Engine::choose(index)`.
-2. Bladeink advances story execution and invokes declared external functions.
-3. A binding validates its arguments and calls rulebook operations.
-4. Mutations update the live character and append `StateChange` records.
-5. Active, passive, and spell checks append `CheckRecord` values.
-6. The engine returns scene text and choices, or an ending.
-7. The host drains queues and renders the output it needs.
+1. The player calls `Engine::start()` or `Engine::choose(index)`.
+2. bladeink, the Ink runtime, advances the story and calls the engine functions
+   that the story uses.
+3. Each function checks its arguments and runs a rulebook operation.
+4. The operation changes the character. The engine queues a `StateChange` for each
+   change and a `CheckRecord` for each check.
+5. The engine returns a scene, a fight, or an ending.
+6. The player empties both queues and draws.
 
-The terminal player drains both queues after every step and prints check
-records and state changes under the scene text. Other hosts can do the same
-to show item, perk, resource, or condition notices.
-The queues are transient output, not an ordered history for later story queries.
+The queues let each player decide what to show. They are not a history. A story
+that must remember something keeps it in an Ink variable.
 
-## Story memory
+## Who owns the state
 
-`Story` is `bladeink::story::Story`. It owns Ink variables, visit counts,
-execution position, and current choices. A variable such as
-`VAR spoke_with_guard = false` can persist across the whole story.
+| State | Owner | Changes during play |
+| --- | --- | --- |
+| Title and rulebook | `GameData` | No |
+| Character, dice, queues, and fight | `RuleState`, inside the engine | Yes |
+| Ink variables, visit counts, and position | bladeink | Yes |
+| Open panel, page, and log | The player | Yes |
 
-The rulebook owns character-sheet semantics. Inventory and Health belong on the
-character, while narrative facts can stay in Ink variables. A separate world
-flags store is not implemented and is not needed merely to remember a conversation.
+Facts about the character belong in the rulebook, so every check can use them.
+Facts about the story belong in Ink variables, such as
+`VAR spoke_with_guard = false`. oink has no third store for world flags.
 
-## Scenes and persistence
+The Ink functions change the character while the story runs, so the engine and the
+functions share one `RuleState` through `Rc<RefCell<...>>`. For this reason, drop
+any borrow from `Engine::character()` before you advance the story. The types are
+in [`engine.rs`](https://github.com/fabriziosestito/oink/blob/main/oink-core/src/engine.rs)
+and [`data.rs`](https://github.com/fabriziosestito/oink/blob/main/oink-core/src/data.rs).
 
-The story calls `end_scene()` to advance condition durations. The engine does
-not infer scene boundaries from choices, knots, or output chunks.
-This keeps story structure independent of condition lifetime.
+`SystemDice` seeds itself from the clock and the process ID. It is the one place
+where the rules read the host. Tests use `SeededDice` instead.
 
-`Engine::snapshot()` writes one JSON save envelope. It holds the bladeink story
-state, the `Character` (including environments and resources), the dice state,
-the last `Event`, and the fight state: the running fight, the last fight with
-its outcome, the finished-screen flag, and the combat triggers registered but
-not yet given to a fight. `Engine::restore()` loads the
-envelope into the same engine and returns the saved event, so the player can
-redraw the scene, including a fight saved mid-round or a scene saved between a
-trigger registration and `start_combat`.
+The engine does not guess when a scene ends. The story calls `end_scene()`, so
+writers can split a scene into many knots without using up a timed condition.
 
-The envelope carries `SAVE_VERSION`, which is 4 today. A file with another
-version is rejected. Restoring needs the same bundle and story source: the
-engine keeps its compiled story, rulebook, and Ink bindings, and only replaces
-state. The dice state keeps a seeded run repeatable across a save.
+## Saves
 
-The host owns the files. The terminal player writes `saves/slot-<n>.json`
-beside the bundle, with one file per numbered slot up to the fixed count of
-three slots. Each file wraps the engine envelope with the active map, because the
-engine does not know the map page. UI notification queues are not part of the
-save; the session log and the notices restart empty on load.
+`Engine::snapshot()` returns one JSON text, and `Engine::restore()` reads it back
+and returns the saved scene. The text holds the story state, the character, the
+dice, the last event, and the state of any fight. A seeded game continues with the
+same rolls after a load.
 
-Story facts that must survive a save belong in Ink variables. Pending changes
-and checks are drained before a save in the normal player loop.
+A save holds only what changes during play. The compiled story and the rulebook
+stay in the engine, so a save works only with the game that made it. The save has
+a version number and a checksum. The engine refuses a file with another version or
+a wrong checksum before it reads the story state.
 
-## Design records
+The player decides where the text goes. The notices and the log are not saved.
 
-This page documents current architecture. Proposed systems and unresolved
-decisions belong in [GitHub issues](https://github.com/fabriziosestito/oink/issues).
-Update the reference when an exposed API or behavior changes.
+## How the players differ
+
+All players share the panels and the wording from `oink-ui`, and the emphasis
+parser from `oink-core`. Each one draws in its own way.
+
+### Terminal
+
+The terminal player draws with ratatui and shows pictures through ratatui-image.
+It is the only player that reads a game folder and compiles Ink, so it is the
+fastest way to test a story. When the output is not a terminal, it prints a
+transcript. Automated tests and scripts use that.
+
+### Kobo
+
+The Kobo player is a Cobalt application. Cobalt owns the screen, the input, and
+the files, and four of its rules shape the player:
+
+- **An application describes screens and does not draw them.** Cobalt measures and
+  lays out the page. Its prose is always as wide as the page, so a portrait sits
+  above the text and not beside it.
+- **A callback must return within 250 ms.** Opening a game happens in one callback,
+  and a test checks that the demo fits in that time.
+- **An application reads only its own storage.** It has no access to the card, so
+  there is no `/oink` folder to copy games into over USB. Games arrive over SSH as
+  single files, and saves are entries in the Cobalt store.
+- **Cobalt runs only signed Store packages and its own built-in applications.** A
+  local build has no signature, so the install builds a whole Cobalt with oink
+  inside.
+
+The dice photos are compiled into the program, so the reader needs no loose
+picture files. A die without a photo uses a generated picture.
+
+### Nintendo 3DS
+
+The 3DS player draws with citro2d through a small set of handwritten bindings in
+`src/c2d.rs`. Rust has no prebuilt standard library for this console, so the build
+compiles it with the nightly toolchain.
+
+The top screen is 240 by 400 pixels in memory, and the console turns it sideways.
+The player does not turn it back. That is why you hold the console like a book.
+
+Decoding a PNG is slow on this hardware, so pictures take one of two paths:
+
+- The built-in game, and a game with an `art` folder, use textures that the
+  computer converted with tex3ds. The console loads each one in a single step.
+- Other games carry PNG files. The player decodes them on a separate thread,
+  shrinks large ones to at most twice the page size, and converts them to the
+  texture layout of the console.
+
+The built-in game keys its saves by a fingerprint of its story, so two builds with
+different games never share saves.
+
+### New devices
+
+A device without its own interface toolkit can use the renderer in `oink-ui`. The
+device supplies the screen size, the input, and the storage. The renderer reports
+its touch targets, and it reports which parts of the page changed, so an e-ink
+screen can refresh only those.

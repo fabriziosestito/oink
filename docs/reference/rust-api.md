@@ -5,8 +5,9 @@ sidebar_position: 5
 
 # Rust API
 
-Use `oink-core` to run stories. Use `oink-rulebook` for rules and character
-operations without a story runtime. Both crates run on the host without a display.
+`oink-core` runs stories. `oink-rulebook` holds the rules and the character
+operations, without a story runtime. Both crates run on the host without a
+display.
 
 ## Loading
 
@@ -28,9 +29,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `GameData::from_yaml(config, rulebook)` parses both documents.
-It returns `DataError::Config` for configuration YAML errors or
-`DataError::Rulebook` for rulebook parse and validation errors.
-Read `warnings` before moving the value into the engine.
+It returns `DataError::Config` for an error in the configuration YAML.
+It returns `DataError::Rulebook` for a parse or validation error in the
+rulebook. Read `warnings` before you move the `GameData` value into the
+engine.
 
 ```rust
 pub struct Config {
@@ -44,43 +46,42 @@ pub struct GameData {
 }
 ```
 
-These are the current public names. `GameData` contains fixed definitions,
-not the live character. `Rc` shares one rulebook allocation within a thread.
+These are the public names. `GameData` holds the fixed definitions, not the
+live character. The `Rc` shares one `Rulebook` allocation within a thread.
 
 ## Engine
 
 | Method | Result | Behavior |
 | --- | --- | --- |
-| `Engine::new(source, data)` | `Result<Engine, EngineError>` | Compiles source, loads the story, builds the character, and binds functions |
+| `Engine::new(source, data)` | `Result<Engine, EngineError>` | Compiles the source, loads the story, builds the character, and binds functions |
 | `Engine::from_json(json, data)` | `Result<Engine, EngineError>` | Loads precompiled story JSON with the same character and bindings |
-| `start(&mut self)` | `Result<Event, EngineError>` | Advances to the first choice or ending; it does not reset a used engine |
+| `start(&mut self)` | `Result<Event, EngineError>` | Advances to the first choice or ending. It does not reset a used engine |
 | `choose(&mut self, index)` | `Result<Event, EngineError>` | Selects a zero-based choice and advances the story |
 | `character(&self)` | `Ref<'_, Character>` | Borrows the live character for reading |
 | `set_seed(&mut self, seed: u64)` | `()` | Replaces the rulebook dice source with deterministic dice |
-| `take_changes(&mut self)` | `Vec<StateChange>` | Returns and empties mutation notices |
-| `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties check records |
+| `take_changes(&mut self)` | `Vec<StateChange>` | Returns and empties the queue of change notices |
+| `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties the queue of check records |
 | `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, and the last event as one JSON save |
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
-| `last_event(&self)` | `Option<&Event>` | The last event the story produced |
+| `last_event(&self)` | `Option<&Event>` | Returns the last event the story produced |
 
-Drop a character borrow before advancing or mutating the engine.
-`set_seed()` affects rulebook rolls, not Ink's own `RANDOM()` calls.
-Queues accumulate until drained. `snapshot()` does not drain the queues;
-`restore()` clears them.
+Drop the `character()` borrow before you advance or mutate the engine.
+`set_seed()` affects the rulebook rolls, not the `RANDOM()` calls of Ink.
+The change and check queues grow until `take_changes()` and `take_checks()`
+drain them. `snapshot()` does not drain the queues. `restore()` clears them.
 
-The save envelope has the format version `SAVE_VERSION`, which is 4. The file
-holds the story state, the `Character`, the dice state, the last `Event`, the
-fight state, and a checksum of that payload. The fight state covers the
-running `combat`, the `last_fight` with its outcome, the `fight_over` flag,
-and the triggers waiting for the next fight, so a save made mid-fight
-restores the same round and a save made between a trigger registration and
-`start_combat` keeps the registration. A restore replaces the trigger list of
-the engine. A file with another
-version, a missing checksum,
-or a checksum that does not match the payload fails with `EngineError::Save`
-before the story runtime parses it. Restoring needs the same story source and
-rulebook: the engine keeps its compiled story and bindings and replaces only
-state. The dice state continues a seeded run.
+The save has the format version `SAVE_VERSION`, which is 4. The save holds
+the story state, the `Character`, the dice state, the last
+`Event`, the fight state, and a checksum of that payload. The fight state
+covers the running `combat`, the `last_fight` with its outcome, the
+`fight_over` flag, and the triggers waiting for the next fight. A save made
+mid-fight restores the same round. A save made between a trigger
+registration and `start_combat` keeps the registration. A restore replaces
+the trigger list of the engine. A save with another version, a missing
+checksum, or a checksum that does not match the payload fails with
+`EngineError::Save` before the story runtime parses it. A restore needs the
+same story source and rulebook. The engine keeps its compiled story and
+bindings, and replaces only the state. The dice state continues a seeded run.
 
 The active check is not part of the save. After `restore()`, `check_roll()`,
 `check_score()`, and the other check queries report no active check until the
@@ -125,17 +126,18 @@ pub enum EngineError {
 }
 ```
 
-Text contains trimmed, nonempty output chunks. `Scene.mode` is the scene
-layout from the `# mode: <id>` knot tag: `prose`, `dialog`, `image`, or
-`combat`, and `prose` without one. `Scene.speaker`, `mood`, `portrait`, `side`, and `map`
-carry the values of the other scene tags, or `None` without the tag.
-`Scene.image` carries the `# image: <path>` value, a file path relative to the
-bundle directory, or `None` without the tag. `Scene.alt` carries the
-`# alt: <text>` value, and names the picture for a player that cannot draw it.
-`Scene.dice` and `TheEnd.dice`
-carry the `# dice: <id>` value read while the scene ran. The engine passes the
-id through, and the host picks the presentation: the terminal player draws the
-dice overlay for `overlay` and shows a text line for anything else.
+`text` holds the trimmed, nonempty output chunks. `Scene.mode` is the scene
+layout from the `# mode: <id>` knot tag. The layouts are `prose`, `dialog`,
+`image`, and `combat`. A scene without the tag has the `prose` layout.
+`Scene.speaker`, `mood`, `portrait`, `side`, and `map` carry the values of
+the other scene tags. Each field is `None` without its tag.
+`Scene.image` carries the `# image: <path>` value, or `None` without the tag.
+The path is a file path relative to the bundle directory. `Scene.alt` carries
+the `# alt: <text>` value. The alt text names the picture for a player that
+cannot draw the picture. `Scene.dice` and `TheEnd.dice` carry the
+`# dice: <id>` value read while the scene ran. The engine passes the id
+through, and the host picks the presentation. The terminal player draws the
+dice overlay for `overlay` and shows a text line for any other id.
 `TheEnd.dice` holds the tag of the final scene, so a check that ends the story
 can still show its dice. The host chooses its own display and input handling
 for each layout. See the [scene tags](ink-api.md#scene-tags).
@@ -144,13 +146,14 @@ for each layout. See the [scene tags](ink-api.md#scene-tags).
 
 `Rulebook::load(yaml)` returns `Result<Loaded, LoadError>`.
 `Loaded` contains `rulebook: Rulebook` and `warnings: Vec<String>`.
-`LoadError::Yaml` carries a parse error; `LoadError::Validation` carries a list
+`LoadError::Yaml` carries a parse error. `LoadError::Validation` carries a list
 of validation messages. See the [YAML reference](yaml.md) for validation limits.
 
-Definitions are public model structs under `oink_rulebook::model`, re-exported
-at the crate root. `Names::label(Section)` reads a configurable display label.
+The definitions are public model structs in `oink_rulebook::model`. The crate
+root re-exports them. `Names::label(Section)` reads a configurable display label.
 `Characteristic::bonus_for(value)` and `BonusTable::bonus_for(value)` read the
-threshold table. Load through `Rulebook::load()` so thresholds are sorted.
+threshold table. Load through `Rulebook::load()` so that the thresholds are
+sorted.
 `DifficultyRef::resolve(&rulebook)` resolves a numeric or named difficulty.
 
 ## Checks and dice
@@ -196,16 +199,19 @@ pub struct PassiveResult {
 }
 ```
 
-`DiceRoll.die` names the die the faces came from, so a UI can draw the
-right shape for the roll: d2 to d20, or the percentile pair. `kind` tells
-how to read the faces, and `kept` marks dropped dice from keep pools.
+`DiceRoll.die` names the die that the faces came from, so a UI can draw the
+right shape for the roll. The die is one of d2 to d20, or the percentile pair.
+`kind` says how to read the faces. `kept` marks the dice that a keep pool
+dropped.
 
-Build a request with `CheckRequest::new(ability, difficulty)`, then use 
-`with_tags(tags)`, `with_modifier(value)`, and `with_pool(Some(name))` when needed.
-A missing pool means the rulebook default. `CheckResult.pool` names the profile
-that ran, which can differ from the request when advantage or disadvantage
-applies. See [checks](checks.md#which-profile-runs) for the order.
-`Checks::new(&rulebook, &character)` creates a borrowed resolver.
+`CheckRequest::new(ability, difficulty)` builds a request.
+`with_tags(tags)`, `with_modifier(value)`, and `with_pool(Some(name))` set the
+optional fields. A request without a pool uses the default profile of the
+rulebook. `CheckResult.pool` names the profile that ran. Advantage or
+disadvantage can make that profile differ from the requested one. See
+[checks](checks.md#which-profile-runs) for the order.
+`Checks::new(&rulebook, &character)` creates a resolver that borrows both
+values.
 
 | Method | Result |
 | --- | --- |
@@ -216,7 +222,8 @@ applies. See [checks](checks.md#which-profile-runs) for the order.
 An unknown ability returns `CheckError::UnknownAbility`.
 An unknown profile returns `CheckError::UnknownPool`.
 `Outcome` has `CriticalFailure`, `Failure`, `Success`, and `CriticalSuccess`.
-Use `as_str()` for the Ink-compatible result or `is_success()` for a boolean.
+`as_str()` returns the result string that Ink uses. `is_success()` returns a
+boolean.
 
 ```rust
 pub trait Dice {
@@ -238,61 +245,63 @@ pub struct Breakdown {
 }
 ```
 
-A custom dice source must return values from 1 through the requested sides.
-`SeededDice::new(seed)` uses SplitMix64 with rejection sampling for repeatable rolls.
-`SystemDice::new()` seeds that generator from the host clock and process ID.
-`DiceConfig::default()` returns the 2d6 standard profile. `parse_notation()`
-parses pool strings such as `2d6`, `2d20kh1`, and `d%`.
-`Breakdown::total()` sums contributions. Its `Display` implementation formats
-the list and subtotal. Zero contributions are omitted.
+A custom `Dice` implementation must return a value from 1 through `sides`.
+`SeededDice::new(seed)` repeats the same rolls for the same seed. It uses
+SplitMix64 with rejection sampling. `SystemDice::new()` seeds that generator from the host clock and the
+process ID. `DiceConfig::default()` returns the standard 2d6 profile.
+`parse_notation()` parses pool strings such as `2d6`, `2d20kh1`, and `d%`.
+`Breakdown::push()` drops a contribution of zero. `Breakdown::total()` sums the
+entries. The `Display` implementation of `Breakdown` formats the entries and
+their total.
 
 ## Character operations
 
-`Character::from_starting(&rulebook)` builds a sheet from definitions and applies grants.
-The rulebook has no persistence or display code. Its methods mutate only the
-in-memory character and return notices.
+`Character::from_starting(&rulebook)` builds a sheet from the definitions and
+applies the grants. `oink-rulebook` has no persistence or display code. The
+`Character` methods mutate only the in-memory character and return notices.
 
 | Methods | Behavior |
 | --- | --- |
-| `has_item`, `has_perk`, `has_condition`, `has_ability`, `has_environment` | Test presence by ID |
+| `has_item`, `has_perk`, `has_condition`, `has_ability`, `has_environment` | Test for an ID |
 | `item_count(id)` | Returns the stack size, or 0 when the item is absent |
 | `has_tag(&rulebook, tag)` / `effective_tags(&rulebook)` | Read the combined character tags |
 | `characteristic(id)` / `resource(id)` | Return `Option<i32>` |
-| `ability_level(id)` | Returns the level, or 0 if absent |
+| `ability_level(id)` | Returns the level, or 0 when the ability is absent |
 | `resource_max(&rulebook, id)` | Returns the effective maximum, derived when `max_from` is set |
 | `perk_ids`, `item_ids`, `condition_ids`, `environment_ids`, `ability_ids`, `tag_ids` | Iterate stored IDs |
 | `item_stacks()` | Iterates `(&String, u32)` pairs, one per carried item |
-| `add_item`, `add_perk`, `add_condition`, `enter_environment`, `add_tag` | Take `&rulebook` and an ID; return `Vec<StateChange>` |
-| `remove_item`, `remove_perk`, `remove_condition`, `clear_environment`, `remove_tag` | Take an ID; return `Vec<StateChange>` |
-| `consume_item(id, amount)` | Removes up to `amount` units and clears the stack at zero; returns a notice |
-| `add_timed_condition(&rulebook, id, Option<u32>)` | Overrides the configured duration; a changed duration returns a refresh notice |
-| `apply_grants(&rulebook)` | Adds missing grants until stable |
+| `add_item`, `add_perk`, `add_condition`, `enter_environment`, `add_tag` | Take `&rulebook` and an ID, and return `Vec<StateChange>` |
+| `remove_item`, `remove_perk`, `remove_condition`, `clear_environment`, `remove_tag` | Take an ID and return `Vec<StateChange>` |
+| `consume_item(id, amount)` | Removes up to `amount` units, clears the stack at zero, and returns a notice |
+| `add_timed_condition(&rulebook, id, Option<u32>)` | Overrides the configured duration. A changed duration returns a refresh notice |
+| `apply_grants(&rulebook)` | Adds the missing grants until no grant is missing |
 | `can_spend_resource(&rulebook, id, amount)` | Tests whether a full nonnegative payment fits |
-| `spend_resource` / `restore_resource` | Take `&rulebook`, ID, and amount; return notices |
+| `spend_resource` / `restore_resource` | Take `&rulebook`, an ID, and an amount, and return notices |
 | `on_scene_end()` | Decrements durations and returns expiry notices |
 | `begin_creation(&rulebook)` | Builds a fresh sheet from the creation base |
 | `reset_character(&rulebook)` | Rebuilds the sheet from the creation base |
 | `points_available(&rulebook, kind)` | Returns unspent pool and level-bonus points as `u32` |
-| `spend_point(&rulebook, kind, id)` | Spends the flat cost (1 without creation) and applies one pick; false without changes |
-| `apply_preset(&rulebook, id)` | Applies a preset, refreshes derived maxima, marks pools spent |
-| `set_characteristic` / `set_ability` | Write values directly without spending; false for unknown IDs |
-| `validate_creation(&rulebook)` | Returns unspent-pool messages, level rewards included; empty means complete |
-| `meets_prerequisite(&rulebook, id)` | True when every requirement holds; ids without an entry pass |
-| `xp()` / `level()` | Return banked experience and current level |
+| `spend_point(&rulebook, kind, id)` | Spends the flat cost and applies one pick. The cost is 1 without a creation section. Returns false and changes nothing when the pick fails |
+| `apply_preset(&rulebook, id)` | Applies a preset, refreshes the derived maxima, and marks the pools spent |
+| `set_characteristic` / `set_ability` | Write values without spending points. Return false for an unknown ID |
+| `validate_creation(&rulebook)` | Returns one message per unspent pool, level rewards included. An empty list means the sheet is complete |
+| `meets_prerequisite(&rulebook, id)` | Returns true when every requirement holds. An ID without an entry passes |
+| `xp()` / `level()` | Return the banked experience and the current level |
 | `add_xp(amount)` | Banks experience without levelling |
-| `level_up_ready(&rulebook)` | True when banked XP reaches the next curve level below the cap |
-| `level_up(&mut self, rulebook)` | Rises one level with rewards; false when not ready |
+| `level_up_ready(&rulebook)` | Returns true when the banked XP reaches the next curve level below the cap |
+| `level_up(&mut self, rulebook)` | Rises one level and grants its rewards. Returns false when the character is not ready |
 
-The Rust mutators currently accept unknown item, perk, condition, tag, and
-environment IDs. Callers must validate them. The Ink bindings validate additions
-of items, perks, conditions, and environments before calling those mutators.
-There is no standalone Rust `Character::use_item()` method today; the Ink
-binding composes condition application and `consume_item()`.
+The Rust mutators accept unknown item, perk, condition, tag, and environment
+IDs. The caller must validate the IDs. The Ink bindings validate the IDs of
+added items, perks, conditions, and environments before they call those
+mutators. `Character` has no `use_item()` method. The Ink `use_item()`
+binding applies the resource effects and the conditions of the item, then
+calls `consume_item()`.
 
 ## Spell API
 
-Call `oink_rulebook::spell::cast()` directly, or bind `cast_spell()` in
-stories through `oink-core`.
+Rust code calls `oink_rulebook::spell::cast()`. Stories call the `cast_spell()`
+binding of `oink-core`.
 
 ```rust
 pub fn cast<D: Dice + ?Sized>(
@@ -310,15 +319,17 @@ pub struct CastResult {
 }
 ```
 
-Errors include `UnknownSpell`, `UnknownDifficulty`, `UnknownResource`,
-`MissingPrerequisites`, `InvalidCost`, `NotEnough`, and `Check`. Rejected casts leave the balance and
-dice sequence unchanged. Resolved casts pay even on failure.
-Direct Rust callers receive notices in `changes`; the engine binding queues them.
+The `SpellError` variants are `UnknownSpell`, `UnknownDifficulty`,
+`UnknownResource`, `MissingPrerequisites`, `InvalidCost`, `NotEnough`, and
+`Check`. A rejected cast leaves the resource balance and the dice sequence
+unchanged. A resolved cast pays its cost even when the check fails. A direct
+Rust caller receives the notices in `changes`. The engine binding queues the
+notices instead.
 
 ## Combat
 
-The combat state machine lives in `oink-core/src/combat.rs`. The engine
-exposes a running fight through `Event::Combat` and routes picks to it:
+The combat state machine is in `oink-core/src/combat.rs`. The engine reports
+a running fight as `Event::Combat` and routes the picks to the fight:
 
 ```rust
 impl Engine {
@@ -374,12 +385,13 @@ pub struct CombatTrigger {
 }
 ```
 
-While a fight runs, `Event::Combat` replaces `Event::Scene`. Its `actions`
-list is the menu in order, and an `Event::Combat` with an empty `actions` list
-is the last screen of a finished fight: the next pick resumes the story. The
-outcomes are `won`, `lost`, `fled`, `bribed`, and `interrupted`, read through
-the `combat_outcome()` binding. The fight of an interrupt names its trigger
-through `combat_trigger()`.
+While a fight runs, `Event::Combat` replaces `Event::Scene`. The `actions`
+list of `Event::Combat` is the menu, in order. An `Event::Combat` with an
+empty `actions` list is the last screen of a finished fight. The next pick on
+that screen resumes the story. The fight outcomes are `won`, `lost`, `fled`,
+`bribed`, and `interrupted`. The story reads the outcome through the
+`combat_outcome()` binding. After an `interrupted` outcome, the
+`combat_trigger()` binding names the trigger that ended the fight.
 
 ## UI config
 
@@ -395,15 +407,14 @@ ui.validate(&engine.data.rulebook)?;
 ```
 
 `UiConfig::from_config` parses the `ui` block of `config.yaml` and checks its
-structure.
-`validate` checks the resource and characteristic ids against the rulebook.
-`from_config` rejects an unknown mood style before that, when it parses the
-block.
-`UiConfig::default()` is the same as a missing or empty block.
+structure. `from_config` rejects an unknown mood style while it parses the
+block. `validate` then checks the resource and characteristic IDs against the
+rulebook. `UiConfig::default()` is the same as a missing or empty block.
 Every player reads the same block: the two bars, the characters, and the maps.
-The bars hold typed stat values and fixed-page buttons. Page sizes, the sheet
-order, and the palettes are fixed constants (`ITEMS_PER_PAGE`, `LOG_ENTRIES`,
-and the fixed palettes). See the
+The bars hold typed stat values and fixed-page buttons. The sheet order and
+the palettes are fixed. The constant `ITEMS_PER_PAGE` is the number of
+inventory items on one page. The constant `LOG_ENTRIES` is the number of
+entries that the session log keeps. See the
 [UI configuration reference](ui.md) for the format.
 
 The `content` module is always compiled too. A player builds the header, the
@@ -426,29 +437,31 @@ log.push("item added: Brass Key");
 let panel = log.panel(40);
 ```
 
-`Scene::from_event` projects an engine event into the shared page. A running
-fight keeps its `# dice:` tag and carries the fighters and the lines of the
-last round in `Scene::combat`, so a player without a combat screen still shows
-each hit and the hit points.
+`Scene::from_event` builds the shared page from an engine event. For a running
+fight, the `Scene` keeps the `# dice:` tag. `Scene::combat` carries the
+fighters and the lines of the last round, so a player without a combat screen
+still shows each hit and the hit points.
 
 `Header::new` builds the flat bar values. `Panel::sheet`, `Panel::inventory`,
-and `Panel::log` wrap to a column count. `Pager` splits the lines by rows and
-honors the panel's page breaks. `View` names the fixed pages a reader shows:
-`Sheet`, `Map`, `Inventory`, `Log`, and `Menu`.
+and `Panel::log` wrap to a column count. `Pager` splits the lines into pages by
+row count and keeps the page breaks of the panel. `View` names the fixed pages
+a reader shows: `Sheet`, `Map`, `Inventory`, `Log`, and `Menu`.
 
-A device player draws both bars with `draw_reader`. Each bar is a `ReaderBar`
-with the `Header` values on the left and the `BarButton` list on the right, so
-a bar that sets `stats` and `buttons` draws both. `UiState::set_buttons` limits
-the focus and the hit targets to the configured buttons, in reading order.
+A device player draws both bars with `draw_reader`. Each bar is a `ReaderBar`,
+with the `Header` values on the left and the `BarButton` list on the right. A
+bar that sets both `stats` and `buttons` draws both lists.
+`UiState::set_buttons` limits the focus and the hit targets to the configured
+buttons, in reading order.
 
 ## Bundles and the archive
 
 `oink-bundle` holds the bundle code shared by every player. `Bundle::open`
-reads a bundle directory, and `game::load` builds the engine from it. Both sit
-behind the default `fs` feature.
+reads a bundle directory, and `game::load` builds the engine from the bundle.
+Both need the default `fs` feature.
 
 `Archive` is the bytes-only path, for a player that receives a file instead
-of a directory. A bundle becomes one `.oink` file, a versioned JSON envelope:
+of a directory. A `.oink` file holds one bundle as a versioned JSON
+envelope:
 
 ```json
 {
@@ -476,38 +489,39 @@ let mut engine = archive.load(Some(7))?;
 
 `Archive::pack` needs the `fs` feature and compiles `story.ink` on the host.
 It collects `cover.png`, every `image:` and `portrait:` path in the two YAML
-documents, and every `# image:` tag in the story. The story tags go through
-the engine's own tag rules, so the key may be in any case, the spacing is
-free, and the path may contain spaces. A compiled story stores its tags as
-output tokens, and the scan reads those too, so a bundle with only
-`story.ink.json` keeps its pictures. A missing referenced picture is an
-error. Picture paths must stay inside the bundle.
+documents, and every `# image:` tag in the story. The scan reads the story
+tags with the tag rules of the engine. The tag key may be in any case, the
+spacing is free, and the path may contain spaces. A compiled story stores its
+tags as output tokens. The scan reads those tokens too, so a bundle with only
+`story.ink.json` keeps its pictures. A referenced picture that is missing is
+an error. Picture paths must stay inside the bundle.
 `Archive::fingerprint` returns a stable 64-bit hash of the story and the
-rulebook, for a player that must refuse a save written against other
-definitions. The config is not part of the hash because presentation does
-not change saved state.
+rulebook. A player uses the hash to refuse a save written against other
+definitions. The hash leaves out the config, because the presentation does
+not change the saved state.
 `Archive::decode` checks the format, the version, the picture paths, and the
-content limit, and reports `ArchiveError`. There are two limits: the raw
-content must stay at or under 24 MiB before base64, and the serialized
+content limit, and reports a failure as `ArchiveError`. Two limits apply. The
+raw content must stay at or under 24 MiB before base64. The serialized
 envelope must stay at or under 32 MiB, the Cobalt shelf download limit.
-Base64 and JSON escaping can push a bundle from inside the first limit past
-the second, so both are checked.
+Base64 and JSON escaping can push a bundle that is inside the first limit past
+the second limit, so the code checks both limits.
 
 `oink pack BUNDLE_DIR [-o FILE] [--no-images]` writes the envelope and prints
 its size, its picture count, and its path. The printed size is the raw
-content size. It defaults to `<bundle name>.oink` beside the bundle
-directory. `--no-images` keeps the picture references and the existence
-check (the pack still reads every referenced picture, so a missing one is
-an error), but drops the bytes: for a player that ships the art beside the
-story, as the 3DS does with its romfs textures. An envelope without the
-pictures is a valid envelope of the same version. See the
+content size. The output path defaults to `<bundle name>.oink` beside the
+bundle directory. `--no-images` keeps the picture references and drops the
+picture bytes. The pack still reads every referenced picture, so a missing
+picture is still an error. The flag is for a player that ships the art beside
+the story, as the 3DS player does with its romfs textures. An envelope
+without the pictures is a valid envelope of the same version. See the
 [Kobo guide](../kobo.md) for the transfer to a reader.
 
-The `fs` feature is off for a device player: `cargo check -p oink-bundle
+A device player builds without the `fs` feature. `cargo check -p oink-bundle
 --no-default-features` compiles the bytes-only path.
 
 ## Generated API reference
 
-Run `cargo doc --workspace --all-features --no-deps` to generate rustdoc for all
-public types. The manual pages describe story-author behavior and stable concepts.
-Rustdoc exposes exact signatures for application developers.
+Run `cargo doc --workspace --all-features --no-deps` to generate the rustdoc
+for all public types. The manual pages describe story-author behavior and
+stable concepts. The rustdoc has the exact signatures for application
+developers.
