@@ -9,7 +9,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-base64 = "0.22"
+base64 = "0.23"
 # Pinned exactly: 2.1.0 moved StoryError to a different module, so a fresh
 # resolve breaks oink-core. Move both lines together with that import.
 bladeink = "=2.0.0"
