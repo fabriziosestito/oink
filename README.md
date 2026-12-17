@@ -115,17 +115,17 @@ send your own game to the reader.
 
 ## Play on a Nintendo 3DS
 
-The 3DS player runs as homebrew on every console of the 3DS and 2DS family.
-Hold the console like a book, with the hinge on the right. The top screen shows
-the story, and the touch screen shows the choices.
+The 3DS player runs as homebrew on the whole 3DS and 2DS family. You hold the
+console sideways like a book, hinge on the right: the story reads on the top
+screen and you tap your choices on the touch screen.
 
 ![The shrine-keeper scene of the demo on a 3DS, held like a book: the choices on the touch screen and the story on the top screen](assets/player-3ds.png)
 
-The picture shows the demo in the Azahar emulator. The player includes the
-demo, reads more games from the SD card, and keeps an autosave and three save
-slots for each game. The dev container in `.devcontainer/` has the full
-toolchain. [Play on a Nintendo 3DS](docs/3ds.md) describes how to build the
-player and copy it to the console.
+That's the demo running in the Azahar emulator. The player ships with the demo
+built in, picks up more games from the SD card, and keeps an autosave plus
+three save slots per game. The dev container in `.devcontainer/` has the whole
+toolchain, and [Play on a Nintendo 3DS](docs/3ds.md) walks through the build
+and getting it onto a console.
 
 ## Roadmap
 

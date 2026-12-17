@@ -1,7 +1,8 @@
 # 3DS player
 
-The Nintendo 3DS player shows the story on two screens and takes taps and
-buttons. This page drives the release `.3dsx` in the Azahar emulator.
+The 3DS player splits each scene across two screens: the story on top, the
+choices on the touch screen. This page drives the release `.3dsx` in the Azahar
+emulator, using a small edge-case game that the demo can't cover on its own.
 
 ## Sub-features
 
@@ -19,9 +20,8 @@ buttons. This page drives the release `.3dsx` in the Azahar emulator.
 
 ## Driving it with drive3ds.py
 
-Preconditions: the Azahar emulator in `~/Applications`, and a release build from
-`make 3ds-release`. The dev container in `.devcontainer/` can make the build.
-Run these lines from the repository root first:
+You need Azahar in `~/Applications` and a fresh `make 3ds-release` (the dev
+container in `.devcontainer/` can build it). From the repository root:
 
 ```sh
 T=.agents/skills/verify-oink/scripts/drive3ds.py
@@ -43,8 +43,8 @@ $T start target/edge.oink
 
 ## Gotchas
 
-- Each picture that an agent opens costs tokens. Use `expect` and `saves` for facts, then open one sheet for the feature that you changed. Run the full page only for a full pass.
-- The player has no seed, so the dice change on each run. Do not compare screenshots with stored pictures.
-- If the console font is missing, Azahar uses its own font. Some symbols then show as a question mark.
-- `start` uses a private home folder, so the settings and saves of the user stay as they are.
-- The emulator does not prove speed, memory limits, or the touch panel of a real console.
+- Every picture you open costs tokens. Lean on `expect` and `saves` for facts, and open a single sheet for the feature you touched; save the full run for a full pass.
+- The player has no seed, so dice differ between runs. Don't diff screenshots against stored images.
+- Without the console's system font, Azahar falls back to its own, and a few symbols render as question marks.
+- `start` runs Azahar under a private home folder, so the user's own settings and saves are never touched.
+- An emulator run says nothing about speed, memory limits, or the real touch panel.
