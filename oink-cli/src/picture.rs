@@ -3,8 +3,6 @@
 //! the alt text instead, unless the player asks for the Unicode half
 //! blocks. The cover and the dialog portraits draw through the same painter.
 
-use std::time::Duration;
-
 use image::DynamicImage;
 use ratatui::layout::Rect;
 use ratatui::Frame;
@@ -16,7 +14,7 @@ use ratatui_image::{Resize, StatefulImage};
 /// How long the probe waits for the terminal to answer. The replies arrive
 /// in a few milliseconds on a local terminal; the window stays short
 /// because a key pressed while the probe reads stdin is lost.
-const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+const PROBE_TIMEOUT_MS: i32 = 500;
 
 /// How the player picks the protocol of the terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -80,7 +78,7 @@ impl Painter {
             Images::Halfblocks => Self::halfblocks(),
             Images::Auto => {
                 let options = QueryStdioOptions {
-                    timeout: PROBE_TIMEOUT,
+                    timeout_ms: PROBE_TIMEOUT_MS,
                     ..QueryStdioOptions::default()
                 };
                 match Picker::from_query_stdio_with_options(options) {
