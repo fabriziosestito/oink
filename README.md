@@ -15,7 +15,7 @@
 oink plays [gamebooks](https://en.wikipedia.org/wiki/Gamebook), the kind of
 book where you choose what happens next and the dice decide if it works. Write
 the story in [Ink](https://www.inklestudios.com/ink/) and the rules in YAML.
-The same game then runs in a terminal and on a Kobo e-reader.
+The same game then runs in a terminal, on a Kobo e-reader, and on a Nintendo 3DS.
 
 | A scene with a portrait | A dice check |
 | --- | --- |
@@ -113,10 +113,22 @@ cannot use items or cast spells yet.
 [Play on a Kobo](docs/kobo.md) describes how to install the player and how to
 send your own game to the reader.
 
+## Play on a Nintendo 3DS
+
+The 3DS player runs as homebrew on every console of the 3DS and 2DS family.
+Hold the console like a book, with the hinge on the right. The top screen shows
+the story, and the touch screen shows the choices.
+
+![The shrine-keeper scene of the demo on a 3DS, held like a book: the choices on the touch screen and the story on the top screen](assets/player-3ds.png)
+
+The picture shows the demo in the Azahar emulator. The player includes the
+demo, reads more games from the SD card, and keeps an autosave and three save
+slots for each game. The dev container in `.devcontainer/` has the full
+toolchain. [Play on a Nintendo 3DS](docs/3ds.md) describes how to build the
+player and copy it to the console.
+
 ## Roadmap
 
-- A Nintendo 3DS player, in progress in
-  [#33](https://github.com/fabriziosestito/oink/pull/33).
 - iOS and Android players.
 - Story and world state, such as flags and counters.
 - Scriptable minigames, proposed in
