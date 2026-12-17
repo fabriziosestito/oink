@@ -121,11 +121,11 @@ The 3DS player runs as homebrew on the whole 3DS and 2DS family. You hold the
 console sideways like a book, hinge on the right: the story reads on the top
 screen and you tap your choices on the touch screen.
 
-The player ships with the demo
-built in, picks up more games from the SD card, and keeps an autosave plus
-three save slots per game. The dev container in `.devcontainer/` has the whole
-toolchain, and [Play on a Nintendo 3DS](docs/3ds.md) walks through the build
-and getting it onto a console.
+The player ships with the demo built in, picks up more games from the SD card,
+and keeps an autosave plus three save slots per game. The dev container in
+`.devcontainer/` has the whole toolchain, and
+[Play on a Nintendo 3DS](docs/3ds.md) walks through the build and getting it
+onto a console.
 
 ## Roadmap
 
