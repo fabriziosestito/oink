@@ -20,8 +20,10 @@ The same game then runs in a terminal, on a Kobo e-reader, and on a Nintendo 3DS
 | A scene with a portrait | A dice check |
 | --- | --- |
 | ![The shrine-keeper scene of the demo, with a portrait and two choices](assets/player-scene.png) | ![Two dice on the check screen, with the total and the outcome](assets/player-dice.png) |
+| ![The same shrine-keeper portrait on a 3DS held like a book, with Back to text on the touch screen](assets/player-3ds-scene.png) | ![A two-dice check on a 3DS, with the total and the outcome on the top screen and Continue on the touch screen](assets/player-3ds-dice.png) |
 
-The pictures show the demo game, The High Pass, in the terminal player, running in Ghostty.
+The pictures show the demo game, The High Pass: on top in the terminal player,
+running in Ghostty, and below in the 3DS player, running in the Azahar emulator.
 
 oink is in early development, so the file formats and the Rust API can change.
 
@@ -119,9 +121,7 @@ The 3DS player runs as homebrew on the whole 3DS and 2DS family. You hold the
 console sideways like a book, hinge on the right: the story reads on the top
 screen and you tap your choices on the touch screen.
 
-![The shrine-keeper scene of the demo on a 3DS, held like a book: the choices on the touch screen and the story on the top screen](assets/player-3ds.png)
-
-That's the demo running in the Azahar emulator. The player ships with the demo
+The player ships with the demo
 built in, picks up more games from the SD card, and keeps an autosave plus
 three save slots per game. The dev container in `.devcontainer/` has the whole
 toolchain, and [Play on a Nintendo 3DS](docs/3ds.md) walks through the build
