@@ -21,8 +21,7 @@ The same game then runs in a terminal and on a Kobo e-reader.
 | --- | --- |
 | ![The shrine-keeper scene of the demo, with a portrait and two choices](assets/player-scene.png) | ![Two dice on the check screen, with the total and the outcome](assets/player-dice.png) |
 
-The pictures show the demo game, The High Pass, in a terminal with
-`--images halfblocks`.
+The pictures show the demo game, The High Pass, in the terminal player.
 
 oink is in early development, so the file formats and the Rust API can change.
 
