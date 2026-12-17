@@ -29,6 +29,8 @@ updates:
     groups:
       players:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "bladeink*"
 
   - package-ecosystem: github-actions
     directory: /
