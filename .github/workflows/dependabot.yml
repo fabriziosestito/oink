@@ -1,0 +1,29 @@
+name: Dependabot
+
+on: pull_request
+
+permissions: {}
+
+jobs:
+  automerge:
+    name: automerge
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # merge the pull request
+      pull-requests: write # enable auto-merge
+    steps:
+      - name: Read the update metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # CI does not build players/3ds or players/kobo, so their updates wait for a person.
+      - name: Merge minor and patch updates when CI passes
+        if: >-
+          (steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-patch') &&
+          !contains(steps.metadata.outputs.updated-dependencies-json, '"directory":"/players/')
+        run: gh pr merge --auto --rebase "$PR_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
