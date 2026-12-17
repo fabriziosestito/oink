@@ -13,6 +13,9 @@ updates:
     groups:
       cargo:
         update-types: [minor, patch]
+    ignore:
+      # bladeink 2.1 fails to load compiled stories. Cargo.toml pins 2.0.0.
+      - dependency-name: "bladeink*"
 
   # CI does not build the players, so these updates never merge themselves.
   - package-ecosystem: cargo
