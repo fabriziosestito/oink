@@ -17,11 +17,10 @@ updates:
       # bladeink 2.1 fails to load compiled stories. Cargo.toml pins 2.0.0.
       - dependency-name: "bladeink*"
 
-  # CI does not build the players, so these updates never merge themselves.
+  # CI does not build the 3DS player, so these updates never merge themselves.
+  # The kobo player is left out: its path dependencies live in ../Cobalt.
   - package-ecosystem: cargo
-    directories:
-      - /players/3ds
-      - /players/kobo
+    directory: /players/3ds
     schedule:
       interval: weekly
     commit-message:
