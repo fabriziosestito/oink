@@ -17,7 +17,7 @@ oink-ui = { path = "../oink-ui", default-features = false }
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
 ratatui = "0.30"
-ratatui-image = { version = "11", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 serde.workspace = true
 serde_json.workspace = true
 unicode-width.workspace = true
