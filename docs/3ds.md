@@ -72,9 +72,10 @@ component. bindgen needs clang with libclang for the ctru-sys bindings.
    ```
 
 The build writes the `.elf`, the `.3dsx`, and the `.smdh` to
-`players/3ds/target/armv6k-nintendo-3ds/debug/`. The last step
-adds the oink icon and title to the `.3dsx`. The Homebrew Launcher then shows
-the mascot and the name Oink.
+`players/3ds/target/armv6k-nintendo-3ds/debug/`. The build ends with
+`3dsxtool` re-packing the `.3dsx` with the oink icon and the title from
+`smdhtool`, so the Homebrew Launcher shows the mascot and the name Oink.
+It starts the `.3dsx` file.
 
 The first build also converts the demo art, the mascot logo, and the dice
 photos to romfs textures. If you change one of these pictures, convert it again.
@@ -85,8 +86,8 @@ The dice face photos become textures with tex3ds, which ships with devkitPro:
 make 3ds-dice
 ```
 
-The demo art and the mascot logo become romfs textures the same way. The
-console then loads them without a PNG decode:
+The demo art and the mascot logo become romfs textures the same way, so the
+console imports the scene pictures and the splash with no PNG decode:
 
 ```sh
 make 3ds-art
@@ -94,7 +95,7 @@ make 3ds-logo
 ```
 
 The built-in game packs without its pictures, because the console loads them
-from the romfs textures. The startup then reads only the story. One build is one
+from the romfs textures; the startup parses the story alone. One build is one
 game: `make 3ds-game` packs the game of your choice into the player romfs,
 story and art together, and the library lists it first:
 
@@ -191,5 +192,5 @@ same snapshot format as the terminal player and the Kobo player.
   their overflows wait for physical paging.
 - The built-in game ships its pictures as romfs textures, and a game from
   the card can ship a converted `art` folder beside its archive. A game
-  packed the plain way decodes its PNGs at runtime. A picture that does not
+  packed the plain way decodes its PNGs at runtime; a picture that does not
   decode stays off the page.
