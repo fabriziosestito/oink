@@ -117,8 +117,9 @@ the prose. A light grey wash marks what changed: the outcome of a roll, a gain
 or a loss, and a fighter close to defeat.
 
 Pictures and portraits show above the prose. A picture gets smaller when that
-keeps a scene and its choices on one page. If a picture is missing, its
-description shows in brackets.
+keeps a scene and its choices on one page. In a dialog, the speaker's name shows
+as a heading under the portrait. If a picture is missing, its description shows
+in brackets.
 
 Some scenes show the dice on their own page after a roll. Tap **Continue** to go
 on. A passive check shows one line, such as `Logic check: passed (7 vs 5)`. The
