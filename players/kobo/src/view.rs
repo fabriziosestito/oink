@@ -7,7 +7,7 @@
 //! the same panels the terminal player shows.
 
 use kobo_sdk::{
-    Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, TilePicture, TileShape,
+    BandAlign, Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, SlotWidth, TilePicture, TileShape,
 };
 
 use crate::pages::{self, Block};
@@ -129,46 +129,10 @@ impl App {
         if story.ended() {
             return self.ending_screen(context, story);
         }
-        let metrics = context.metrics();
         let pages = reading_pages(self, context, story);
         let page = story.page.min(pages.len().saturating_sub(1));
         let current = pages.get(page).cloned().unwrap_or_default();
-
-        let mut builder = ScreenBuilder::new("reading")
-            .top_bar(self.title_line(story))
-            .reading(true)
-            .owns_back(true);
-        // The picture stands above the first page only: the pages after it
-        // are the rest of the scene's words, with the picture's room back.
-        if page == 0 {
-            if let Some(picture) = self.picture() {
-                builder = builder.picture(*picture, picture_mm(metrics, picture));
-            }
-        }
-        for block in &current.blocks {
-            builder = builder.rich_text(&block.text, block.spans.clone(), Block::presentation());
-        }
-        if !current.rows.is_empty() {
-            builder = builder.rows(current.rows);
-        }
-        if pages.len() > 1 {
-            builder = builder.page_turns("page-back", "page-next").page_position(
-                u16::try_from(page + 1).unwrap_or(u16::MAX),
-                u16::try_from(pages.len()).unwrap_or(u16::MAX),
-            );
-        }
-        let buttons = story.buttons();
-        if !buttons.is_empty() {
-            // A bar of five destinations does not fit a Clara panel: the
-            // runtime keeps three and reports the rest as truncated. One
-            // action opens the fixed pages instead, in their configured
-            // order, and every one of them stays reachable.
-            builder = builder.top_bar_action("panels", "Panels");
-        }
-        if let Some((level, message)) = &self.notice {
-            builder = builder.banner(*level, message);
-        }
-        builder.build()
+        reading_builder(self, story, &current, (page, pages.len())).build()
     }
 
     fn ending_screen(&self, context: &Context, story: &Story) -> Screen {
@@ -557,92 +521,216 @@ pub fn picture_mm(metrics: DisplayMetrics, picture: &TilePicture) -> u16 {
 /// The same height in tenths of a millimetre, for the metrics.
 pub const IMAGE_TENTHS_MM: i32 = IMAGE_MM as i32 * 10;
 
-/// The pages of the current reading screen.
-///
-/// One function builds them, so the page count the app keeps and the page it
-/// draws can never disagree. The choice rows and the picture take their space
-/// off the prose before it is measured.
+/// The smallest a scene picture shrinks to, in whole millimetres, before the
+/// scene is split into pages instead.
+pub const MIN_IMAGE_MM: u16 = 25;
+/// How much smaller each try at a one-page scene draws the picture.
+const IMAGE_STEP_MM: u16 = 5;
+
 /// One page of the reading screen: prose, choice rows, or both.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadingPage {
+    /// The height of the scene picture over this page, when it has one.
+    pub picture_mm: Option<u16>,
     pub blocks: Vec<Block>,
     pub rows: Vec<(String, String, String, RowLead)>,
+}
+
+/// The reading screen for one page: the sheet values, the picture, the
+/// prose, and the choices.
+///
+/// The pagination checks its pages with this same builder, so a page that is
+/// said to fit is the page the reader sees.
+pub fn reading_builder(
+    app: &App,
+    story: &Story,
+    page: &ReadingPage,
+    (index, count): (usize, usize),
+) -> ScreenBuilder {
+    let mut builder = ScreenBuilder::new("reading")
+        .top_bar(app.title_line(story))
+        .reading(true)
+        .owns_back(true);
+    if !story.buttons().is_empty() {
+        // A bar of five destinations does not fit a Clara panel: the
+        // runtime keeps three and reports the rest as truncated. One
+        // action opens the fixed pages instead, in their configured
+        // order, and every one of them stays reachable.
+        builder = builder.top_bar_action("panels", "Panels");
+    }
+    builder = stat_bar(builder, &story.header());
+    if let (Some(mm), Some(picture)) = (page.picture_mm, app.picture()) {
+        builder = builder.picture(*picture, mm);
+    }
+    for block in &page.blocks {
+        builder = builder.rich_text(&block.text, block.spans.clone(), Block::presentation());
+    }
+    if !page.rows.is_empty() {
+        builder = builder.rows(page.rows.clone());
+    }
+    if count > 1 {
+        builder = builder.page_turns("page-back", "page-next").page_position(
+            u16::try_from(index + 1).unwrap_or(u16::MAX),
+            u16::try_from(count).unwrap_or(u16::MAX),
+        );
+    }
+    if let Some((level, message)) = &app.notice {
+        builder = builder.banner(*level, message);
+    }
+    builder
+}
+
+/// The sheet values as a bar of columns, a label over each value, ruled off
+/// from the prose under it.
+fn stat_bar(builder: ScreenBuilder, values: &[oink_ui::content::BarValue]) -> ScreenBuilder {
+    if values.is_empty() {
+        return builder;
+    }
+    builder
+        .band(
+            BandAlign::Top,
+            values.iter().map(|value| {
+                (SlotWidth::Fill, move |slot: ScreenBuilder| {
+                    slot.secondary(value.label.clone()).text(value.value.clone())
+                })
+            }),
+        )
+        .divider()
 }
 
 /// The pages of the current reading screen.
 ///
 /// One function builds them, so the page count the app keeps and the page it
-/// draws can never disagree. The picture takes its room off the first page.
-/// The choices share the last prose page when they fit and take pages of their
-/// own when they do not, because the runtime stops drawing rows at the bottom
-/// of the panel.
+/// draws can never disagree.
+///
+/// A scene stays on one page when it can: the picture shrinks, a step at a
+/// time down to [`MIN_IMAGE_MM`], before the choices are sent to a page of
+/// their own. Each try is the real screen, checked by the runtime's layout,
+/// because the pieces measured apart do not add up to the page drawn.
 pub fn reading_pages(app: &App, context: &Context, story: &Story) -> Vec<ReadingPage> {
     let metrics = context.metrics();
     let rows = choice_rows(&story.choice_texts());
     let mut blocks = story.blocks.clone();
-    let mut first_page = 0;
-    match app.picture() {
-        Some(picture) => {
-            first_page = block_height(
-                metrics,
-                &ScreenBuilder::new("measure")
-                    .picture(*picture, picture_mm(metrics, picture))
-                    .build(),
-            );
+    let full_mm = app.picture().map(|picture| picture_mm(metrics, picture));
+    // A scene with a picture the player cannot show keeps its words: the
+    // `# alt:` text stands where the picture would be. Only an image
+    // layout has a picture, so only it has alt text.
+    if full_mm.is_none() && story.scene.mode == "image" {
+        if let Some(alt) = &story.scene.alt {
+            blocks.insert(0, Block::plain(format!("[ {alt} ]")));
         }
-        // A scene with a picture the player cannot show keeps its words: the
-        // `# alt:` text stands where the picture would be. Only an image
-        // layout has a picture, so only it has alt text.
-        None => {
-            if story.scene.mode == "image" {
-                if let Some(alt) = &story.scene.alt {
-                    blocks.insert(0, Block::plain(format!("[ {alt} ]")));
-                }
-            }
-        }
-    }
-    let prose = pages::paginate(metrics, &blocks, true, first_page, 0);
-    if rows.is_empty() {
-        return prose
-            .into_iter()
-            .map(|blocks| ReadingPage {
-                blocks,
-                rows: Vec::new(),
-            })
-            .collect();
     }
 
-    let pairs: Vec<(&str, &str)> = rows
-        .iter()
-        .map(|(_, title, summary, _)| (title.as_str(), summary.as_str()))
-        .collect();
-    // Measure the choices on the reading page, not on a plain list page: the
-    // reading face leaves less room below the top bar, and a page measured
-    // as a list draws its last row under the page strip. Keep one touch
-    // target of slack for the footer bands the reading screen adds.
-    let mut area = pages::area(metrics, true, 0);
-    area.height = area
-        .height
-        .saturating_sub(metrics.touch_target_minimum())
-        .max(1);
-    let mut choice_pages = kobo_ui::paginate_rows(&pairs, &metrics, area);
-    if choice_pages.is_empty() {
-        choice_pages.push((0..rows.len()).collect());
+    let sizes: Vec<Option<u16>> = match full_mm {
+        Some(full) => {
+            let mut sizes = vec![Some(full)];
+            let mut mm = full;
+            while mm > MIN_IMAGE_MM {
+                mm = mm.saturating_sub(IMAGE_STEP_MM).max(MIN_IMAGE_MM);
+                sizes.push(Some(mm));
+            }
+            sizes
+        }
+        None => vec![None],
+    };
+    for picture_mm in sizes {
+        let page = ReadingPage {
+            picture_mm,
+            blocks: blocks.clone(),
+            rows: rows.clone(),
+        };
+        if reading_builder(app, story, &page, (0, 1))
+            .build()
+            .validate(&metrics)
+            .is_empty()
+        {
+            return vec![page];
+        }
     }
+    split_pages(app, metrics, story, blocks, rows, full_mm)
+}
+
+/// The pages of a scene too long for one page.
+///
+/// The picture takes its room off the first page. The choices share the last
+/// prose page when they fit and take pages of their own when they do not,
+/// because the runtime stops drawing rows at the bottom of the panel.
+fn split_pages(
+    app: &App,
+    metrics: DisplayMetrics,
+    story: &Story,
+    blocks: Vec<Block>,
+    rows: Vec<(String, String, String, RowLead)>,
+    full_mm: Option<u16>,
+) -> Vec<ReadingPage> {
+    let bar = block_height(
+        metrics,
+        &stat_bar(ScreenBuilder::new("measure"), &story.header()).build(),
+    );
+    let first_page = match (full_mm, app.picture()) {
+        (Some(mm), Some(picture)) => block_height(
+            metrics,
+            &ScreenBuilder::new("measure").picture(*picture, mm).build(),
+        ),
+        _ => 0,
+    };
+    let with_picture = |mut pages: Vec<ReadingPage>| {
+        if let Some(first) = pages.first_mut() {
+            first.picture_mm = full_mm;
+        }
+        pages
+    };
+    let prose = pages::paginate(metrics, &blocks, true, first_page, bar);
+    if rows.is_empty() {
+        return with_picture(
+            prose
+                .into_iter()
+                .map(|blocks| ReadingPage {
+                    blocks,
+                    ..ReadingPage::default()
+                })
+                .collect(),
+        );
+    }
+
     let page_rows = |indices: &[usize]| -> Vec<(String, String, String, RowLead)> {
         indices
             .iter()
             .filter_map(|index| rows.get(*index).cloned())
             .collect()
     };
+    // The choices fill a page of their own one row at a time, each try the
+    // real screen with its page controls, so a page never hides its last row.
+    let fits = |indices: &[usize]| {
+        let page = ReadingPage {
+            rows: page_rows(indices),
+            ..ReadingPage::default()
+        };
+        reading_builder(app, story, &page, (1, 2))
+            .build()
+            .validate(&metrics)
+            .is_empty()
+    };
+    let mut choice_pages: Vec<Vec<usize>> = Vec::new();
+    let mut current: Vec<usize> = Vec::new();
+    for index in 0..rows.len() {
+        current.push(index);
+        if current.len() > 1 && !fits(&current) {
+            current.pop();
+            choice_pages.push(std::mem::take(&mut current));
+            current.push(index);
+        }
+    }
+    choice_pages.push(current);
     let first_rows = page_rows(&choice_pages[0]);
-    let reserve = block_height(
-        metrics,
-        &ScreenBuilder::new("measure")
-            .reading(true)
-            .rows(first_rows.clone())
-            .build(),
-    );
+    let reserve = bar
+        + block_height(
+            metrics,
+            &ScreenBuilder::new("measure")
+                .reading(true)
+                .rows(first_rows.clone())
+                .build(),
+        );
 
     // Only the last prose page pays for the choices, and when the initial
     // pagination produced one page that page also carries the picture, so the
@@ -661,7 +749,7 @@ pub fn reading_pages(app: &App, context: &Context, story: &Story) -> Vec<Reading
         .into_iter()
         .map(|blocks| ReadingPage {
             blocks,
-            rows: Vec::new(),
+            ..ReadingPage::default()
         })
         .collect();
     if out.is_empty() {
@@ -672,11 +760,11 @@ pub fn reading_pages(app: &App, context: &Context, story: &Story) -> Vec<Reading
     }
     for indices in choice_pages.iter().skip(1) {
         out.push(ReadingPage {
-            blocks: Vec::new(),
             rows: page_rows(indices),
+            ..ReadingPage::default()
         });
     }
-    out
+    with_picture(out)
 }
 
 /// The ending pages.

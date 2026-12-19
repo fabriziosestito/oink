@@ -110,7 +110,10 @@ why.
   the save slots. Tap an item in the inventory to see its details.
 - Tap **Back** to leave a panel, then the story, then the application.
 
-Pictures and portraits show above the prose. If a picture is missing, its
+The sheet values show in a bar under the title, on every page of a scene.
+
+Pictures and portraits show above the prose. A picture gets smaller when that
+keeps a scene and its choices on one page. If a picture is missing, its
 description shows in brackets.
 
 Some scenes show the dice on their own page after a roll. Tap **Continue** to go
