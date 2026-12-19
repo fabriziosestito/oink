@@ -135,19 +135,19 @@ impl Story {
         Ok(())
     }
 
-    /// The character sheet values, one line, from the `ui` block of config.
+    /// The character sheet values, from the `ui` block of config.
     ///
     /// Both bars contribute: the top bar holds the values a player shows
     /// above the prose and the bottom bar the ones it shows below, and this
-    /// player shows them all in one line over the prose.
-    pub fn header(&self) -> String {
+    /// player shows them all in one bar over the prose.
+    pub fn header(&self) -> Vec<content::BarValue> {
         let character: std::cell::Ref<'_, Character> = self.engine.character();
         let stats: Vec<oink_ui::Stat> = [&self.ui.top_bar, &self.ui.bottom_bar]
             .iter()
             .filter(|bar| !bar.hidden)
             .flat_map(|bar| bar.stats.iter().cloned())
             .collect();
-        content::Header::new(&self.rulebook, &character, &stats).text()
+        content::Header::new(&self.rulebook, &character, &stats).values
     }
 
     /// The buttons of the fixed pages, from both visible bars in display
@@ -356,13 +356,6 @@ impl Story {
         if let Some(map) = &self.scene.map {
             self.active_map = Some(map.clone());
         }
-        // The sheet values open the page, so the reader sees what the story
-        // changed without leaving the prose. They are a block like any other,
-        // so the paginator measures them and nothing runs off the bottom.
-        let header = self.header();
-        if !header.is_empty() {
-            self.blocks.insert(0, Block::plain(header));
-        }
         // A dialog names its speaker above the prose, and the block carries
         // the name so it is measured with everything else.
         if self.scene.mode == "dialog" {
@@ -544,14 +537,20 @@ mod tests {
     }
 
     #[test]
-    fn the_sheet_values_open_the_page_and_the_bar_has_all_the_buttons() {
+    fn the_sheet_values_stay_out_of_the_prose_and_the_bar_has_all_the_buttons() {
         let story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         // The demo config puts its values on the bottom bar and leaves the
         // buttons out on purpose.
-        assert!(story.header().contains("Focus"), "{}", story.header());
+        let header = story.header();
+        assert!(
+            header.iter().any(|value| value.label == "Focus"),
+            "{header:?}"
+        );
         assert_eq!(story.buttons().len(), 5);
-        let first = &story.blocks[0].text;
-        assert!(first.contains("Focus"), "{first}");
+        assert!(
+            story.blocks.iter().all(|block| !block.text.contains("Focus")),
+            "the values are drawn as a bar, not as prose"
+        );
     }
 
     /// A demo archive with another `config.yaml`.
