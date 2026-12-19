@@ -7,7 +7,8 @@
 //! the same panels the terminal player shows.
 
 use kobo_sdk::{
-    BandAlign, Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, SlotWidth, TilePicture, TileShape,
+    BandAlign, Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, SlotWidth,
+    TilePicture, TileShape,
 };
 
 use crate::pages::{self, Block};
@@ -283,13 +284,16 @@ impl App {
                 .collect();
             builder = builder.text(format!("{} · total {}", faces.join(" + "), roll.total));
         }
+        // The outcome word is marked as on the reading page, so a roll reads
+        // the same in the overlay and in the prose.
+        let lead = format!("{} against {}: ", check.score, check.target);
+        let outcome = ability_outcome(&check.outcome);
+        let result = Block::styled(&[
+            (&lead, kobo_sdk::TextPresentation::default()),
+            (&outcome, crate::story::outcome_presentation(&check.outcome)),
+        ]);
         builder = builder
-            .text(format!(
-                "{} against {}: {}",
-                check.score,
-                check.target,
-                ability_outcome(&check.outcome)
-            ))
+            .rich_text(&result.text, result.spans, Block::presentation())
             .primary_button("dice-next", "Continue");
         let _ = context;
         builder.build()
@@ -591,7 +595,8 @@ fn stat_bar(builder: ScreenBuilder, values: &[oink_ui::content::BarValue]) -> Sc
             BandAlign::Top,
             values.iter().map(|value| {
                 (SlotWidth::Fill, move |slot: ScreenBuilder| {
-                    slot.secondary(value.label.clone()).text(value.value.clone())
+                    slot.secondary(value.label.clone())
+                        .text(value.value.clone())
                 })
             }),
         )
