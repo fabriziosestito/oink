@@ -18,6 +18,7 @@ use oink_ui::reader;
 use serde::{Deserialize, Serialize};
 
 use crate::pages::Block;
+use kobo_sdk::TextPresentation;
 
 /// The house line under every ending.
 pub const THE_END_LINE: &str = oink_bundle::THE_END;
@@ -413,20 +414,114 @@ fn scene_blocks(scene: &Scene, changes: &[StateChange], rulebook: &Rulebook) -> 
         .collect();
     for check in &scene.checks {
         if check.dice.is_none() {
-            blocks.push(Block::plain(reader::passive_result(check, rulebook)));
+            blocks.push(check_block(check, rulebook));
         }
     }
     if let Some(combat) = &scene.combat {
-        for line in combat.lines() {
-            blocks.push(Block::plain(line));
-        }
+        blocks.extend(fight_blocks(combat));
     }
     for change in changes {
         if let Some(notice) = reader::notice(change, rulebook) {
-            blocks.push(Block::plain(notice.text));
+            blocks.push(notice_block(&notice));
         }
     }
     blocks
+}
+
+/// A running fight, styled the way the terminal draws it: the fighters and
+/// their hit points in bold, a fighter at a quarter of their hit points or
+/// less on a wash, and the lines of the last round muted like a log.
+fn fight_blocks(combat: &content::CombatScene) -> Vec<Block> {
+    let strong = TextPresentation {
+        strong: true,
+        ..TextPresentation::default()
+    };
+    let muted = TextPresentation {
+        muted: true,
+        ..TextPresentation::default()
+    };
+    let fighter = |fighter: &oink_core::Combatant| {
+        let low = fighter.hp_max > 0 && fighter.hp * 4 <= fighter.hp_max;
+        (
+            format!("{} {}/{}", fighter.name, fighter.hp, fighter.hp_max),
+            TextPresentation {
+                highlighted: low,
+                ..strong
+            },
+        )
+    };
+    let (player, player_style) = fighter(&combat.player);
+    let (enemy, enemy_style) = fighter(&combat.enemy);
+    let mut blocks = vec![Block::styled(&[
+        (&player, player_style),
+        (" vs ", muted),
+        (&enemy, enemy_style),
+    ])];
+    blocks.extend(
+        combat
+            .round
+            .iter()
+            .map(|line| Block::styled(&[(line, muted)])),
+    );
+    blocks
+}
+
+/// A passive check result, set apart from the prose the way the terminal
+/// sets it: the line muted and the outcome word marked.
+fn check_block(check: &CheckRecord, rulebook: &Rulebook) -> Block {
+    let text = reader::passive_result(check, rulebook);
+    let word = reader::outcome_word(&check.outcome);
+    let muted = TextPresentation {
+        muted: true,
+        ..TextPresentation::default()
+    };
+    let Some(at) = text.find(&format!(": {word}")).map(|at| at + 2) else {
+        return Block::styled(&[(&text, muted)]);
+    };
+    let end = at + word.len();
+    Block::styled(&[
+        (&text[..at], muted),
+        (&text[at..end], outcome_presentation(&check.outcome)),
+        (&text[end..], muted),
+    ])
+}
+
+/// How an outcome word is marked on a grey panel: a wash behind every
+/// outcome, bold for a pass, italic for a failure.
+pub fn outcome_presentation(outcome: &str) -> TextPresentation {
+    let failed = matches!(outcome, "fail" | "failure" | "critical_failure");
+    TextPresentation {
+        strong: !failed || outcome == "critical_failure",
+        emphasis: failed,
+        highlighted: true,
+        ..TextPresentation::default()
+    }
+}
+
+/// A reader notice with the terminal's sign in front: `+` for a gain, `-` for
+/// a loss, `~` for a condition, and a dot for a note. The sign is bold and
+/// the line carries a wash, so a change to the sheet never reads as prose.
+fn notice_block(notice: &reader::ReaderNotice) -> Block {
+    let sign = match notice.kind {
+        reader::NoticeKind::Gain => "+ ",
+        reader::NoticeKind::Loss => "- ",
+        reader::NoticeKind::Condition => "~ ",
+        reader::NoticeKind::Note => "· ",
+    };
+    let washed = TextPresentation {
+        highlighted: true,
+        ..TextPresentation::default()
+    };
+    Block::styled(&[
+        (
+            sign,
+            TextPresentation {
+                strong: true,
+                ..washed
+            },
+        ),
+        (&notice.text, washed),
+    ])
 }
 
 /// The saved state of one story: the engine snapshot and the map page.
@@ -548,7 +643,10 @@ mod tests {
         );
         assert_eq!(story.buttons().len(), 5);
         assert!(
-            story.blocks.iter().all(|block| !block.text.contains("Focus")),
+            story
+                .blocks
+                .iter()
+                .all(|block| !block.text.contains("Focus")),
             "the values are drawn as a bar, not as prose"
         );
     }
@@ -768,6 +866,37 @@ mod tests {
     }
 
     #[test]
+    fn a_fight_marks_a_fighter_near_defeat_and_mutes_the_round() {
+        let fighter = |name: &str, hp: i32| oink_core::Combatant {
+            name: name.to_owned(),
+            hp,
+            hp_max: 12,
+            attack: String::new(),
+        };
+        let combat = content::CombatScene {
+            player: fighter("You", 9),
+            enemy: fighter("Orc", 3),
+            round: vec!["You hit the Orc for 2.".to_owned()],
+        };
+        let blocks = fight_blocks(&combat);
+        let marked = |block: &Block, word: &str| {
+            block
+                .spans
+                .iter()
+                .find(|span| block.text[span.start..span.end].starts_with(word))
+                .map(|span| span.presentation)
+        };
+        let you = marked(&blocks[0], "You").expect("the player is styled");
+        let orc = marked(&blocks[0], "Orc").expect("the enemy is styled");
+        assert!(you.strong && !you.highlighted, "{you:?}");
+        assert!(
+            orc.strong && orc.highlighted,
+            "a quarter of the hit points is marked: {orc:?}"
+        );
+        assert!(blocks[1].spans.iter().all(|span| span.presentation.muted));
+    }
+
+    #[test]
     fn a_passive_check_shows_one_compact_result() {
         let rulebook = named_rulebook();
         let scene = Scene {
@@ -775,9 +904,18 @@ mod tests {
             ..Scene::default()
         };
         let blocks = scene_blocks(&scene, &[], &rulebook);
+        let result = blocks
+            .iter()
+            .find(|block| block.text == "Logic check: passed (7 vs 5)")
+            .expect("the compact result");
         assert!(
-            blocks.iter().any(|block| block.text == "Logic check: passed (7 vs 5)"),
-            "{blocks:?}"
+            result.spans.iter().any(|span| {
+                &result.text[span.start..span.end] == "passed"
+                    && span.presentation.highlighted
+                    && span.presentation.strong
+            }),
+            "the outcome word is marked: {:?}",
+            result.spans
         );
         assert!(
             blocks
@@ -796,7 +934,15 @@ mod tests {
         ];
         let blocks = scene_blocks(&Scene::default(), &changes, &rulebook);
         assert_eq!(blocks.len(), 1, "{blocks:?}");
-        assert_eq!(blocks[0].text, "Added to inventory: Lantern");
+        assert_eq!(blocks[0].text, "+ Added to inventory: Lantern");
+        assert!(
+            blocks[0]
+                .spans
+                .iter()
+                .all(|span| span.presentation.highlighted),
+            "the notice is marked: {:?}",
+            blocks[0].spans
+        );
     }
 
     #[test]
@@ -817,13 +963,11 @@ mod tests {
             "the cache notices carry the display name: {entries:?}"
         );
         assert!(
-            entries
-                .iter()
-                .all(|entry| !entry.contains("environment")
-                    && !entry.contains("tag ")
-                    && !entry.contains("Environment")
-                    && !entry.contains("Tag ")
-                    && !entry.contains("sense")),
+            entries.iter().all(|entry| !entry.contains("environment")
+                && !entry.contains("tag ")
+                && !entry.contains("Environment")
+                && !entry.contains("Tag ")
+                && !entry.contains("sense")),
             "no internal rules lines or calculations reach the log: {entries:?}"
         );
     }

@@ -57,6 +57,24 @@ impl Block {
         Self { text, spans }
     }
 
+    /// A block of styled parts, set one after the other.
+    pub fn styled(parts: &[(&str, TextPresentation)]) -> Self {
+        let mut text = String::new();
+        let mut spans = Vec::new();
+        for (part, presentation) in parts {
+            let start = text.len();
+            text.push_str(part);
+            if *presentation != TextPresentation::default() {
+                spans.push(RichTextSpan {
+                    start,
+                    end: text.len(),
+                    presentation: *presentation,
+                });
+            }
+        }
+        Self { text, spans }
+    }
+
     /// A plain block, no emphasis.
     pub fn plain(text: impl Into<String>) -> Self {
         Self {

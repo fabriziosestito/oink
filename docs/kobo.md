@@ -112,6 +112,10 @@ why.
 
 The sheet values show in a bar under the title, on every page of a scene.
 
+Check results, inventory and sheet changes, and fight lines are set apart from
+the prose. A light grey wash marks what changed: the outcome of a roll, a gain
+or a loss, and a fighter close to defeat.
+
 Pictures and portraits show above the prose. A picture gets smaller when that
 keeps a scene and its choices on one page. If a picture is missing, its
 description shows in brackets.
