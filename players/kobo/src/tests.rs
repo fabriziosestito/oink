@@ -1030,6 +1030,10 @@ fn a_dialog_shows_the_speaker_and_the_portrait() {
     let story =
         story_until(|story| story.scene.mode == "dialog" && story.portrait_image().is_some());
     let speaker = story.speaker_name().expect("a speaker").to_owned();
+    assert!(
+        story.blocks.iter().all(|block| block.text != speaker),
+        "the name is a heading, not a paragraph of the speech"
+    );
     let app = App {
         view: crate::View::Reading,
         story: Some(story),
@@ -1045,6 +1049,44 @@ fn a_dialog_shows_the_speaker_and_the_portrait() {
         "the portrait is drawn: {debug}"
     );
     assert!(debug.contains(&speaker), "the speaker is named: {debug}");
+}
+
+#[test]
+fn a_split_scene_fills_each_page_before_the_next() {
+    let mut story =
+        story_until(|story| story.scene.mode == "dialog" && story.portrait_image().is_some());
+    // A speech too long for one page, under the portrait and the name.
+    story.blocks = (0..12)
+        .map(|index| {
+            crate::pages::Block::plain(format!(
+                "Paragraph {index} of a long speech, with enough words to wrap twice on the panel."
+            ))
+        })
+        .collect();
+    let app = App {
+        view: crate::View::Reading,
+        story: Some(story),
+        ..App::default()
+    };
+    let mut runner = AppRunner::new(app);
+    let _ = runner.start();
+    let app = runner.app();
+    let story = app.story.as_ref().unwrap();
+    let pages = crate::view::reading_pages(app, &runner.context(), story);
+    assert!(pages.len() > 1, "the dialog needs more than one page");
+    for (index, pair) in pages.windows(2).enumerate() {
+        let Some(next) = pair[1].blocks.first() else {
+            continue;
+        };
+        let mut fuller = pair[0].clone();
+        fuller.blocks.push(next.clone());
+        let screen =
+            crate::view::reading_builder(app, story, &fuller, (index, pages.len())).build();
+        assert!(
+            !screen.validate(&CLARA_BW_METRICS).is_empty(),
+            "page {index} had room for the next page's first block"
+        );
+    }
 }
 
 #[test]

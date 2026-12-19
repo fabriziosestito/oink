@@ -174,6 +174,10 @@ pub struct App {
     /// The bundle to fetch again when the reader taps Try again.
     retry: Option<String>,
     seed: Option<u64>,
+    /// The pages of the scene on show, by a key of everything they depend
+    /// on. Fitting a split scene lays out many trial pages, and a page turn
+    /// must not pay for that again.
+    pub reading_cache: std::cell::RefCell<Option<(u64, Vec<view::ReadingPage>)>>,
 }
 
 impl Default for App {
@@ -198,6 +202,7 @@ impl Default for App {
             download: None,
             retry: None,
             seed: None,
+            reading_cache: std::cell::RefCell::new(None),
         }
     }
 }

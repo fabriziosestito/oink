@@ -242,8 +242,11 @@ impl Story {
     }
 
     /// The speaker of a dialog scene, by the display name the `ui` block
-    /// gives the id.
+    /// gives the id. Only a dialog names its speaker.
     pub fn speaker_name(&self) -> Option<&str> {
+        if self.scene.mode != "dialog" {
+            return None;
+        }
         let id = self.scene.speaker.as_deref()?;
         self.ui
             .characters
@@ -356,13 +359,6 @@ impl Story {
         // The active map persists until a later scene names another one.
         if let Some(map) = &self.scene.map {
             self.active_map = Some(map.clone());
-        }
-        // A dialog names its speaker above the prose, and the block carries
-        // the name so it is measured with everything else.
-        if self.scene.mode == "dialog" {
-            if let Some(name) = self.speaker_name().map(str::to_owned) {
-                self.blocks.insert(0, Block::plain(name));
-            }
         }
         self.page = 0;
         // The log holds reader notices only, with display names.
