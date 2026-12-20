@@ -1603,7 +1603,7 @@ pub(crate) mod tests {
     use super::*;
     use oink_core::data::GameData;
     use oink_core::oink_rulebook::{Breakdown, DiceRoll, Die, RollKind};
-    use oink_ui::reader::NoticeKind;
+    use oink_ui::reader::{NoticeKind, NoticeSubject};
 
     pub(crate) const RULEBOOK: &str = "
 characteristics:
@@ -1917,6 +1917,7 @@ Two ways down.
             Record::Notice {
                 notice: ReaderNotice {
                     kind: NoticeKind::Gain,
+                    subject: NoticeSubject::Item,
                     text: "Added to inventory: Brass Key".to_string(),
                 },
                 detail: "item added: key".to_string(),
@@ -1927,6 +1928,7 @@ Two ways down.
             Record::Notice {
                 notice: ReaderNotice {
                     kind: NoticeKind::Condition,
+                    subject: NoticeSubject::Condition,
                     text: "Condition added: Bruised".to_string(),
                 },
                 detail: "condition added: bruised".to_string(),
@@ -1937,6 +1939,7 @@ Two ways down.
             Record::Notice {
                 notice: ReaderNotice {
                     kind: NoticeKind::Loss,
+                    subject: NoticeSubject::Resource,
                     text: "Health: 10 → 3".to_string(),
                 },
                 detail: "resource health: 10 -> 3".to_string(),

@@ -484,8 +484,11 @@ fn draw_combat(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
         Paragraph::new(Text::from(vec![
             Line::styled(
                 format!(
-                    "{}  {}/{}",
-                    view.player.name, view.player.hp, view.player.hp_max
+                    "{}{}  {}/{}",
+                    theme.marks.fighter(),
+                    view.player.name,
+                    view.player.hp,
+                    view.player.hp_max
                 ),
                 theme.title,
             ),
@@ -497,8 +500,11 @@ fn draw_combat(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme) {
         Paragraph::new(Text::from(vec![
             Line::styled(
                 format!(
-                    "{}  {}/{}",
-                    view.enemy.name, view.enemy.hp, view.enemy.hp_max
+                    "{}{}  {}/{}",
+                    theme.marks.fighter(),
+                    view.enemy.name,
+                    view.enemy.hp,
+                    view.enemy.hp_max
                 ),
                 theme.title,
             ),
@@ -913,7 +919,7 @@ mod tests {
     use crate::tui::app::tests::{app, app_debug};
     use crate::tui::app::{Action, Record};
     use oink_core::markup;
-    use oink_ui::reader::{NoticeKind, ReaderNotice};
+    use oink_ui::reader::{NoticeKind, NoticeSubject, ReaderNotice};
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Position;
@@ -1429,7 +1435,7 @@ mod tests {
         let rows = lines_of(&buffer);
         assert!(rows.iter().any(|r| r.contains("You leave.")), "{rows:?}");
         assert!(
-            rows.iter().all(|r| !r.contains("✦ might check")),
+            rows.iter().all(|r| !r.contains("⚄ might check")),
             "an untagged active check draws no line by default: {rows:?}"
         );
         let width = (40 - 2 * MARGIN) as usize;
@@ -1499,6 +1505,7 @@ mod tests {
         app.page.records = vec![Record::Notice {
             notice: ReaderNotice {
                 kind: NoticeKind::Gain,
+                subject: NoticeSubject::Item,
                 text: "Added to inventory: Brass Key".to_string(),
             },
             detail: "item added: key".to_string(),

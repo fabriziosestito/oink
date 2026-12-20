@@ -76,7 +76,7 @@ pub fn record_lines(record: &Record, width: usize, theme: &Theme) -> Vec<Line<'s
     }
 }
 
-/// One compact passive result: `✦ Logic check: passed (6 vs 5)`, with the
+/// One compact passive result: `⚄ Logic check: passed (6 vs 5)`, with the
 /// outcome word in its color.
 pub fn passive_lines(
     check: &CheckRecord,
@@ -87,7 +87,10 @@ pub fn passive_lines(
     let outcome = outcome_word(&check.outcome);
     let outcome_style = outcome_style(&check.outcome, theme);
     let pieces: Vec<(String, Style)> = vec![
-        (format!("✦ {ability} check: "), theme.check),
+        (
+            format!("{}{ability} check: ", theme.marks.check()),
+            theme.check,
+        ),
         (outcome, outcome_style),
         (
             format!(" ({} vs {})", check.score, check.difficulty),
@@ -140,8 +143,11 @@ pub fn check_lines(check: &CheckRecord, width: usize, theme: &Theme) -> Vec<Line
             };
             pieces.push((
                 format!(
-                    "✦ {} check: {dice}; {modifiers}; score {} vs {}: ",
-                    check.ability, check.score, check.target
+                    "{}{} check: {dice}; {modifiers}; score {} vs {}: ",
+                    theme.marks.check(),
+                    check.ability,
+                    check.score,
+                    check.target
                 ),
                 theme.check,
             ));
@@ -154,8 +160,11 @@ pub fn check_lines(check: &CheckRecord, width: usize, theme: &Theme) -> Vec<Line
         None => {
             pieces.push((
                 format!(
-                    "✦ {} sense: {modifiers}; score {} vs {}: ",
-                    check.ability, check.score, check.difficulty
+                    "{}{} sense: {modifiers}; score {} vs {}: ",
+                    theme.marks.check(),
+                    check.ability,
+                    check.score,
+                    check.difficulty
                 ),
                 theme.check,
             ));
@@ -182,12 +191,13 @@ pub(super) fn outcome_style(outcome: &str, theme: &Theme) -> Style {
 
 /// One notice, wrapped, with its sign.
 pub fn notice_lines(notice: &ReaderNotice, width: usize, theme: &Theme) -> Vec<Line<'static>> {
-    let (sign, style) = match notice.kind {
-        NoticeKind::Gain => ("+ ", theme.gain),
-        NoticeKind::Loss => ("- ", theme.loss),
-        NoticeKind::Condition => ("~ ", theme.condition),
-        NoticeKind::Note => ("· ", theme.note),
+    let style = match notice.kind {
+        NoticeKind::Gain => theme.gain,
+        NoticeKind::Loss => theme.loss,
+        NoticeKind::Condition => theme.condition,
+        NoticeKind::Note => theme.note,
     };
+    let sign = theme.marks.notice(notice);
     wrap_lines(&[(sign, style), (notice.text.as_str(), style)], width)
 }
 
@@ -381,6 +391,29 @@ mod tests {
     use crate::tui::app::ResourceStatus;
     use oink_core::markup;
     use oink_core::oink_rulebook::{Breakdown, DiceRoll, Die};
+    use oink_ui::reader::NoticeSubject;
+
+    #[test]
+    fn marks_name_what_a_notice_is_about() {
+        let item = ReaderNotice {
+            kind: NoticeKind::Gain,
+            subject: NoticeSubject::Item,
+            text: "Added to inventory: Rope".to_string(),
+        };
+        let unicode = Theme::colored();
+        let nerd = Theme {
+            marks: super::super::theme::Marks::Nerd,
+            ..unicode
+        };
+        assert_eq!(
+            text(&notice_lines(&item, 80, &unicode)[0]),
+            "▣ Added to inventory: Rope"
+        );
+        assert_eq!(
+            text(&notice_lines(&item, 80, &nerd)[0]),
+            "\u{f0726} Added to inventory: Rope"
+        );
+    }
 
     fn text(line: &Line<'_>) -> String {
         line.spans
@@ -437,7 +470,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(
             text(&lines[0]),
-            "✦ might check: 3 + 5 + (2) = 8; might +1; score 9 vs 7: critical success, margin +2, 1 degrees"
+            "⚄ might check: 3 + 5 + (2) = 8; might +1; score 9 vs 7: critical success, margin +2, 1 degrees"
         );
         let outcome = lines[0]
             .spans
@@ -452,7 +485,7 @@ mod tests {
         let theme = Theme::colored();
         let lines = passive_lines(&check("fail", None), "Might", 200, &theme);
         assert_eq!(lines.len(), 1);
-        assert_eq!(text(&lines[0]), "✦ Might check: failed (9 vs 7)");
+        assert_eq!(text(&lines[0]), "⚄ Might check: failed (9 vs 7)");
         let outcome = lines[0]
             .spans
             .iter()
@@ -470,26 +503,28 @@ mod tests {
     }
 
     #[test]
-    fn notices_carry_their_sign() {
+    fn notices_carry_their_mark() {
         let theme = Theme::colored();
         let notice = ReaderNotice {
             kind: NoticeKind::Loss,
+            subject: NoticeSubject::Resource,
             text: "Health: 10 → 3".to_string(),
         };
         let lines = notice_lines(&notice, 80, &theme);
-        assert_eq!(text(&lines[0]), "- Health: 10 → 3");
+        assert_eq!(text(&lines[0]), "▼ Health: 10 → 3");
         assert_eq!(lines[0].spans[0].style, theme.loss);
     }
 
     #[test]
-    fn a_note_diagnostic_carries_its_dim_sign() {
+    fn a_note_diagnostic_carries_its_dim_mark() {
         let theme = Theme::colored();
         let notice = ReaderNotice {
             kind: NoticeKind::Note,
+            subject: NoticeSubject::Rules,
             text: "Environment entered: Dark".to_string(),
         };
         let lines = notice_lines(&notice, 80, &theme);
-        assert_eq!(text(&lines[0]), "· Environment entered: Dark");
+        assert_eq!(text(&lines[0]), "⚙ Environment entered: Dark");
         assert_eq!(lines[0].spans[0].style, theme.note);
     }
 

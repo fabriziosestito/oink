@@ -586,6 +586,9 @@ fn a_scene_picture_is_decoded_and_drawn() {
         .expect("a picture")
         .to_owned();
     let mut runner = AppRunner::new(app);
+    // The real start draws the library and loads the mark font there; the
+    // story page comes in a later callback.
+    crate::story::load_mark_font();
     let started = std::time::Instant::now();
     let commands = runner.start();
     let elapsed = started.elapsed();

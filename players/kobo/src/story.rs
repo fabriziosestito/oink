@@ -449,6 +449,7 @@ fn fight_blocks(combat: &content::CombatScene) -> Vec<Block> {
     let (player, player_style) = fighter(&combat.player);
     let (enemy, enemy_style) = fighter(&combat.enemy);
     let mut blocks = vec![Block::styled(&[
+        (SWORDS, MARK),
         (&player, player_style),
         (" vs ", muted),
         (&enemy, enemy_style),
@@ -464,6 +465,35 @@ fn fight_blocks(combat: &content::CombatScene) -> Vec<Block> {
 
 /// A passive check result, set apart from the prose the way the terminal
 /// sets it: the line muted and the outcome word marked.
+/// The mark in front of a check line. The reading faces have no symbols, so
+/// Cobalt draws this one, and every mark below, from its DejaVu Sans Mono
+/// fallback.
+const DIE: &str = "⚄ ";
+
+/// The mark in front of the two fighters.
+const SWORDS: &str = "⚔ ";
+
+/// Marks draw in full ink even on a grey line: the fallback face draws them
+/// small, and grey made them hard to see.
+const MARK: TextPresentation = TextPresentation {
+    strong: true,
+    emphasis: false,
+    underline: false,
+    superscript: false,
+    subscript: false,
+    highlighted: false,
+    muted: false,
+};
+
+/// Parses the fallback face that draws the marks.
+///
+/// Cobalt parses it on first use, which took 150 ms in a debug build and 20 ms
+/// in a release build on a Mac. Calling this from the cheap library callback
+/// keeps that cost out of the first story page and under the callback deadline.
+pub fn load_mark_font() {
+    let _ = kobo_ui::measure_text_in(DIE, kobo_ui::FontSize::Body, kobo_ui::Face::Reading);
+}
+
 fn check_block(check: &CheckRecord, rulebook: &Rulebook) -> Block {
     let text = reader::passive_result(check, rulebook);
     let word = reader::outcome_word(&check.outcome);
@@ -472,10 +502,11 @@ fn check_block(check: &CheckRecord, rulebook: &Rulebook) -> Block {
         ..TextPresentation::default()
     };
     let Some(at) = text.find(&format!(": {word}")).map(|at| at + 2) else {
-        return Block::styled(&[(&text, muted)]);
+        return Block::styled(&[(DIE, MARK), (&text, muted)]);
     };
     let end = at + word.len();
     Block::styled(&[
+        (DIE, MARK),
         (&text[..at], muted),
         (&text[at..end], outcome_presentation(&check.outcome)),
         (&text[end..], muted),
@@ -494,15 +525,20 @@ pub fn outcome_presentation(outcome: &str) -> TextPresentation {
     }
 }
 
-/// A reader notice with the terminal's sign in front: `+` for a gain, `-` for
-/// a loss, `~` for a condition, and a dot for a note. The sign is bold and
-/// the line carries a wash, so a change to the sheet never reads as prose.
+/// A reader notice with a mark in front for what it is about: an item, a perk,
+/// an ability, a condition, a resource going up or down, or a rules detail.
+/// The mark is bold and the line carries a wash, so a change to the sheet
+/// never reads as prose.
 fn notice_block(notice: &reader::ReaderNotice) -> Block {
-    let sign = match notice.kind {
-        reader::NoticeKind::Gain => "+ ",
-        reader::NoticeKind::Loss => "- ",
-        reader::NoticeKind::Condition => "~ ",
-        reader::NoticeKind::Note => "· ",
+    use reader::{NoticeKind, NoticeSubject};
+    let sign = match (notice.subject, notice.kind) {
+        (NoticeSubject::Item, _) => "▣ ",
+        (NoticeSubject::Perk, _) => "★ ",
+        (NoticeSubject::Ability, _) => "✦ ",
+        (NoticeSubject::Condition, _) => "◐ ",
+        (NoticeSubject::Resource, NoticeKind::Loss) => "▼ ",
+        (NoticeSubject::Resource, _) => "▲ ",
+        (NoticeSubject::Rules, _) => "⚙ ",
     };
     let washed = TextPresentation {
         highlighted: true,
@@ -852,7 +888,7 @@ mod tests {
         let blocks = scene_blocks(&scene, &[], &rulebook);
         let texts: Vec<&str> = blocks.iter().map(|block| block.text.as_str()).collect();
         assert!(
-            texts.contains(&"You 9/12 vs Orc 4/6"),
+            texts.contains(&"⚔ You 9/12 vs Orc 4/6"),
             "the fighter status reaches the page: {texts:?}"
         );
         assert!(
@@ -902,7 +938,7 @@ mod tests {
         let blocks = scene_blocks(&scene, &[], &rulebook);
         let result = blocks
             .iter()
-            .find(|block| block.text == "Logic check: passed (7 vs 5)")
+            .find(|block| block.text == "⚄ Logic check: passed (7 vs 5)")
             .expect("the compact result");
         assert!(
             result.spans.iter().any(|span| {
@@ -930,7 +966,7 @@ mod tests {
         ];
         let blocks = scene_blocks(&Scene::default(), &changes, &rulebook);
         assert_eq!(blocks.len(), 1, "{blocks:?}");
-        assert_eq!(blocks[0].text, "+ Added to inventory: Lantern");
+        assert_eq!(blocks[0].text, "▣ Added to inventory: Lantern");
         assert!(
             blocks[0]
                 .spans

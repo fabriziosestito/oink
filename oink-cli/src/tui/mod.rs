@@ -32,7 +32,7 @@ use crate::saves::Saves;
 use app::{Action, App, Presentation, Screen};
 use dice::DiceArt;
 use oink_bundle::{game, Bundle, THE_END};
-use theme::Theme;
+use theme::{Marks, Theme};
 
 /// Rows one notch of the mouse wheel scrolls.
 const WHEEL_ROWS: u16 = 3;
@@ -61,7 +61,10 @@ pub fn run(
     // without a picture above it. The picture decodes here, before the
     // player opens, so a broken file warns on stderr.
     let picture = load_cover(bundle);
-    let theme = Theme::new();
+    let theme = Theme {
+        marks: Marks::detect(|name| std::env::var(name).ok()),
+        ..Theme::new()
+    };
 
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
