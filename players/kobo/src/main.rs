@@ -163,7 +163,7 @@ pub struct App {
     /// Decoded scene pictures, by archive path.
     pub pictures: std::collections::BTreeMap<String, TilePicture>,
     /// The dice pictures of the check on show.
-    pub dice_pictures: Vec<TilePicture>,
+    pub dice_pages: Vec<TilePicture>,
     /// The page of the dice overlay on show.
     pub dice_page: usize,
     /// Decoded item pictures, by item id.
@@ -174,10 +174,7 @@ pub struct App {
     /// The bundle to fetch again when the reader taps Try again.
     retry: Option<String>,
     seed: Option<u64>,
-    /// The pages of the scene on show, by a key of everything they depend
-    /// on. Fitting a split scene lays out many trial pages, and a page turn
-    /// must not pay for that again.
-    pub reading_cache: std::cell::RefCell<Option<(u64, Vec<view::ReadingPage>)>>,
+    pub reading_cache: std::cell::RefCell<Option<view::ReadingCache>>,
 }
 
 impl Default for App {
@@ -195,7 +192,7 @@ impl Default for App {
             panel: Panel::Sheet,
             panel_page: 0,
             pictures: std::collections::BTreeMap::new(),
-            dice_pictures: Vec::new(),
+            dice_pages: Vec::new(),
             dice_page: 0,
             item_pictures: std::collections::BTreeMap::new(),
             next_picture: 1,
@@ -417,16 +414,10 @@ impl App {
         self.show(context);
     }
 
-    /// Hand over one picture per page of rolled dice.
-    ///
-    /// Each die shows the photo of its rolled face, fitted inside a square
-    /// cell. A die with no photo, or one that does not decode or fit, keeps the
-    /// generated art of `dice_art`. The dice of a page are set side by side in
-    /// one picture, because Cobalt draws a rule around every picture in a tile
-    /// grid and only a picture block can go without one. A dropped die is drawn
-    /// faded, which the roll line under the dice also says in words.
+    /// Cobalt draws a rule around every picture in a tile grid, and only a
+    /// picture block can go without one, so each page of dice is one picture.
     fn prepare_dice(&mut self, context: &mut Context) {
-        if !self.dice_pictures.is_empty() {
+        if !self.dice_pages.is_empty() {
             return;
         }
         let Some(check) = self.story.as_ref().and_then(|story| story.dice_check()) else {
@@ -434,7 +425,7 @@ impl App {
         };
         let Some(roll) = &check.dice else { return };
         let size = u32::try_from(context.metrics().tenth_mm(250).max(32)).unwrap_or(200);
-        let dice: Vec<(u32, u32, Vec<u8>, bool)> = roll
+        let dice: Vec<dice_art::RolledDie> = roll
             .dice
             .iter()
             .zip(roll.kept.iter())
@@ -450,7 +441,12 @@ impl App {
                     });
                 let (width, height, grey) = photo
                     .unwrap_or_else(|| (size, size, dice_art::die_picture(*face, roll.die, size)));
-                (width, height, grey, *kept)
+                dice_art::RolledDie {
+                    width,
+                    height,
+                    grey,
+                    kept: *kept,
+                }
             })
             .collect();
         for page in dice.chunks(view::DICE_PER_PAGE) {
@@ -458,14 +454,14 @@ impl App {
             let handle = PictureHandle(self.next_picture);
             self.next_picture = self.next_picture.saturating_add(1);
             if let Some(picture) = context.put_picture(handle, width, height, grey) {
-                self.dice_pictures.push(picture);
+                self.dice_pages.push(picture);
             }
         }
     }
 
     /// Drop the dice pictures of the check just left.
-    fn drop_dice_pictures(&mut self, context: &mut Context) {
-        for picture in self.dice_pictures.drain(..) {
+    fn drop_dice_pages(&mut self, context: &mut Context) {
+        for picture in self.dice_pages.drain(..) {
             context.drop_picture(picture.handle);
         }
     }
@@ -481,7 +477,7 @@ impl App {
         for (_, picture) in std::mem::take(&mut self.item_pictures) {
             context.drop_picture(picture.handle);
         }
-        self.drop_dice_pictures(context);
+        self.drop_dice_pages(context);
     }
 
     /// Leave the shown check, and close the overlay when none is left.
@@ -491,7 +487,7 @@ impl App {
             .as_mut()
             .map(|story| story.next_dice())
             .unwrap_or(false);
-        self.drop_dice_pictures(context);
+        self.drop_dice_pages(context);
         if more {
             self.dice_page = 0;
             self.prepare_dice(context);

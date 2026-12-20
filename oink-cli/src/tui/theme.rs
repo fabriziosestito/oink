@@ -5,23 +5,14 @@
 use oink_ui::reader::{NoticeKind, NoticeSubject, ReaderNotice};
 use ratatui::style::{Color, Modifier, Style};
 
-/// The symbols in front of checks, fighters, and notices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Marks {
-    /// Unicode symbols the system fonts carry, the same set the Kobo draws:
-    /// a die for a check, crossed swords for a fighter, and one symbol for
-    /// each thing a notice is about.
     #[default]
     Unicode,
-    /// The same marks as Nerd Font icons.
     Nerd,
 }
 
 impl Marks {
-    /// Nerd Font icons in a terminal that ships them built in, whatever font
-    /// the reader picked, and Unicode symbols everywhere else. A terminal never
-    /// says which font it draws with, so `OINK_NERD_FONT` (`1` or `0`) is the
-    /// way to choose in any other terminal.
     pub fn detect(env: impl Fn(&str) -> Option<String>) -> Self {
         if let Some(choice) = env("OINK_NERD_FONT") {
             return if matches!(choice.as_str(), "" | "0") {
@@ -30,11 +21,12 @@ impl Marks {
                 Self::Nerd
             };
         }
-        // These four draw the Nerd Fonts v3 icons from a font they ship:
-        // Ghostty and Rex (Ghostty's renderer) bundle SymbolsNerdFont, WezTerm
-        // keeps it as its last fallback, and kitty has had it since 0.36.
-        // iTerm2, Terminal.app, Windows Terminal, Alacritty, Zed, and Rio
-        // (whose copy is off by default) need a Nerd Font the reader installs.
+        // These terminals ship a font with the Nerd Fonts v3 icons. Ghostty
+        // bundles SymbolsNerdFont, and Rex uses the Ghostty renderer with the
+        // same font. WezTerm keeps the font as its last fallback, and kitty has
+        // had it since 0.36. iTerm2, Terminal.app, Windows Terminal, Alacritty,
+        // Zed, and Rio need a Nerd Font that the reader installs. Rio has a copy
+        // of the font, but the copy is off by default.
         let program = env("TERM_PROGRAM").unwrap_or_default().to_lowercase();
         let term = env("TERM").unwrap_or_default();
         let bundles_icons = matches!(program.as_str(), "ghostty" | "wezterm" | "rex")

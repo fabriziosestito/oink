@@ -45,26 +45,28 @@ pub fn die_picture(face: u16, die: Die, size: u32) -> Vec<u8> {
     grey
 }
 
-/// The dice of one overlay page side by side, as one picture of grey bytes.
-///
-/// Each die is a `(width, height, grey, kept)` picture no larger than `cell`,
-/// centred in a square cell, with a quarter cell of paper between cells. A die
-/// that was not kept is faded to a third of its ink.
-pub fn dice_strip(dice: &[(u32, u32, Vec<u8>, bool)], cell: u32) -> (u32, u32, Vec<u8>) {
+pub struct RolledDie {
+    pub width: u32,
+    pub height: u32,
+    pub grey: Vec<u8>,
+    pub kept: bool,
+}
+
+pub fn dice_strip(dice: &[RolledDie], cell: u32) -> (u32, u32, Vec<u8>) {
     let gap = cell / 4;
     let count = u32::try_from(dice.len()).unwrap_or(u32::MAX).max(1);
     let width = cell * count + gap * (count - 1);
     let mut strip = vec![255u8; (width * cell) as usize];
-    for (slot, (die_width, die_height, grey, kept)) in (0u32..).zip(dice) {
-        let (die_width, die_height) = ((*die_width).min(cell), (*die_height).min(cell));
+    for (slot, die) in (0u32..).zip(dice) {
+        let (die_width, die_height) = (die.width.min(cell), die.height.min(cell));
         let left = slot * (cell + gap) + (cell - die_width) / 2;
         let top = (cell - die_height) / 2;
         for y in 0..die_height {
             for x in 0..die_width {
-                let Some(&value) = grey.get((y * die_width + x) as usize) else {
+                let Some(&value) = die.grey.get((y * die_width + x) as usize) else {
                     continue;
                 };
-                let value = if *kept {
+                let value = if die.kept {
                     value
                 } else {
                     255 - (255 - value) / 3
@@ -189,10 +191,13 @@ mod tests {
 
     #[test]
     fn a_strip_sets_dice_side_by_side_and_fades_a_dropped_one() {
-        let black = |size: u32| (size, size, vec![0u8; (size * size) as usize]);
-        let (w, h, a) = black(8);
-        let (_, _, b) = black(8);
-        let (width, height, strip) = dice_strip(&[(w, h, a, true), (w, h, b, false)], 8);
+        let black = |kept| RolledDie {
+            width: 8,
+            height: 8,
+            grey: vec![0u8; 64],
+            kept,
+        };
+        let (width, height, strip) = dice_strip(&[black(true), black(false)], 8);
         assert_eq!((width, height), (8 + 2 + 8, 8));
         assert_eq!(strip[0], 0, "a kept die keeps its ink");
         assert_eq!(strip[8], 255, "paper between the dice");

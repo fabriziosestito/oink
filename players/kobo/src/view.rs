@@ -218,11 +218,9 @@ impl App {
             .top_bar(&ability)
             .heading(&ability)
             .reading(false);
-        // Ten dice do not fit a Clara panel in one row, so the overlay pages
-        // the roll, DICE_PER_PAGE dice to a page, each page one picture.
-        let total_pages = self.dice_pictures.len().max(1);
+        let total_pages = self.dice_pages.len().max(1);
         let page = self.dice_page.min(total_pages - 1);
-        if let Some(picture) = self.dice_pictures.get(page) {
+        if let Some(picture) = self.dice_pages.get(page) {
             builder = builder.unframed_picture(*picture, DICE_MM);
         }
         if total_pages > 1 {
@@ -248,8 +246,6 @@ impl App {
                 .collect();
             builder = builder.text(format!("{} · total {}", faces.join(" + "), roll.total));
         }
-        // The outcome word is marked as on the reading page, so a roll reads
-        // the same in the overlay and in the prose.
         let lead = format!("{} against {}: ", check.score, check.target);
         let outcome = ability_outcome(&check.outcome);
         let result = Block::styled(&[
@@ -470,7 +466,6 @@ pub const IMAGE_MM: u16 = 50;
 /// the roll. Four dice fit the panel with the total and the Continue control.
 pub const DICE_PER_PAGE: usize = 4;
 
-/// The height of the dice picture on the overlay.
 const DICE_MM: u16 = 25;
 /// The tallest an item picture may be, in tenths of a millimetre.
 pub const ITEM_TENTHS_MM: i32 = 400;
@@ -492,34 +487,20 @@ pub fn picture_mm(metrics: DisplayMetrics, picture: &TilePicture) -> u16 {
 /// The same height in tenths of a millimetre, for the metrics.
 pub const IMAGE_TENTHS_MM: i32 = IMAGE_MM as i32 * 10;
 
-/// The smallest a scene picture shrinks to, in whole millimetres, before the
-/// scene is split into pages instead.
 pub const MIN_IMAGE_MM: u16 = 25;
-/// The heading level of a dialog speaker's name: a title over the speech,
-/// smaller than a screen heading.
 const SPEAKER_LEVEL: u8 = 3;
-/// How close, in pixels, the search for a split page's room gets before it
-/// stops.
-const ROOM_STEP: i32 = 8;
-/// How much smaller each try at a one-page scene draws the picture.
+const ROOM_TOLERANCE: i32 = 8;
 const IMAGE_STEP_MM: u16 = 5;
 
 /// One page of the reading screen: prose, choice rows, or both.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadingPage {
-    /// The height of the scene picture over this page, when it has one.
     pub picture_mm: Option<u16>,
-    /// The speaker of a dialog, named over the first page.
     pub speaker: Option<String>,
     pub blocks: Vec<Block>,
     pub rows: Vec<(String, String, String, RowLead)>,
 }
 
-/// The reading screen for one page: the sheet values, the picture, the
-/// prose, and the choices.
-///
-/// The pagination checks its pages with this same builder, so a page that is
-/// said to fit is the page the reader sees.
 pub fn reading_builder(
     app: &App,
     story: &Story,
@@ -537,7 +518,7 @@ pub fn reading_builder(
         // order, and every one of them stays reachable.
         builder = builder.top_bar_action("panels", "Panels");
     }
-    builder = stat_bar(builder, &story.header());
+    builder = stat_bar(builder, &story.sheet_values());
     if let (Some(mm), Some(picture)) = (page.picture_mm, app.picture()) {
         builder = builder.picture(*picture, mm);
     }
@@ -562,8 +543,6 @@ pub fn reading_builder(
     builder
 }
 
-/// The sheet values as a bar of columns, a label over each value, ruled off
-/// from the prose under it.
 fn stat_bar(builder: ScreenBuilder, values: &[oink_ui::content::BarValue]) -> ScreenBuilder {
     if values.is_empty() {
         return builder;
@@ -581,35 +560,32 @@ fn stat_bar(builder: ScreenBuilder, values: &[oink_ui::content::BarValue]) -> Sc
         .divider()
 }
 
-/// The pages of the current reading screen.
-///
-/// One function builds them, so the page count the app keeps and the page it
-/// draws can never disagree.
-///
-/// A scene stays on one page when it can: the picture shrinks, a step at a
-/// time down to [`MIN_IMAGE_MM`], before the choices are sent to a page of
-/// their own. Each try is the real screen, checked by the runtime's layout,
-/// because the pieces measured apart do not add up to the page drawn.
+pub struct ReadingCache {
+    key: u64,
+    pages: Vec<ReadingPage>,
+}
+
 pub fn reading_pages(app: &App, context: &Context, story: &Story) -> Vec<ReadingPage> {
     let key = reading_key(app, story);
-    if let Some((cached, pages)) = app.reading_cache.borrow().as_ref() {
-        if *cached == key {
-            return pages.clone();
+    if let Some(cache) = app.reading_cache.borrow().as_ref() {
+        if cache.key == key {
+            return cache.pages.clone();
         }
     }
     let pages = fit_reading_pages(app, context, story);
-    *app.reading_cache.borrow_mut() = Some((key, pages.clone()));
+    *app.reading_cache.borrow_mut() = Some(ReadingCache {
+        key,
+        pages: pages.clone(),
+    });
     pages
 }
 
-/// A key of everything the reading pages depend on: the scene's words and
-/// choices, the sheet values, the speaker, the picture, and the notice.
 fn reading_key(app: &App, story: &Story) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     format!("{:?}", story.blocks).hash(&mut hasher);
     story.choice_texts().hash(&mut hasher);
-    format!("{:?}", story.header()).hash(&mut hasher);
+    format!("{:?}", story.sheet_values()).hash(&mut hasher);
     story.speaker_name().hash(&mut hasher);
     story.scene.mode.hash(&mut hasher);
     story.scene.alt.hash(&mut hasher);
@@ -618,7 +594,6 @@ fn reading_key(app: &App, story: &Story) -> u64 {
     hasher.finish()
 }
 
-/// The reading pages, fitted to the panel. See [`reading_pages`].
 fn fit_reading_pages(app: &App, context: &Context, story: &Story) -> Vec<ReadingPage> {
     let metrics = context.metrics();
     let rows = choice_rows(&story.choice_texts());
@@ -661,8 +636,8 @@ fn fit_reading_pages(app: &App, context: &Context, story: &Story) -> Vec<Reading
         }
     }
     // The paginator measures a page shorter than the runtime draws it, so
-    // split pages leave paper unused. Give it more room, a search at a time,
-    // and keep the most room whose every page the runtime still fits.
+    // split pages leave paper unused. Search for the most extra room that still
+    // lets the runtime fit every page.
     let fits = |pages: &[ReadingPage]| {
         pages.iter().enumerate().all(|(index, page)| {
             reading_builder(app, story, page, (index, pages.len()))
@@ -674,7 +649,7 @@ fn fit_reading_pages(app: &App, context: &Context, story: &Story) -> Vec<Reading
     let split = |room: i32| split_pages(app, metrics, story, &blocks, &rows, full_mm, room);
     let mut best = split(0);
     let (mut fitting, mut failing) = (0, metrics.height / 3);
-    while failing - fitting > ROOM_STEP {
+    while failing - fitting > ROOM_TOLERANCE {
         let room = (fitting + failing) / 2;
         let pages = split(room);
         if fits(&pages) {
@@ -687,14 +662,9 @@ fn fit_reading_pages(app: &App, context: &Context, story: &Story) -> Vec<Reading
     best
 }
 
-/// The pages of a scene too long for one page.
-///
 /// The picture takes its room off the first page. The choices share the last
 /// prose page when they fit and take pages of their own when they do not,
 /// because the runtime stops drawing rows at the bottom of the panel.
-///
-/// `room` is height given back to every page, past what the paginator's own
-/// measure allows.
 fn split_pages(
     app: &App,
     metrics: DisplayMetrics,
@@ -706,11 +676,9 @@ fn split_pages(
 ) -> Vec<ReadingPage> {
     let bar = block_height(
         metrics,
-        &stat_bar(ScreenBuilder::new("measure"), &story.header()).build(),
+        &stat_bar(ScreenBuilder::new("measure"), &story.sheet_values()).build(),
     ) - room;
     let speaker = story.speaker_name().map(str::to_owned);
-    // The first page gives room to what stands over its prose: the picture
-    // and the speaker's name, measured together as they are drawn.
     let mut over = ScreenBuilder::new("measure");
     if let (Some(mm), Some(picture)) = (full_mm, app.picture()) {
         over = over.picture(*picture, mm);
@@ -745,8 +713,6 @@ fn split_pages(
             .filter_map(|index| rows.get(*index).cloned())
             .collect()
     };
-    // The choices fill a page of their own one row at a time, each try the
-    // real screen with its page controls, so a page never hides its last row.
     let fits = |indices: &[usize]| {
         let page = ReadingPage {
             rows: page_rows(indices),
