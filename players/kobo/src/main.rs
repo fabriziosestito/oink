@@ -7,6 +7,7 @@
 
 mod dice_art;
 mod dice_faces;
+mod map_art;
 mod pages;
 mod story;
 mod view;
@@ -142,6 +143,25 @@ impl Panel {
     }
 }
 
+/// The largest height from `low` to `high` that `fits`, by halving, or
+/// `None` when even `low` does not fit.
+fn tallest_fitting(mut low: u16, mut high: u16, fits: impl Fn(u16) -> bool) -> Option<u16> {
+    if !fits(low) {
+        return None;
+    }
+    while high > low + 1 {
+        let middle = (low + high) / 2;
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Some(low)
+}
+
+const MIN_MAP_MM: u16 = 20;
+
 /// Everything the application knows.
 pub struct App {
     pub view: View,
@@ -175,6 +195,13 @@ pub struct App {
     seed: Option<u64>,
     pub reading_cache: std::cell::RefCell<Option<view::ReadingCache>>,
     pub more_open: bool,
+    pub map_picture: Option<MapPicture>,
+}
+
+pub struct MapPicture {
+    pub key: story::MapView,
+    pub picture: TilePicture,
+    pub mm: u16,
 }
 
 impl Default for App {
@@ -201,6 +228,7 @@ impl Default for App {
             seed: None,
             reading_cache: std::cell::RefCell::new(None),
             more_open: false,
+            map_picture: None,
         }
     }
 }
@@ -479,6 +507,90 @@ impl App {
             context.drop_picture(picture.handle);
         }
         self.drop_dice_pages(context);
+        if let Some(map) = self.map_picture.take() {
+            context.drop_picture(map.picture.handle);
+        }
+    }
+
+    pub fn prepare_map(&mut self, context: &mut Context) {
+        let Some(story) = &self.story else { return };
+        let Some(map) = story.map_view() else { return };
+        if self
+            .map_picture
+            .as_ref()
+            .is_some_and(|cached| cached.key == map)
+        {
+            return;
+        }
+        if let Some(old) = self.map_picture.take() {
+            context.drop_picture(old.picture.handle);
+        }
+        let Some(bytes) = map.image.as_ref().and_then(|name| story.images.get(name)) else {
+            return;
+        };
+        let Ok(source) = kobo_image::decode(bytes) else {
+            return;
+        };
+        let metrics = context.metrics();
+        let ceiling = u32::try_from(metrics.content_width()).unwrap_or(1).max(1);
+        let tall_at = |mm: u16| {
+            u32::try_from(metrics.tenth_mm(i32::from(mm) * 10))
+                .unwrap_or(1)
+                .max(1)
+        };
+        let fits = |mm: u16| {
+            let tall = tall_at(mm);
+            let wide = source.width().saturating_mul(tall) / source.height().max(1);
+            let (wide, tall) = if wide > ceiling {
+                (
+                    ceiling,
+                    source.height().saturating_mul(ceiling) / source.width().max(1),
+                )
+            } else {
+                (wide, tall)
+            };
+            let stand_in = TilePicture::new(PictureHandle(0), wide.max(1), tall.max(1));
+            view::map_builder(&map, Some((stand_in, mm)))
+                .build()
+                .validate(&metrics)
+                .is_empty()
+        };
+        let screen_mm = u16::try_from(metrics.height * 254 / metrics.pixels_per_inch / 10)
+            .unwrap_or(MIN_MAP_MM);
+        let Some(low) = tallest_fitting(MIN_MAP_MM, screen_mm, fits) else {
+            return;
+        };
+        let Ok(fitted) =
+            source.prepare(ceiling, tall_at(low), kobo_image::FitMode::ContainEnlarging)
+        else {
+            return;
+        };
+        let (width, height) = (fitted.width(), fitted.height());
+        let mm =
+            u16::try_from((i64::from(height) * 254 / i64::from(metrics.pixels_per_inch) + 9) / 10)
+                .unwrap_or(low)
+                .min(low);
+        let mut grey = fitted.into_grey();
+        let marked: Vec<((u8, u8), usize)> = map
+            .numbered()
+            .filter_map(|(number, spot)| Some((spot.at?, number?)))
+            .collect();
+        map_art::mark_map(
+            &mut grey,
+            width,
+            height,
+            map.here.as_ref().and_then(|spot| spot.at),
+            &marked,
+        );
+        let handle = PictureHandle(self.next_picture);
+        self.next_picture = self.next_picture.saturating_add(1);
+        if let Some(picture) = context.put_picture(handle, width, height, grey) {
+            self.map_picture = Some(MapPicture {
+                key: map,
+                picture,
+                mm,
+            });
+        }
     }
 
     /// Leave the shown check, and close the overlay when none is left.

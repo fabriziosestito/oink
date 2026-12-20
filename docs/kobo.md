@@ -121,6 +121,11 @@ log, menu]` shows **Map**, and puts **Sheet** in the **⋯** menu.
 The values of the game's top bar show in a thin line under the title. The
 values of its bottom bar show in a thin line at the bottom of the screen.
 
+The map page shows the picture of the active map. A ringed dot marks where
+the character is. A numbered circle marks each spot the story marked, and the
+list under the map names each number. A map without a picture shows the list
+only. The map page hides the clock and the battery to give the map more room.
+
 Check results, inventory and sheet changes, and fight lines use a different
 style from the story text. A light grey wash marks three things: the outcome of
 a roll, a gain or a loss, and a fighter close to defeat. A symbol in front of

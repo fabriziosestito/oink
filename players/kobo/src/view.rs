@@ -11,7 +11,7 @@ use kobo_sdk::{
 };
 
 use crate::pages::{self, Block};
-use crate::story::Story;
+use crate::story::{MapView, Story};
 use crate::{App, Panel, View, DEMO_LABEL, SLOTS};
 
 impl App {
@@ -21,6 +21,9 @@ impl App {
             self.prepare_dice(context);
         }
         self.prepare_picture(context);
+        if matches!(self.view, View::Panel(Panel::Map)) {
+            self.prepare_map(context);
+        }
         let screen = self.screen(context);
         context.set_screen(screen);
     }
@@ -168,6 +171,16 @@ impl App {
         };
         if panel == Panel::Inventory {
             return self.inventory_screen(context, story);
+        }
+        if panel == Panel::Map {
+            if let Some(map) = story.map_view() {
+                let picture = self
+                    .map_picture
+                    .as_ref()
+                    .filter(|cached| cached.key == map)
+                    .map(|cached| (cached.picture, cached.mm));
+                return map_builder(&map, picture).build();
+            }
         }
         let blocks = panel_blocks(story, panel);
         let headings: Vec<String> = panel_headings(story, panel);
@@ -391,6 +404,39 @@ impl App {
         story.title.clone()
     }
 }
+
+pub fn map_builder(map: &MapView, picture: Option<(TilePicture, u16)>) -> ScreenBuilder {
+    let mut builder = ScreenBuilder::new("map")
+        .top_bar(Panel::Map.label())
+        .heading(&map.label)
+        // Cobalt's Screen::validate leaves out the status line that the
+        // runtime draws on every screen that is not a reading screen.
+        .reading(true)
+        .owns_back(true);
+    if let Some((picture, mm)) = picture {
+        builder = builder.unframed_picture(picture, mm);
+    }
+    let mark = kobo_sdk::TextPresentation {
+        strong: true,
+        ..kobo_sdk::TextPresentation::default()
+    };
+    let plain = kobo_sdk::TextPresentation::default();
+    if let Some(here) = &map.here {
+        let line = Block::styled(&[
+            (HERE_MARK, mark),
+            (&format!("You are here: {}", here.label), plain),
+        ]);
+        builder = builder.rich_text(&line.text, line.spans, Block::presentation());
+    }
+    for (number, spot) in map.numbered() {
+        let lead = number.map_or_else(|| "·  ".to_owned(), |number| format!("{number}  "));
+        let line = Block::styled(&[(&lead, mark), (&spot.label, plain)]);
+        builder = builder.rich_text(&line.text, line.spans, Block::presentation());
+    }
+    builder
+}
+
+const HERE_MARK: &str = "◉ ";
 
 /// The lines of a fixed page, as paginated blocks.
 pub fn panel_blocks(story: &Story, panel: Panel) -> Vec<Block> {
