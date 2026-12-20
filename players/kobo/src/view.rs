@@ -501,8 +501,6 @@ pub fn reading_builder(
     builder
 }
 
-/// Cobalt's top bar holds two controls. With more buttons than that, the
-/// first stays a word and the rest go under the bar's three dots.
 fn top_buttons(builder: ScreenBuilder, buttons: &[String], more_open: bool) -> ScreenBuilder {
     let named: Vec<(String, &str)> = buttons
         .iter()

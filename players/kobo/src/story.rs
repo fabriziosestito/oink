@@ -704,7 +704,10 @@ mod tests {
             "ui:\n  top_bar:\n    stats:\n      - { type: resource, name: health }\n  bottom_bar:\n    stats:\n      - { type: resource, name: focus }\n",
         );
         let labels = |values: Vec<content::BarValue>| {
-            values.into_iter().map(|value| value.label).collect::<Vec<_>>()
+            values
+                .into_iter()
+                .map(|value| value.label)
+                .collect::<Vec<_>>()
         };
         assert_eq!(labels(story.top_values()), vec!["Health"]);
         assert_eq!(labels(story.bottom_values()), vec!["Focus"]);
