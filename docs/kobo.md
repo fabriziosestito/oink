@@ -114,7 +114,10 @@ The sheet values show in a bar under the title, on every page of a scene.
 
 Check results, inventory and sheet changes, and fight lines are set apart from
 the prose. A light grey wash marks what changed: the outcome of a roll, a gain
-or a loss, and a fighter close to defeat.
+or a loss, and a fighter close to defeat. A symbol in front of each line says
+what it is: a die for a check, crossed swords for a fight, and a box, a star, a
+spark, a half circle, or an arrow for an item, a perk, an ability, a condition,
+or a resource.
 
 Pictures and portraits show above the prose. A picture gets smaller when that
 keeps a scene and its choices on one page. In a dialog, the speaker's name shows

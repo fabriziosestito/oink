@@ -634,6 +634,7 @@ impl KoboApp for App {
         // before either is known.
         context.shelf().list();
         context.store().load(AUTO);
+        story::load_mark_font();
         self.show(context);
     }
 

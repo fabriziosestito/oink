@@ -22,10 +22,23 @@ pub enum NoticeKind {
     Note,
 }
 
+/// What a notice is about, so a player can mark it with its own symbol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeSubject {
+    Item,
+    Perk,
+    Ability,
+    Condition,
+    Resource,
+    /// An internal rules detail: an environment, a tag, or a raw change.
+    Rules,
+}
+
 /// One line about a state change, with display names in place of ids.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReaderNotice {
     pub kind: NoticeKind,
+    pub subject: NoticeSubject,
     pub text: String,
 }
 
@@ -35,37 +48,45 @@ pub struct ReaderNotice {
 /// The wording is short and neutral. The engine only knows that the sheet
 /// changed, so a notice never says how the change happened.
 pub fn notice(change: &StateChange, rulebook: &Rulebook) -> Option<ReaderNotice> {
-    let (kind, text) = match change {
+    let (kind, subject, text) = match change {
         StateChange::ItemAdded(id) => (
             NoticeKind::Gain,
+            NoticeSubject::Item,
             format!("Added to inventory: {}", item(rulebook, id)),
         ),
         StateChange::ItemRemoved(id) => (
             NoticeKind::Loss,
+            NoticeSubject::Item,
             format!("Removed from inventory: {}", item(rulebook, id)),
         ),
         StateChange::PerkAdded(id) => (
             NoticeKind::Gain,
+            NoticeSubject::Perk,
             format!("Perk gained: {}", perk(rulebook, id)),
         ),
         StateChange::PerkRemoved(id) => (
             NoticeKind::Loss,
+            NoticeSubject::Perk,
             format!("Perk lost: {}", perk(rulebook, id)),
         ),
         StateChange::AbilityGranted(id) => (
             NoticeKind::Gain,
+            NoticeSubject::Ability,
             format!("Ability gained: {}", ability(rulebook, id)),
         ),
         StateChange::ConditionAdded(id) => (
             NoticeKind::Condition,
+            NoticeSubject::Condition,
             format!("Condition added: {}", condition(rulebook, id)),
         ),
         StateChange::ConditionRefreshed(id) => (
             NoticeKind::Condition,
+            NoticeSubject::Condition,
             format!("Condition refreshed: {}", condition(rulebook, id)),
         ),
         StateChange::ConditionRemoved(id) => (
             NoticeKind::Condition,
+            NoticeSubject::Condition,
             format!("Condition removed: {}", condition(rulebook, id)),
         ),
         StateChange::ResourceChanged { id, from, to } => (
@@ -74,6 +95,7 @@ pub fn notice(change: &StateChange, rulebook: &Rulebook) -> Option<ReaderNotice>
             } else {
                 NoticeKind::Loss
             },
+            NoticeSubject::Resource,
             format!("{}: {from} → {to}", resource(rulebook, id)),
         ),
         // Environments and tags are internal rules details. The story prose
@@ -84,7 +106,11 @@ pub fn notice(change: &StateChange, rulebook: &Rulebook) -> Option<ReaderNotice>
         | StateChange::TagAdded(_)
         | StateChange::TagRemoved(_) => return None,
     };
-    Some(ReaderNotice { kind, text })
+    Some(ReaderNotice {
+        kind,
+        subject,
+        text,
+    })
 }
 
 /// The diagnostic line for an internal change, shown in debug mode only.
@@ -111,7 +137,11 @@ pub fn diagnostic(change: &StateChange, rulebook: &Rulebook) -> ReaderNotice {
         ),
         other => (NoticeKind::Note, other.to_string()),
     };
-    ReaderNotice { kind, text }
+    ReaderNotice {
+        kind,
+        subject: NoticeSubject::Rules,
+        text,
+    }
 }
 
 /// The compact line a reader sees for a passive check:
