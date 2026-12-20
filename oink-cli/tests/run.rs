@@ -194,6 +194,7 @@ fn the_demo_images_load() {
         "art/keeper.png",
         "art/keeper-calm.png",
         "art/lantern.png",
+        "art/map.png",
         "art/pass.png",
         "art/ravine.png",
         "art/rope.png",
@@ -217,6 +218,7 @@ fn the_demo_config_matches_the_ui_schema() {
         .expect("the ui block names known rulebook ids");
     assert!(ui.characters.contains_key("keeper"));
     assert_eq!(ui.maps["ravine"].label, "The Ravine");
+    assert_eq!(ui.maps["ravine"].image.as_deref(), Some("art/map.png"));
     assert!(
         ui.bottom_bar.buttons.is_empty(),
         "the demo keeps its fixed-page buttons on the top bar"
@@ -226,6 +228,49 @@ fn the_demo_config_matches_the_ui_schema() {
         .map(|name| name.to_string())
         .collect();
     assert_eq!(ui.top_bar.buttons, all_buttons);
+}
+
+#[test]
+fn the_demo_marks_the_ravine_map() {
+    let example = example();
+    let config = std::fs::read_to_string(example.join("config.yaml")).unwrap();
+    let spots = oink_ui::UiConfig::from_config(&config)
+        .expect("the ui block parses")
+        .maps
+        .remove("ravine")
+        .expect("the demo has the ravine map")
+        .spots;
+    let bundle = oink_bundle::Bundle::open(&example).expect("the demo opens");
+    let mut engine = oink_bundle::load(&bundle, Some(7)).expect("the demo loads");
+    let marks = |engine: &oink_core::Engine| {
+        let marks = engine.map_marks().clone();
+        for id in marks.at.iter().chain(&marks.marked) {
+            assert!(spots.contains_key(id), "`{id}` is not a ravine spot");
+        }
+        (marks.at, marks.marked.into_iter().collect::<Vec<_>>())
+    };
+
+    engine.start().unwrap();
+    engine.choose(0).unwrap();
+    assert_eq!(
+        marks(&engine),
+        (None, Vec::new()),
+        "the pack scene is off the map"
+    );
+
+    engine.choose(0).unwrap();
+    assert_eq!(
+        marks(&engine),
+        (Some("cairn".to_string()), vec!["shrine".to_string()]),
+        "the ravine opens at the cairn with the shrine as the goal"
+    );
+
+    engine.choose(0).unwrap();
+    assert_eq!(
+        marks(&engine),
+        (Some("shrine".to_string()), vec!["eyrie".to_string()]),
+        "the keeper points on to the eyrie"
+    );
 }
 
 #[test]

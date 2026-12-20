@@ -367,6 +367,24 @@ pub(crate) fn bind_external_functions(
 
     {
         let state = Rc::clone(state);
+        bind(story, "mark_spot", false, move |_name, args| {
+            let id = arg_string(args, 0);
+            state.borrow_mut().map_marks.marked.insert(id);
+            void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "unmark_spot", false, move |_name, args| {
+            let id = arg_string(args, 0);
+            state.borrow_mut().map_marks.marked.remove(&id);
+            void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
         bind(story, "has_perk", true, move |_name, args| {
             let guard = state.borrow();
             bool_result(guard.character.has_perk(&arg_string(args, 0)))

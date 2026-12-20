@@ -49,6 +49,10 @@ ui:
   maps:
     ravine:
       label: The Ravine
+      image: art/map.png
+      spots:
+        cairn: { label: Warning cairn, x: 54, y: 71 }
+        shrine: { label: The shrine, x: 68, y: 32 }
 ```
 
 ## The bars
@@ -110,9 +114,22 @@ back to the raw id as the display name.
 ## Maps
 
 `maps` names the map pages. The key is the id from the `# map: <id>` tag.
+Each entry has a `label` and two optional fields.
+
 `label` is the display name. It is required. The map page draws the label
 and the locations that the current scene offers. An id that is not in the
 block falls back to the raw id as the label.
+
+`image` is the path of the map picture, relative to the bundle directory.
+
+`spots` names the places on the map. The key is the spot id that the story
+uses in the `# at: <spot>` tag and in `mark_spot`. See the
+[map marks](ink-api.md#map-marks). Each spot has three required fields.
+`label` is the display name of the spot. `x` and `y` place the spot on the
+picture. They are whole percentages of the picture width and height, from 0
+to 100. The point `x: 0, y: 0` is the top left corner, and `x: 100, y: 100`
+is the bottom right corner. A spot id that is not in the block falls back to
+the raw id as the label.
 
 ## Fixed pages and modes
 
@@ -144,7 +161,8 @@ set them:
 ## Defaults
 
 A stat needs a `type`, a character needs a `name`, and a map needs a
-`label`. Every other field is optional. A missing field keeps its default.
+`label`. A spot needs a `label`, an `x`, and a `y`. Every other field is
+optional. A missing field keeps its default.
 A missing or empty block keeps every default. An unknown field in the block
 is an error. A misspelled field name is an unknown field, so it stops the
 player.
@@ -162,6 +180,8 @@ The player stops with an error when the block has any of these problems:
 - A bar with an unknown or repeated button.
 - A character without a `name`.
 - A map without a `label`.
+- A spot without a `label`, an `x`, or a `y`.
+- A spot `x` or `y` that is not a whole number from 0 to 100.
 - An unknown mood style.
 
 ## Demo

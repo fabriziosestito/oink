@@ -161,6 +161,7 @@ value does not overwrite a previous value.
 | `portrait: <id>` | Overrides the portrait of a dialog scene. Without the tag, the scene shows the portrait of the speaker. |
 | `side: <left\|right>` | Places the dialog portrait column on one side of the prose. The default is `left`. |
 | `map: <id>` | Sets the active map of the fixed map page. The player resolves the ID against `ui.maps`. |
+| `at: <spot>` | Places the character at a spot of the active map. The spot stays until another scene sets one. The player resolves the ID against the `spots` of the map. |
 | `image: <path>` | Shows the picture of an `image`-layout scene. The path is relative to the bundle directory. |
 | `alt: <text>` | Names the scene picture. A player that cannot draw the picture shows the text in its place. |
 | `dice: <id>` | Selects how the player shows the active checks of the scene. `overlay` draws the dice overlay and no check line. Without the tag, an active check draws no line by default. `oink run --debug` reveals the calculations. Passive checks keep their compact line in both cases. |
@@ -180,7 +181,9 @@ The four layouts differ in what they draw:
 
 The map is not a layout. The `map` tag sets the active map that the fixed map
 page shows. See [UI configuration](ui.md#fixed-pages-and-modes). The map page
-lists the locations the current scene offers.
+lists the locations the current scene offers. The `at` tag and the
+[map marks](#map-marks) functions tell the map page where the character is
+and which spots to mark.
 
 The player resolves character and map IDs against the `ui.characters` and
 `ui.maps` blocks of `config.yaml`. See the
@@ -218,6 +221,42 @@ page in every case. `oink run --debug` brings the check calculations back.
 The full-screen player shows them on hover, and the transcript shows them
 inline. See the [checks reference](checks.md) for the compact line and the
 dice overlay.
+
+## Map marks
+
+The story marks the spots of the maps. The `# at: <spot>` scene tag places
+the character, and these functions mark the spots of a goal.
+
+| Function | Return value | Behavior |
+| --- | --- | --- |
+| `mark_spot(id)` | void | Marks a spot. A repeated mark does nothing |
+| `unmark_spot(id)` | void | Removes the mark of a spot. An unmarked ID does nothing |
+
+Spot IDs are strings. The engine does not read the `ui` block, so it keeps
+any ID. The player resolves the IDs against the `spots` of the map, and an
+unknown ID falls back to the raw ID. The engine keeps the spot and the marks
+in the save, so the marks are the same in every player.
+
+```ink
+EXTERNAL mark_spot(id)
+EXTERNAL unmark_spot(id)
+-> camp
+
+=== camp ===
+# map: ravine
+# at: cairn
+~ mark_spot("shrine")
+The keeper waits at the shrine.
++ [Climb]
+    -> shrine
+
+=== shrine ===
+# at: shrine
+~ unmark_spot("shrine")
+The shrine is cold.
++ [Rest]
+    -> END
+```
 
 ## Character values and resources
 
@@ -483,8 +522,8 @@ mode removes the markers. The engine passes the text through unchanged.
 ## Execution and errors
 
 Queries without side effects can run during bladeink's lookahead, its evaluation
-of upcoming content. Dice rolls, mutations, `end_scene()`, and recorded passive
-checks are bound as not lookahead-safe.
+of upcoming content. Dice rolls, mutations, `end_scene()`, recorded passive
+checks, and the map marks are bound as not lookahead-safe.
 
 An external-function error becomes `EngineError::Story`. The host decides how
 to display it. These functions do not provide a transaction over an entire

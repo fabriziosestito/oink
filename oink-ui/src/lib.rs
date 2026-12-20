@@ -25,8 +25,8 @@ pub mod render;
 pub mod theme;
 
 pub use config::{
-    BarConfig, CharacterConfig, MapConfig, MoodConfig, Stat, StatKind, TextStyle, UiConfig,
-    UiConfigError,
+    BarConfig, CharacterConfig, MapConfig, MoodConfig, SpotConfig, Stat, StatKind, TextStyle,
+    UiConfig, UiConfigError,
 };
 pub use content::{
     BarValue, Header, Line, Log, Pager, Panel, Scene, SheetGroup, Span, Tone, View, ITEMS_PER_PAGE,

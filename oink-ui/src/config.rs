@@ -2,7 +2,7 @@
 //!
 //! The block controls presentation only. The engine never reads it. It sets
 //! the two fixed bars (top and bottom), the characters a dialog scene can
-//! speak with, and the labels of the fixed map page. The page layouts
+//! speak with, and the maps of the fixed map page. The page layouts
 //! (`prose`, `dialog`, `image`) come from the story's `# mode:` tag, not from
 //! this block. Every field has a default, so a bundle without the block keeps
 //! the player defaults. Unknown fields in the block are rejected.
@@ -166,6 +166,23 @@ pub enum TextStyle {
 pub struct MapConfig {
     /// The display name of the map, drawn on the map page.
     pub label: String,
+    /// The map picture, relative to the bundle directory.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// The places on the map, keyed by the id the story uses in the
+    /// `# at: <id>` tag and in `mark_spot`.
+    #[serde(default)]
+    pub spots: BTreeMap<String, SpotConfig>,
+}
+
+/// One place on a map picture. `x` and `y` are percentages of the picture
+/// width and height, from the top left, 0 to 100.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpotConfig {
+    pub label: String,
+    pub x: u8,
+    pub y: u8,
 }
 
 /// The `config.yaml` document, without the fields the engine owns.
@@ -265,6 +282,20 @@ impl UiConfig {
     }
 
     fn validate_structure(&self) -> Result<(), UiConfigError> {
+        for (map, config) in &self.maps {
+            for (spot, position) in &config.spots {
+                for (axis, value) in [("x", position.x), ("y", position.y)] {
+                    if value > 100 {
+                        return Err(UiConfigError::SpotOutOfRange {
+                            map: map.clone(),
+                            spot: spot.clone(),
+                            axis,
+                            value,
+                        });
+                    }
+                }
+            }
+        }
         for bar in [&self.top_bar, &self.bottom_bar] {
             self.check_buttons(&bar.buttons)?;
             for stat in &bar.stats {
@@ -307,6 +338,13 @@ pub enum UiConfigError {
     StatNameRequired(&'static str),
     /// A level or conditions stat with a name.
     StatNameForbidden(&'static str),
+    /// A map spot with `x` or `y` over 100.
+    SpotOutOfRange {
+        map: String,
+        spot: String,
+        axis: &'static str,
+        value: u8,
+    },
 }
 
 impl fmt::Display for UiConfigError {
@@ -332,6 +370,15 @@ impl fmt::Display for UiConfigError {
             Self::StatNameForbidden(kind) => {
                 write!(f, "{CONFIG_FILE} `ui` stat `{kind}` takes no name")
             }
+            Self::SpotOutOfRange {
+                map,
+                spot,
+                axis,
+                value,
+            } => write!(
+                f,
+                "{CONFIG_FILE} `ui` map `{map}` spot `{spot}` has {axis} {value}, over 100"
+            ),
         }
     }
 }
@@ -401,6 +448,10 @@ ui:
   maps:
     ravine:
       label: The Ravine
+      image: art/map.png
+      spots:
+        cairn: { label: Warning cairn, x: 54, y: 71 }
+        eyrie: { label: The eyrie, x: 0, y: 100 }
 "#;
         let config = UiConfig::from_config(yaml).expect("config parses");
         assert_eq!(config.top_bar.stats.len(), 2);
@@ -427,7 +478,18 @@ ui:
         assert_eq!(keeper.moods["angry"].style, Some(TextStyle::Bold));
         assert_eq!(config.characters["oka"].name, "Oka");
         assert!(config.characters["oka"].moods.is_empty());
-        assert_eq!(config.maps["ravine"].label, "The Ravine");
+        let ravine = &config.maps["ravine"];
+        assert_eq!(ravine.label, "The Ravine");
+        assert_eq!(ravine.image.as_deref(), Some("art/map.png"));
+        assert_eq!(
+            ravine.spots["cairn"],
+            SpotConfig {
+                label: "Warning cairn".to_string(),
+                x: 54,
+                y: 71
+            }
+        );
+        assert_eq!((ravine.spots["eyrie"].x, ravine.spots["eyrie"].y), (0, 100));
         config.validate(&rulebook()).expect("references resolve");
     }
 
@@ -488,6 +550,7 @@ ui:
             "ui:\n  characters:\n    keeper:\n      nope: 1\n",
             "ui:\n  characters:\n    keeper:\n      name: K\n      moods:\n        calm:\n          nope: 1\n",
             "ui:\n  maps:\n    ravine:\n      nope: 1\n",
+            "ui:\n  maps:\n    ravine:\n      label: R\n      spots:\n        cairn: { label: C, x: 1, y: 1, nope: 1 }\n",
             "ui:\n  top_bar:\n    stats:\n      - { type: level, nope: 1 }\n",
         ] {
             let error = UiConfig::from_config(yaml).unwrap_err();
@@ -511,6 +574,49 @@ ui:
 
         let error = UiConfig::from_config("ui:\n  maps:\n    ravine: {}\n").unwrap_err();
         assert!(error.to_string().contains("label"), "{error}");
+    }
+
+    #[test]
+    fn a_map_without_image_or_spots_has_none() {
+        let config =
+            UiConfig::from_config("ui:\n  maps:\n    ravine:\n      label: R\n").expect("parses");
+        assert_eq!(config.maps["ravine"].image, None);
+        assert!(config.maps["ravine"].spots.is_empty());
+    }
+
+    #[test]
+    fn a_spot_needs_a_label_and_a_position() {
+        for spot in ["{ x: 1, y: 1 }", "{ label: C, y: 1 }", "{ label: C, x: 1 }"] {
+            let yaml = format!(
+                "ui:\n  maps:\n    ravine:\n      label: R\n      spots:\n        cairn: {spot}\n"
+            );
+            let error = UiConfig::from_config(&yaml).unwrap_err();
+            assert!(error.to_string().contains("missing field"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_spot_position_over_100_is_rejected() {
+        for (spot, want) in [
+            ("{ label: C, x: 101, y: 5 }", "x"),
+            ("{ label: C, x: 5, y: 150 }", "y"),
+        ] {
+            let yaml = format!(
+                "ui:\n  maps:\n    ravine:\n      label: R\n      spots:\n        cairn: {spot}\n"
+            );
+            let error = UiConfig::from_config(&yaml).unwrap_err();
+            assert!(
+                matches!(&error, UiConfigError::SpotOutOfRange { map, spot, axis, .. }
+                    if map == "ravine" && spot == "cairn" && *axis == want),
+                "{error}"
+            );
+        }
+
+        let yaml = "ui:\n  maps:\n    ravine:\n      label: R\n      spots:\n        cairn: { label: C, x: -1, y: 5 }\n";
+        assert!(
+            UiConfig::from_config(yaml).is_err(),
+            "a negative position fails"
+        );
     }
 
     #[test]
