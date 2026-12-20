@@ -150,8 +150,8 @@ The player saves automatically when you leave the application or the reader goes
 to sleep. When you open oink again, it returns to the same game and scene.
 
 To save by hand, tap **Save**, or open the **⋯** menu and tap **Save**. Then
-choose one of the three slots. The slots are shared by all games. If you load a slot from another
-game, that game opens.
+choose one of the three slots. All games share the slots. If you load a slot
+from another game, that game opens.
 
 If you replace a game with a version that has a different story or rulebook, its
 old saves stop working. The player refuses them.
