@@ -93,7 +93,6 @@ pub enum View {
     Reading,
     Panel(Panel),
     /// The list of fixed pages.
-    Panels,
     Menu,
     /// One item of the inventory, with its picture.
     Item(String),
@@ -175,6 +174,7 @@ pub struct App {
     retry: Option<String>,
     seed: Option<u64>,
     pub reading_cache: std::cell::RefCell<Option<view::ReadingCache>>,
+    pub more_open: bool,
 }
 
 impl Default for App {
@@ -200,6 +200,7 @@ impl Default for App {
             retry: None,
             seed: None,
             reading_cache: std::cell::RefCell::new(None),
+            more_open: false,
         }
     }
 }
@@ -558,13 +559,9 @@ impl App {
                 self.view = View::Panel(Panel::Inventory);
                 self.show(context);
             }
-            View::Panel(_) | View::Panels | View::Menu => {
+            View::Panel(_) | View::Menu => {
                 self.notice = None;
-                self.view = if matches!(self.view, View::Panels) {
-                    View::Reading
-                } else {
-                    View::Panels
-                };
+                self.view = View::Reading;
                 self.show(context);
             }
             View::Loading => {
@@ -647,6 +644,16 @@ impl KoboApp for App {
     }
 
     fn on_action(&mut self, context: &mut Context, action: ActionId) {
+        let more_was_open = std::mem::take(&mut self.more_open);
+        if action == action_id("more") {
+            self.more_open = !more_was_open;
+            self.show(context);
+            return;
+        }
+        if action == ActionId::BACK && more_was_open {
+            self.show(context);
+            return;
+        }
         if action == ActionId::BACK {
             self.back(context);
             return;
@@ -737,11 +744,6 @@ impl KoboApp for App {
         {
             let id = id.clone();
             self.open_item(context, &id);
-            return;
-        }
-        if action == action_id("panels") {
-            self.view = View::Panels;
-            self.show(context);
             return;
         }
         if action == action_id("menu") {

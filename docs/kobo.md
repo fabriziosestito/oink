@@ -106,11 +106,14 @@ why.
   scene.
 - Use the page arrows on the screen, or the page-turn buttons, to move through a
   long scene, choice list, or inventory.
-- Tap **Panels** to open the character sheet, the map, the inventory, the log, and
-  the save slots. Tap an item in the inventory to see its details.
-- Tap **Back** to leave a panel, then the story, then the application.
+- The buttons at the top right open the character sheet, the map, the
+  inventory, the log, and the save slots. The top bar has room for two. If a
+  game has more, the first shows as a word and the rest are in the **⋯** menu.
+  Tap an item in the inventory to see its details.
+- Tap **Back** to leave a page, then the story, then the application.
 
-The sheet values show in a bar under the title, on every page of a scene.
+The values of the game's top bar show in a thin line under the title. The
+values of its bottom bar show in a thin line at the bottom of the screen.
 
 Check results, inventory and sheet changes, and fight lines use a different
 style from the story text. A light grey wash marks three things: the outcome of
@@ -140,8 +143,8 @@ player cannot pick an item or a spell yet.
 The player saves automatically when you leave the application or the reader goes
 to sleep. When you open oink again, it returns to the same game and scene.
 
-To save by hand, tap **Panels**, then **Save and load**, and choose one of the
-three slots. The slots are shared by all games. If you load a slot from another
+To save by hand, tap **Save**, or open the **⋯** menu and tap **Save**. Then
+choose one of the three slots. The slots are shared by all games. If you load a slot from another
 game, that game opens.
 
 If you replace a game with a version that has a different story or rulebook, its

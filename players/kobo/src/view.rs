@@ -7,8 +7,7 @@
 //! the same panels the terminal player shows.
 
 use kobo_sdk::{
-    BandAlign, Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, SlotWidth,
-    TilePicture,
+    Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, TilePicture,
 };
 
 use crate::pages::{self, Block};
@@ -32,7 +31,6 @@ impl App {
             View::Loading => self.loading_screen(),
             View::Reading => self.reading_screen(context),
             View::Panel(panel) => self.panel_screen(context, panel),
-            View::Panels => self.panels_screen(),
             View::Menu => self.menu_screen(context),
             View::Item(_) => self.item_screen(context),
             View::Dice => self.dice_screen(context),
@@ -347,41 +345,6 @@ impl App {
     }
 
     /// The list of fixed pages, in the order the `ui` block names them.
-    fn panels_screen(&self) -> Screen {
-        let Some(story) = &self.story else {
-            return ScreenBuilder::new("empty")
-                .top_bar("Panels")
-                .empty_state("No bundle is open.")
-                .build();
-        };
-        let mut rows: Vec<(String, String, String, RowLead)> = story
-            .buttons()
-            .iter()
-            .filter_map(|name| panel_action(name))
-            .enumerate()
-            .map(|(index, panel)| {
-                (
-                    format!("panel.{}", panel.button()),
-                    panel.label().to_owned(),
-                    panel_hint(panel).to_owned(),
-                    RowLead::Number(u16::try_from(index + 1).unwrap_or(1)),
-                )
-            })
-            .collect();
-        rows.push((
-            "menu".to_owned(),
-            "Save and load".to_owned(),
-            format!("{SLOTS} save slots."),
-            RowLead::Number(u16::try_from(rows.len() + 1).unwrap_or(1)),
-        ));
-        ScreenBuilder::new("panels")
-            .top_bar("Panels")
-            .heading("Panels")
-            .rows(rows)
-            .owns_back(true)
-            .build()
-    }
-
     fn menu_screen(&self, context: &Context) -> Screen {
         let mut rows: Vec<(String, String, String, RowLead)> = Vec::new();
         for slot in 1..=SLOTS {
@@ -511,14 +474,8 @@ pub fn reading_builder(
         .top_bar(app.title_line(story))
         .reading(true)
         .owns_back(true);
-    if !story.buttons().is_empty() {
-        // A bar of five destinations does not fit a Clara panel: the
-        // runtime keeps three and reports the rest as truncated. One
-        // action opens the fixed pages instead, in their configured
-        // order, and every one of them stays reachable.
-        builder = builder.top_bar_action("panels", "Panels");
-    }
-    builder = stat_bar(builder, &story.sheet_values());
+    builder = top_buttons(builder, &story.buttons(), app.more_open);
+    builder = value_line(builder, &story.top_values());
     if let (Some(mm), Some(picture)) = (page.picture_mm, app.picture()) {
         builder = builder.picture(*picture, mm);
     }
@@ -531,6 +488,7 @@ pub fn reading_builder(
     if !page.rows.is_empty() {
         builder = builder.rows(page.rows.clone());
     }
+    builder = bottom_line(builder.fill(), &story.bottom_values());
     if count > 1 {
         builder = builder.page_turns("page-back", "page-next").page_position(
             u16::try_from(index + 1).unwrap_or(u16::MAX),
@@ -543,21 +501,52 @@ pub fn reading_builder(
     builder
 }
 
-fn stat_bar(builder: ScreenBuilder, values: &[oink_ui::content::BarValue]) -> ScreenBuilder {
+/// Cobalt's top bar holds two controls. With more buttons than that, the
+/// first stays a word and the rest go under the bar's three dots.
+fn top_buttons(builder: ScreenBuilder, buttons: &[String], more_open: bool) -> ScreenBuilder {
+    let named: Vec<(String, &str)> = buttons
+        .iter()
+        .filter_map(|name| match panel_action(name) {
+            Some(panel) => Some((format!("panel.{}", panel.button()), panel.label())),
+            None if name == "menu" => Some(("menu".to_owned(), "Save")),
+            None => None,
+        })
+        .collect();
+    if named.len() <= kobo_ui::MAX_BAR_ACTIONS {
+        return named.iter().rev().fold(builder, |builder, (name, label)| {
+            builder.top_bar_action(name, *label)
+        });
+    }
+    let (first, rest) = named.split_at(1);
+    builder
+        .top_bar_overflow(
+            "more",
+            more_open,
+            rest.iter().map(|(name, label)| (name.clone(), *label)),
+        )
+        .top_bar_action(&first[0].0, first[0].1)
+}
+
+fn joined(values: &[oink_ui::content::BarValue]) -> String {
+    values
+        .iter()
+        .map(|value| format!("{} {}", value.label, value.value))
+        .collect::<Vec<_>>()
+        .join("  ·  ")
+}
+
+fn value_line(builder: ScreenBuilder, values: &[oink_ui::content::BarValue]) -> ScreenBuilder {
     if values.is_empty() {
         return builder;
     }
-    builder
-        .band(
-            BandAlign::Top,
-            values.iter().map(|value| {
-                (SlotWidth::Fill, move |slot: ScreenBuilder| {
-                    slot.secondary(value.label.clone())
-                        .text(value.value.clone())
-                })
-            }),
-        )
-        .divider()
+    builder.secondary(joined(values)).divider()
+}
+
+fn bottom_line(builder: ScreenBuilder, values: &[oink_ui::content::BarValue]) -> ScreenBuilder {
+    if values.is_empty() {
+        return builder;
+    }
+    builder.divider().secondary(joined(values))
 }
 
 pub struct ReadingCache {
@@ -585,7 +574,8 @@ fn reading_key(app: &App, story: &Story) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     format!("{:?}", story.blocks).hash(&mut hasher);
     story.choice_texts().hash(&mut hasher);
-    format!("{:?}", story.sheet_values()).hash(&mut hasher);
+    format!("{:?}", story.top_values()).hash(&mut hasher);
+    format!("{:?}", story.bottom_values()).hash(&mut hasher);
     story.speaker_name().hash(&mut hasher);
     story.scene.mode.hash(&mut hasher);
     story.scene.alt.hash(&mut hasher);
@@ -676,7 +666,11 @@ fn split_pages(
 ) -> Vec<ReadingPage> {
     let bar = block_height(
         metrics,
-        &stat_bar(ScreenBuilder::new("measure"), &story.sheet_values()).build(),
+        &bottom_line(
+            value_line(ScreenBuilder::new("measure"), &story.top_values()),
+            &story.bottom_values(),
+        )
+        .build(),
     ) - room;
     let speaker = story.speaker_name().map(str::to_owned);
     let mut over = ScreenBuilder::new("measure");
@@ -767,16 +761,37 @@ fn split_pages(
     if out.is_empty() {
         out.push(ReadingPage::default());
     }
+    let mut out = with_picture(out);
+    let page_fits = |page: &ReadingPage| {
+        reading_builder(app, story, page, (1, 2))
+            .build()
+            .validate(&metrics)
+            .is_empty()
+    };
+    let mut next = 0;
     if let Some(last) = out.last_mut() {
-        last.rows = first_rows;
+        while let Some(row) = rows.get(next) {
+            last.rows.push(row.clone());
+            if !page_fits(last) {
+                last.rows.pop();
+                break;
+            }
+            next += 1;
+        }
     }
-    for indices in choice_pages.iter().skip(1) {
-        out.push(ReadingPage {
-            rows: page_rows(indices),
-            ..ReadingPage::default()
-        });
+    let mut current = ReadingPage::default();
+    for row in &rows[next..] {
+        current.rows.push(row.clone());
+        if current.rows.len() > 1 && !page_fits(&current) {
+            current.rows.pop();
+            out.push(std::mem::take(&mut current));
+            current.rows.push(row.clone());
+        }
     }
-    with_picture(out)
+    if !current.rows.is_empty() {
+        out.push(current);
+    }
+    out
 }
 
 /// The ending pages.
@@ -856,16 +871,6 @@ pub fn ability_label(id: &str) -> String {
 /// An outcome id as words.
 pub fn ability_outcome(id: &str) -> String {
     id.replace('_', " ")
-}
-
-/// What a fixed page shows, in one line.
-fn panel_hint(panel: Panel) -> &'static str {
-    match panel {
-        Panel::Sheet => "Characteristics, abilities, perks, conditions, spells.",
-        Panel::Map => "The active map.",
-        Panel::Inventory => "The items carried.",
-        Panel::Log => "What the story changed, newest first.",
-    }
 }
 
 /// The height a block of its own takes on the page.
