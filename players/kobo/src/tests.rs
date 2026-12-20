@@ -385,6 +385,26 @@ fn the_autosave_holds_its_bundle() {
 }
 
 #[test]
+fn the_more_menu_opens_a_fixed_page_and_back_returns_to_the_story() {
+    let mut harness = Harness::new();
+    harness.open_demo();
+    harness.action("more");
+    assert!(harness.runner.app().more_open, "the dots open the menu");
+    harness.action("panel.inventory");
+    assert!(!harness.runner.app().more_open, "a pick closes the menu");
+    assert!(
+        matches!(
+            harness.runner.app().view,
+            crate::View::Panel(crate::Panel::Inventory)
+        ),
+        "the pick opens its page"
+    );
+    let commands = harness.runner.action(ActionId::BACK);
+    harness.absorb(commands);
+    assert!(matches!(harness.runner.app().view, crate::View::Reading));
+}
+
+#[test]
 fn back_walks_from_panel_to_story_to_library() {
     let mut harness = Harness::new();
     harness.open_demo();

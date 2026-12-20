@@ -136,14 +136,20 @@ impl Story {
         Ok(())
     }
 
-    pub fn sheet_values(&self) -> Vec<content::BarValue> {
+    pub fn top_values(&self) -> Vec<content::BarValue> {
+        self.bar_values(&self.ui.top_bar)
+    }
+
+    pub fn bottom_values(&self) -> Vec<content::BarValue> {
+        self.bar_values(&self.ui.bottom_bar)
+    }
+
+    fn bar_values(&self, bar: &oink_ui::BarConfig) -> Vec<content::BarValue> {
+        if bar.hidden {
+            return Vec::new();
+        }
         let character: std::cell::Ref<'_, Character> = self.engine.character();
-        let stats: Vec<oink_ui::Stat> = [&self.ui.top_bar, &self.ui.bottom_bar]
-            .iter()
-            .filter(|bar| !bar.hidden)
-            .flat_map(|bar| bar.stats.iter().cloned())
-            .collect();
-        content::Header::new(&self.rulebook, &character, &stats).values
+        content::Header::new(&self.rulebook, &character, &bar.stats).values
     }
 
     /// The buttons of the fixed pages, from both visible bars in display
@@ -645,11 +651,12 @@ mod tests {
         let story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         // The demo config puts its values on the bottom bar and leaves the
         // buttons out on purpose.
-        let header = story.sheet_values();
+        let bottom = story.bottom_values();
         assert!(
-            header.iter().any(|value| value.label == "Focus"),
-            "{header:?}"
+            bottom.iter().any(|value| value.label == "Focus"),
+            "{bottom:?}"
         );
+        assert!(story.top_values().is_empty(), "{:?}", story.top_values());
         assert_eq!(story.buttons().len(), 5);
         assert!(
             story
@@ -689,6 +696,23 @@ mod tests {
             panic!("an unknown stat reference must not open");
         };
         assert!(error.contains("nope"), "{error}");
+    }
+
+    #[test]
+    fn each_bar_shows_only_its_own_values() {
+        let story = with_ui(
+            "ui:\n  top_bar:\n    stats:\n      - { type: resource, name: health }\n  bottom_bar:\n    stats:\n      - { type: resource, name: focus }\n",
+        );
+        let labels = |values: Vec<content::BarValue>| {
+            values.into_iter().map(|value| value.label).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(story.top_values()), vec!["Health"]);
+        assert_eq!(labels(story.bottom_values()), vec!["Focus"]);
+
+        let story = with_ui(
+            "ui:\n  top_bar:\n    hidden: true\n    stats:\n      - { type: resource, name: health }\n",
+        );
+        assert!(story.top_values().is_empty());
     }
 
     #[test]
