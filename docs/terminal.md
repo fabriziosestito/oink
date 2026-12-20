@@ -75,13 +75,19 @@ terminals show text in place of each picture.
 The colors are fixed. To turn them off, set the `NO_COLOR` environment variable
 to a value that is not empty. Bold, italic, and dim text stay.
 
-A symbol in front of each line says what it is: a die for a check, crossed
-swords for a fighter, and a box, a star, a spark, a half circle, an arrow, or a
-gear for an item, a perk, an ability, a condition, a resource, or a rules note.
-Ghostty, Rex, WezTerm, and kitty ship [Nerd Font](https://www.nerdfonts.com) icons,
-so there the symbols are Nerd Font icons. Other terminals get Unicode symbols.
-A terminal does not tell oink which font it uses, so if yours is a Nerd Font,
-set `OINK_NERD_FONT=1` to get the icons, or `OINK_NERD_FONT=0` to turn them off.
+A symbol in front of each line says what the line is about:
+
+- a die for a check
+- crossed swords for a fighter
+- a box for an item, a star for a perk, and a spark for an ability
+- a half circle for a condition, an arrow for a resource, and a gear for a
+  rules note
+
+Ghostty, Rex, WezTerm, and kitty ship the [Nerd Font](https://www.nerdfonts.com)
+icons, so oink shows the icons in those terminals. Other terminals get Unicode
+symbols. A terminal does not tell oink which font it uses. If your terminal font
+is a Nerd Font, set `OINK_NERD_FONT=1` to get the icons. To turn the icons off,
+set `OINK_NERD_FONT=0`.
 
 ## Read the dice
 
