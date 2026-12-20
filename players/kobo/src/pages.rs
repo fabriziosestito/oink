@@ -57,7 +57,6 @@ impl Block {
         Self { text, spans }
     }
 
-    /// A block of styled parts, set one after the other.
     pub fn styled(parts: &[(&str, TextPresentation)]) -> Self {
         let mut text = String::new();
         let mut spans = Vec::new();

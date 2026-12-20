@@ -586,8 +586,6 @@ fn a_scene_picture_is_decoded_and_drawn() {
         .expect("a picture")
         .to_owned();
     let mut runner = AppRunner::new(app);
-    // The real start draws the library and loads the mark font there; the
-    // story page comes in a later callback.
     crate::story::load_mark_font();
     let started = std::time::Instant::now();
     let commands = runner.start();
@@ -678,14 +676,17 @@ fn uploads(commands: &[Command]) -> Vec<(u32, u32, Vec<u8>)> {
         .collect()
 }
 
-/// Every page of `roll` is uploaded as one strip of the prepared photos of
-/// its own faces.
 fn expect_face_photos(commands: &[Command], roll: &DiceRoll) {
     let uploaded = uploads(commands);
-    let dice: Vec<(u32, u32, Vec<u8>, bool)> = (0..roll.dice.len())
+    let dice: Vec<crate::dice_art::RolledDie> = (0..roll.dice.len())
         .map(|index| {
             let (width, height, grey) = prepared_photo(roll, index);
-            (width, height, grey, roll.kept[index])
+            crate::dice_art::RolledDie {
+                width,
+                height,
+                grey,
+                kept: roll.kept[index],
+            }
         })
         .collect();
     let strips: Vec<(u32, u32, Vec<u8>)> = dice
@@ -784,8 +785,6 @@ fn the_percentile_dice_overlay_uses_tens_and_units_photos() {
     let commands = runner.start();
     expect_face_photos(&commands, &roll);
 
-    // The roll order picks the file: `d10_40.png` for the tens, `d10_7.png`
-    // for the units, set left to right in the strip.
     let uploaded = uploads(&commands);
     let tens = prepared(
         crate::dice_faces::bytes(RollKind::Percentile, Die::Percentile, 0, 4)
@@ -796,10 +795,12 @@ fn the_percentile_dice_overlay_uses_tens_and_units_photos() {
             .expect("the units photo"),
     );
     let want = crate::dice_art::dice_strip(
-        &[
-            (tens.0, tens.1, tens.2, true),
-            (units.0, units.1, units.2, true),
-        ],
+        &[tens, units].map(|(width, height, grey)| crate::dice_art::RolledDie {
+            width,
+            height,
+            grey,
+            kept: true,
+        }),
         die_pixels(),
     );
     assert!(uploaded[0].2 == want.2, "d10_40.png, then d10_7.png");
@@ -1066,7 +1067,6 @@ fn a_dialog_shows_the_speaker_and_the_portrait() {
 fn a_split_scene_fills_each_page_before_the_next() {
     let mut story =
         story_until(|story| story.scene.mode == "dialog" && story.portrait_image().is_some());
-    // A speech too long for one page, under the portrait and the name.
     story.blocks = (0..12)
         .map(|index| {
             crate::pages::Block::plain(format!(

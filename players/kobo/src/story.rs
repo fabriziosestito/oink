@@ -136,12 +136,7 @@ impl Story {
         Ok(())
     }
 
-    /// The character sheet values, from the `ui` block of config.
-    ///
-    /// Both bars contribute: the top bar holds the values a player shows
-    /// above the prose and the bottom bar the ones it shows below, and this
-    /// player shows them all in one bar over the prose.
-    pub fn header(&self) -> Vec<content::BarValue> {
+    pub fn sheet_values(&self) -> Vec<content::BarValue> {
         let character: std::cell::Ref<'_, Character> = self.engine.character();
         let stats: Vec<oink_ui::Stat> = [&self.ui.top_bar, &self.ui.bottom_bar]
             .iter()
@@ -241,8 +236,6 @@ impl Story {
         self.images.contains_key(name).then_some(name)
     }
 
-    /// The speaker of a dialog scene, by the display name the `ui` block
-    /// gives the id. Only a dialog names its speaker.
     pub fn speaker_name(&self) -> Option<&str> {
         if self.scene.mode != "dialog" {
             return None;
@@ -424,9 +417,6 @@ fn scene_blocks(scene: &Scene, changes: &[StateChange], rulebook: &Rulebook) -> 
     blocks
 }
 
-/// A running fight, styled the way the terminal draws it: the fighters and
-/// their hit points in bold, a fighter at a quarter of their hit points or
-/// less on a wash, and the lines of the last round muted like a log.
 fn fight_blocks(combat: &content::CombatScene) -> Vec<Block> {
     let strong = TextPresentation {
         strong: true,
@@ -463,18 +453,13 @@ fn fight_blocks(combat: &content::CombatScene) -> Vec<Block> {
     blocks
 }
 
-/// A passive check result, set apart from the prose the way the terminal
-/// sets it: the line muted and the outcome word marked.
 /// The mark in front of a check line. The reading faces have no symbols, so
 /// Cobalt draws this one, and every mark below, from its DejaVu Sans Mono
 /// fallback.
 const DIE: &str = "⚄ ";
 
-/// The mark in front of the two fighters.
 const SWORDS: &str = "⚔ ";
 
-/// Marks draw in full ink even on a grey line: the fallback face draws them
-/// small, and grey made them hard to see.
 const MARK: TextPresentation = TextPresentation {
     strong: true,
     emphasis: false,
@@ -485,11 +470,9 @@ const MARK: TextPresentation = TextPresentation {
     muted: false,
 };
 
-/// Parses the fallback face that draws the marks.
-///
-/// Cobalt parses it on first use, which took 150 ms in a debug build and 20 ms
-/// in a release build on a Mac. Calling this from the cheap library callback
-/// keeps that cost out of the first story page and under the callback deadline.
+/// Cobalt parses the fallback face that draws the marks on first use, and that
+/// parse is slow. Calling this from the cheap library callback keeps the cost
+/// out of the first story page and under Cobalt's callback deadline.
 pub fn load_mark_font() {
     let _ = kobo_ui::measure_text_in(DIE, kobo_ui::FontSize::Body, kobo_ui::Face::Reading);
 }
@@ -513,8 +496,6 @@ fn check_block(check: &CheckRecord, rulebook: &Rulebook) -> Block {
     ])
 }
 
-/// How an outcome word is marked on a grey panel: a wash behind every
-/// outcome, bold for a pass, italic for a failure.
 pub fn outcome_presentation(outcome: &str) -> TextPresentation {
     let failed = matches!(outcome, "fail" | "failure" | "critical_failure");
     TextPresentation {
@@ -525,10 +506,6 @@ pub fn outcome_presentation(outcome: &str) -> TextPresentation {
     }
 }
 
-/// A reader notice with a mark in front for what it is about: an item, a perk,
-/// an ability, a condition, a resource going up or down, or a rules detail.
-/// The mark is bold and the line carries a wash, so a change to the sheet
-/// never reads as prose.
 fn notice_block(notice: &reader::ReaderNotice) -> Block {
     use reader::{NoticeKind, NoticeSubject};
     let sign = match (notice.subject, notice.kind) {
@@ -668,7 +645,7 @@ mod tests {
         let story = Story::open(demo(), "demo", Some(7)).expect("the demo starts");
         // The demo config puts its values on the bottom bar and leaves the
         // buttons out on purpose.
-        let header = story.header();
+        let header = story.sheet_values();
         assert!(
             header.iter().any(|value| value.label == "Focus"),
             "{header:?}"

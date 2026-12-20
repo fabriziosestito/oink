@@ -76,8 +76,6 @@ pub fn record_lines(record: &Record, width: usize, theme: &Theme) -> Vec<Line<'s
     }
 }
 
-/// One compact passive result: `⚄ Logic check: passed (6 vs 5)`, with the
-/// outcome word in its color.
 pub fn passive_lines(
     check: &CheckRecord,
     ability: &str,
