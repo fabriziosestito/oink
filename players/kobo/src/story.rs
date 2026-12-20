@@ -203,6 +203,30 @@ impl Story {
         panel_lines(content::Panel::log(entries, 1000).lines)
     }
 
+    pub fn map_view(&self) -> Option<MapView> {
+        let id = self.active_map.as_deref()?;
+        let config = self.ui.maps.get(id);
+        let marks = self.engine.map_marks();
+        let spot = |spot: &String| match config.and_then(|map| map.spots.get(spot)) {
+            Some(found) => MapSpot {
+                label: found.label.clone(),
+                at: Some((found.x, found.y)),
+            },
+            None => MapSpot {
+                label: spot.clone(),
+                at: None,
+            },
+        };
+        Some(MapView {
+            label: config.map_or_else(|| id.to_owned(), |map| map.label.clone()),
+            image: config
+                .and_then(|map| map.image.clone())
+                .filter(|name| self.images.contains_key(name)),
+            here: marks.at.as_ref().map(spot),
+            marked: marks.marked.iter().map(spot).collect(),
+        })
+    }
+
     /// The configured maps, with the active one marked.
     pub fn map_lines(&self) -> Vec<PanelLine> {
         let active = self.active_map.as_deref();
@@ -558,6 +582,35 @@ pub struct ItemDetail {
     pub image: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapView {
+    pub label: String,
+    pub image: Option<String>,
+    pub here: Option<MapSpot>,
+    pub marked: Vec<MapSpot>,
+}
+
+impl MapView {
+    /// The marked spots with the number the picture and the legend show.
+    /// A spot the map does not name gets no number.
+    pub fn numbered(&self) -> impl Iterator<Item = (Option<usize>, &MapSpot)> {
+        let mut count = 0;
+        self.marked.iter().map(move |spot| {
+            let number = spot.at.map(|_| {
+                count += 1;
+                count
+            });
+            (number, spot)
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapSpot {
+    pub label: String,
+    pub at: Option<(u8, u8)>,
+}
+
 /// One line of a fixed page, and whether it is a group heading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelLine {
@@ -748,6 +801,36 @@ mod tests {
     fn two_hidden_bars_leave_no_buttons() {
         let story = with_ui("ui:\n  top_bar:\n    hidden: true\n  bottom_bar:\n    hidden: true\n");
         assert!(story.buttons().is_empty());
+    }
+
+    #[test]
+    fn only_the_spots_the_map_names_are_numbered_in_order() {
+        let spot = |label: &str, at: Option<(u8, u8)>| MapSpot {
+            label: label.to_owned(),
+            at,
+        };
+        let map = MapView {
+            label: "The Ravine".to_owned(),
+            image: None,
+            here: None,
+            marked: vec![
+                spot("The cache", Some((39, 42))),
+                spot("nowhere", None),
+                spot("The shrine", Some((68, 32))),
+            ],
+        };
+        let numbers: Vec<(Option<usize>, &str)> = map
+            .numbered()
+            .map(|(number, spot)| (number, spot.label.as_str()))
+            .collect();
+        assert_eq!(
+            numbers,
+            vec![
+                (Some(1), "The cache"),
+                (None, "nowhere"),
+                (Some(2), "The shrine")
+            ]
+        );
     }
 
     #[test]

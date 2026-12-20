@@ -1152,3 +1152,177 @@ fn an_item_page_shows_its_picture() {
         "the item picture is drawn: {screen:?}"
     );
 }
+
+fn ravine(archive: oink_bundle::Archive) -> App {
+    let mut story = crate::story::Story::open(archive, "demo", Some(7)).expect("demo opens");
+    for _ in 0..40 {
+        if story
+            .map_view()
+            .and_then(|map| map.here)
+            .is_some_and(|here| here.label == "Warning cairn")
+        {
+            return App {
+                view: crate::View::Panel(crate::Panel::Map),
+                story: Some(story),
+                ..App::default()
+            };
+        }
+        story.choose(0).expect("a choice");
+    }
+    panic!("the demo never reached the ravine");
+}
+
+fn demo_archive() -> oink_bundle::Archive {
+    oink_bundle::Archive::decode(include_str!("../assets/high-pass.oink")).expect("demo")
+}
+
+fn spot_pixel((x, y): (u32, u32), width: u32, height: u32) -> (u32, u32) {
+    (x * width / 100, y * height / 100)
+}
+
+#[test]
+fn the_map_page_draws_the_marked_map_unframed() {
+    let mut runner = AppRunner::new(ravine(demo_archive()));
+    crate::story::load_mark_font();
+    let started = std::time::Instant::now();
+    let commands = runner.start();
+    let first = started.elapsed();
+    let screen = screen_from(&commands);
+    let issues = screen.validate(&CLARA_BW_METRICS);
+    assert!(issues.is_empty(), "the map page fits: {issues:?}");
+    let uploaded = uploads(&commands);
+    assert_eq!(uploaded.len(), 1, "one map picture");
+    let debug = format!("{screen:?}");
+    assert_eq!(debug.matches("handle: PictureHandle").count(), 1, "{debug}");
+    assert!(
+        debug.contains("framed: false"),
+        "the map is unframed: {debug}"
+    );
+    assert!(debug.contains("You are here: Warning cairn"), "{debug}");
+    assert!(debug.contains("1  The shrine"), "{debug}");
+    assert!(
+        debug.contains("The Ravine"),
+        "the map label heads the page: {debug}"
+    );
+    assert!(
+        first < kobo_sdk::CALLBACK_DEADLINE,
+        "drawing the map took {first:?}"
+    );
+
+    let (width, height, pixels) = &uploaded[0];
+    let plain = kobo_image::decode(&demo_archive().images["art/map.png"])
+        .expect("the map decodes")
+        .prepare(*width + 1, *height, kobo_image::FitMode::ContainEnlarging)
+        .expect("the map fits");
+    assert_eq!((plain.width(), plain.height()), (*width, *height));
+    let plain = plain.into_grey();
+    let cairn = spot_pixel((54, 71), *width, *height);
+    let shrine = spot_pixel((68, 32), *width, *height);
+    assert_eq!(
+        pixels[(cairn.1 * width + cairn.0) as usize],
+        0,
+        "the here marker is ink"
+    );
+    let reach = width.min(height) / 10;
+    let near = |(x, y): (u32, u32), (cx, cy): (u32, u32)| {
+        x.abs_diff(cx) <= reach && y.abs_diff(cy) <= reach
+    };
+    let mut changed = 0;
+    for y in 0..*height {
+        for x in 0..*width {
+            let index = (y * width + x) as usize;
+            if pixels[index] != plain[index] {
+                changed += 1;
+                assert!(
+                    near((x, y), cairn) || near((x, y), shrine),
+                    "pixel {x},{y} changed away from the marks"
+                );
+            }
+        }
+    }
+    assert!(changed > 0, "the marks are drawn");
+
+    let _ = runner.action(ActionId::BACK);
+    let started = std::time::Instant::now();
+    let again = runner.action(action_id("panel.map"));
+    let cached = started.elapsed();
+    assert!(uploads(&again).is_empty(), "the map is not uploaded again");
+    assert!(format!("{:?}", screen_from(&again)).contains("PictureHandle"));
+    eprintln!("map page: first {first:?}, cached {cached:?}, picture {width}x{height}");
+}
+
+#[test]
+fn a_new_mark_redraws_the_map_and_releases_the_old_one() {
+    let mut runner = AppRunner::new(ravine(demo_archive()));
+    let first = runner.start();
+    let Some(Command::PutPicture { handle: old, .. }) = first
+        .iter()
+        .find(|command| matches!(command, Command::PutPicture { .. }))
+    else {
+        panic!("the map is uploaded");
+    };
+    let old = *old;
+    let _ = runner.action(ActionId::BACK);
+    let _ = runner.action(action_id("choice.0"));
+    let commands = runner.action(action_id("panel.map"));
+    let debug = format!("{:?}", screen_from(&commands));
+    assert!(
+        !debug.contains("Warning cairn"),
+        "the reader moved on: {debug}"
+    );
+    assert_eq!(uploads(&commands).len(), 1, "the new marks are drawn");
+    assert!(
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::DropPicture(dropped) if *dropped == old)),
+        "the old map is released"
+    );
+}
+
+#[test]
+fn a_map_without_a_picture_shows_the_legend_alone() {
+    let mut archive = demo_archive();
+    archive.config = archive.config.replacen("      image: art/map.png\n", "", 1);
+    let mut runner = AppRunner::new(ravine(archive));
+    let commands = runner.start();
+    let screen = screen_from(&commands);
+    assert!(screen.validate(&CLARA_BW_METRICS).is_empty());
+    assert!(uploads(&commands).is_empty(), "no picture to upload");
+    let debug = format!("{screen:?}");
+    assert!(!debug.contains("PictureHandle"), "{debug}");
+    assert!(debug.contains("You are here: Warning cairn"), "{debug}");
+}
+
+#[test]
+fn an_unknown_spot_is_named_by_its_id_and_has_no_marker() {
+    let mut app = ravine(demo_archive());
+    let config = &mut app
+        .story
+        .as_mut()
+        .unwrap()
+        .ui
+        .maps
+        .get_mut("ravine")
+        .unwrap()
+        .spots;
+    config.remove("shrine");
+    let mut runner = AppRunner::new(app);
+    let commands = runner.start();
+    let debug = format!("{:?}", screen_from(&commands));
+    assert!(debug.contains("·  shrine"), "{debug}");
+    let (width, height, pixels) = &uploads(&commands)[0];
+    let plain = kobo_image::decode(&demo_archive().images["art/map.png"])
+        .expect("the map decodes")
+        .prepare(*width + 1, *height, kobo_image::FitMode::ContainEnlarging)
+        .expect("the map fits")
+        .into_grey();
+    let shrine = spot_pixel((68, 32), *width, *height);
+    let index = (shrine.1 * width + shrine.0) as usize;
+    let ring = ((*width).min(*height) as f32 / 18.0 * 0.7) as u32;
+    let on_ring = ((shrine.1) * width + shrine.0 + ring) as usize;
+    assert_eq!(pixels[index], plain[index]);
+    assert_eq!(
+        pixels[on_ring], plain[on_ring],
+        "no ring at the unknown spot"
+    );
+}
