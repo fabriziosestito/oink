@@ -8,7 +8,7 @@
 
 use kobo_sdk::{
     BandAlign, Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, SlotWidth,
-    TilePicture, TileShape,
+    TilePicture,
 };
 
 use crate::pages::{self, Block};
@@ -218,48 +218,12 @@ impl App {
             .top_bar(&ability)
             .heading(&ability)
             .reading(false);
-        let faces: Vec<String> = check
-            .dice
-            .as_ref()
-            .map(|roll| {
-                roll.dice
-                    .iter()
-                    .zip(roll.kept.iter())
-                    .map(|(face, kept)| {
-                        if *kept {
-                            face.to_string()
-                        } else {
-                            format!("{face} dropped")
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        // A grid of ten dice is taller than a Clara panel, so the overlay
-        // pages the roll. Four dice fit the panel with the total and the
-        // Continue control; the last page holds the rest.
-        let total_pages = self.dice_pictures.len().div_ceil(DICE_PER_PAGE).max(1);
+        // Ten dice do not fit a Clara panel in one row, so the overlay pages
+        // the roll, DICE_PER_PAGE dice to a page, each page one picture.
+        let total_pages = self.dice_pictures.len().max(1);
         let page = self.dice_page.min(total_pages - 1);
-        let start = page * DICE_PER_PAGE;
-        let end = (start + DICE_PER_PAGE).min(self.dice_pictures.len());
-        let tiles: Vec<(String, String, Glyph, Option<TilePicture>)> = self.dice_pictures
-            [start..end]
-            .iter()
-            .enumerate()
-            .map(|(offset, picture)| {
-                let index = start + offset;
-                let label = faces
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_else(|| format!("Die {}", index + 1));
-                (format!("die.{index}"), label, Glyph::Dice, Some(*picture))
-            })
-            .collect();
-        if !tiles.is_empty() {
-            // Square rather than Card: only the card shape draws an ink
-            // outline, and the face photo leaves most of a cell empty, so the
-            // outline would read as an empty box around every die.
-            builder = builder.picture_tiles(TileShape::Square, tiles);
+        if let Some(picture) = self.dice_pictures.get(page) {
+            builder = builder.unframed_picture(*picture, DICE_MM);
         }
         if total_pages > 1 {
             builder = builder
@@ -505,6 +469,9 @@ pub const IMAGE_MM: u16 = 50;
 /// Ten dice in one grid is taller than a Clara panel, so the overlay pages
 /// the roll. Four dice fit the panel with the total and the Continue control.
 pub const DICE_PER_PAGE: usize = 4;
+
+/// The height of the dice picture on the overlay.
+const DICE_MM: u16 = 25;
 /// The tallest an item picture may be, in tenths of a millimetre.
 pub const ITEM_TENTHS_MM: i32 = 400;
 

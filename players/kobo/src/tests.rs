@@ -678,24 +678,28 @@ fn uploads(commands: &[Command]) -> Vec<(u32, u32, Vec<u8>)> {
         .collect()
 }
 
-/// Every die of `roll` is uploaded as the prepared photo of its own face.
+/// Every page of `roll` is uploaded as one strip of the prepared photos of
+/// its own faces.
 fn expect_face_photos(commands: &[Command], roll: &DiceRoll) {
     let uploaded = uploads(commands);
-    let sizes: Vec<(u32, u32)> = uploaded
-        .iter()
-        .map(|(width, height, _)| (*width, *height))
+    let dice: Vec<(u32, u32, Vec<u8>, bool)> = (0..roll.dice.len())
+        .map(|index| {
+            let (width, height, grey) = prepared_photo(roll, index);
+            (width, height, grey, roll.kept[index])
+        })
         .collect();
-    assert_eq!(
-        uploaded.len(),
-        roll.dice.len(),
-        "one picture per rolled die, uploaded at {sizes:?}"
-    );
-    for (index, (width, height, pixels)) in uploaded.iter().enumerate() {
-        let (want_width, want_height, want_pixels) = prepared_photo(roll, index);
+    let strips: Vec<(u32, u32, Vec<u8>)> = dice
+        .chunks(crate::view::DICE_PER_PAGE)
+        .map(|page| crate::dice_art::dice_strip(page, die_pixels()))
+        .collect();
+    assert_eq!(uploaded.len(), strips.len(), "one picture per page of dice");
+    for (index, ((width, height, pixels), (want_width, want_height, want_pixels))) in
+        uploaded.iter().zip(strips.iter()).enumerate()
+    {
         assert_eq!(
             (*width, *height),
-            (want_width, want_height),
-            "die {index} is the size of its photo"
+            (*want_width, *want_height),
+            "dice page {index} is the size of its strip"
         );
         let differing = pixels
             .iter()
@@ -705,8 +709,7 @@ fn expect_face_photos(commands: &[Command], roll: &DiceRoll) {
         assert_eq!(
             differing,
             0,
-            "die {index} must upload the photo of face {}: {differing} of {} pixels differ",
-            roll.dice[index],
+            "dice page {index} must show the photos of its faces: {differing} of {} pixels differ",
             want_pixels.len()
         );
     }
@@ -730,10 +733,10 @@ fn the_dice_overlay_shows_the_rolled_dice() {
     assert!(issues.is_empty(), "the dice screen fits: {issues:?}");
     let debug = format!("{screen:?}");
     let pictures = debug.matches("handle: PictureHandle").count();
-    assert_eq!(
-        pictures,
-        roll.dice.len(),
-        "one picture per rolled die: {debug}"
+    assert_eq!(pictures, 1, "the dice are one picture: {debug}");
+    assert!(
+        debug.contains("framed: false"),
+        "the dice picture has no rule around it: {debug}"
     );
     assert!(
         debug.contains("total"),
@@ -782,7 +785,7 @@ fn the_percentile_dice_overlay_uses_tens_and_units_photos() {
     expect_face_photos(&commands, &roll);
 
     // The roll order picks the file: `d10_40.png` for the tens, `d10_7.png`
-    // for the units.
+    // for the units, set left to right in the strip.
     let uploaded = uploads(&commands);
     let tens = prepared(
         crate::dice_faces::bytes(RollKind::Percentile, Die::Percentile, 0, 4)
@@ -792,8 +795,14 @@ fn the_percentile_dice_overlay_uses_tens_and_units_photos() {
         crate::dice_faces::bytes(RollKind::Percentile, Die::Percentile, 1, 7)
             .expect("the units photo"),
     );
-    assert!(uploaded[0].2 == tens.2, "the first picture is d10_40.png");
-    assert!(uploaded[1].2 == units.2, "the second picture is d10_7.png");
+    let want = crate::dice_art::dice_strip(
+        &[
+            (tens.0, tens.1, tens.2, true),
+            (units.0, units.1, units.2, true),
+        ],
+        die_pixels(),
+    );
+    assert!(uploaded[0].2 == want.2, "d10_40.png, then d10_7.png");
 
     let screen = screen_from(&commands);
     let issues = screen.validate(&CLARA_BW_METRICS);
@@ -1008,8 +1017,7 @@ fn the_largest_dice_pool_fits_the_overlay() {
         assert!(issues.is_empty(), "dice page {page} fits: {issues:?}");
         let debug = format!("{screen:?}");
         let pictures = debug.matches("handle: PictureHandle").count();
-        let expected = [4, 4, 2][page];
-        assert_eq!(pictures, expected, "dice page {page}: {debug}");
+        assert_eq!(pictures, 1, "dice page {page}: {debug}");
         assert!(
             debug.contains("total 31"),
             "the total is on screen: {debug}"
