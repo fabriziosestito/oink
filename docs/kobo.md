@@ -124,8 +124,8 @@ keeps a scene and its choices on one page. In a dialog, the speaker's name shows
 as a heading under the portrait. If a picture is missing, its description shows
 in brackets.
 
-Some scenes show the dice on their own page after a roll. Tap **Continue** to go
-on. A passive check shows one line, such as `Logic check: passed (7 vs 5)`. The
+Some scenes show the dice on their own page after a roll, with a dropped die
+faded. Tap **Continue** to go on. A passive check shows one line, such as `Logic check: passed (7 vs 5)`. The
 player never shows the calculation.
 
 A fight shows the hit points and the last round as text, and the actions as

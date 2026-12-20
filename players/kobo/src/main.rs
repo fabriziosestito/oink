@@ -417,12 +417,14 @@ impl App {
         self.show(context);
     }
 
-    /// Hand over one picture per rolled die.
+    /// Hand over one picture per page of rolled dice.
     ///
-    /// Each die shows the photo of its rolled face, fitted inside the die tile
-    /// before the upload. A photo smaller than the tile keeps its own size,
-    /// which is what the panel shows. A die with no photo, or one that does not
-    /// decode or fit, keeps the generated art of `dice_art`.
+    /// Each die shows the photo of its rolled face, fitted inside a square
+    /// cell. A die with no photo, or one that does not decode or fit, keeps the
+    /// generated art of `dice_art`. The dice of a page are set side by side in
+    /// one picture, because Cobalt draws a rule around every picture in a tile
+    /// grid and only a picture block can go without one. A dropped die is drawn
+    /// faded, which the roll line under the dice also says in words.
     fn prepare_dice(&mut self, context: &mut Context) {
         if !self.dice_pictures.is_empty() {
             return;
@@ -432,21 +434,31 @@ impl App {
         };
         let Some(roll) = &check.dice else { return };
         let size = u32::try_from(context.metrics().tenth_mm(250).max(32)).unwrap_or(200);
-        for (index, face) in roll.dice.iter().enumerate() {
-            let photo = dice_faces::bytes(roll.kind, roll.die, index, *face)
-                .and_then(|bytes| kobo_image::decode(bytes).ok())
-                .and_then(|picture| {
-                    picture
-                        .prepare(size, size, kobo_image::FitMode::Contain)
-                        .ok()
-                        .map(|fitted| (fitted.width(), fitted.height(), fitted.into_grey()))
-                });
-            let (width, height, grey) =
-                photo.unwrap_or_else(|| (size, size, dice_art::die_picture(*face, roll.die, size)));
+        let dice: Vec<(u32, u32, Vec<u8>, bool)> = roll
+            .dice
+            .iter()
+            .zip(roll.kept.iter())
+            .enumerate()
+            .map(|(index, (face, kept))| {
+                let photo = dice_faces::bytes(roll.kind, roll.die, index, *face)
+                    .and_then(|bytes| kobo_image::decode(bytes).ok())
+                    .and_then(|picture| {
+                        picture
+                            .prepare(size, size, kobo_image::FitMode::Contain)
+                            .ok()
+                            .map(|fitted| (fitted.width(), fitted.height(), fitted.into_grey()))
+                    });
+                let (width, height, grey) = photo
+                    .unwrap_or_else(|| (size, size, dice_art::die_picture(*face, roll.die, size)));
+                (width, height, grey, *kept)
+            })
+            .collect();
+        for page in dice.chunks(view::DICE_PER_PAGE) {
+            let (width, height, grey) = dice_art::dice_strip(page, size);
             let handle = PictureHandle(self.next_picture);
             self.next_picture = self.next_picture.saturating_add(1);
-            if let Some(tile) = context.put_picture(handle, width, height, grey) {
-                self.dice_pictures.push(tile);
+            if let Some(picture) = context.put_picture(handle, width, height, grey) {
+                self.dice_pictures.push(picture);
             }
         }
     }
