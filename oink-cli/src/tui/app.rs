@@ -2262,6 +2262,8 @@ Two ways down.
                 "valley".to_string(),
                 MapConfig {
                     label: "The Valley".to_string(),
+                    image: None,
+                    spots: BTreeMap::new(),
                 },
             )]
             .into(),

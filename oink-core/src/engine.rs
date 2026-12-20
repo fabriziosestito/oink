@@ -4,8 +4,8 @@ use crate::combat::{self, CombatAction, CombatTrigger, Combatant, Fight};
 use crate::data::GameData;
 use crate::external::bind_external_functions;
 use crate::tags::{
-    alt_from_tags, dice_from_tags, image_from_tags, map_from_tags, mode_from_tags, mood_from_tags,
-    portrait_from_tags, side_from_tags, speaker_from_tags, DEFAULT_MODE,
+    alt_from_tags, at_from_tags, dice_from_tags, image_from_tags, map_from_tags, mode_from_tags,
+    mood_from_tags, portrait_from_tags, side_from_tags, speaker_from_tags, DEFAULT_MODE,
 };
 use bladeink::story::Story;
 use bladeink::story_error::StoryError;
@@ -16,6 +16,7 @@ use oink_rulebook::{
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Ref, RefCell};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::rc::Rc;
 
@@ -201,6 +202,22 @@ impl CheckRecord {
     }
 }
 
+/// The story's marks on the maps: the spot the character stands at, from
+/// the `# at: <spot>` tag, and the spots `mark_spot` marked. The engine does
+/// not read the `ui` block, so the ids are raw.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapMarks {
+    pub at: Option<String>,
+    pub marked: BTreeSet<String>,
+}
+
+impl MapMarks {
+    fn is_empty(&self) -> bool {
+        self.at.is_none() && self.marked.is_empty()
+    }
+}
+
 /// State shared with the bound external functions.
 pub(crate) struct RuleState {
     pub(crate) rulebook: Rc<Rulebook>,
@@ -219,6 +236,7 @@ pub(crate) struct RuleState {
     /// The triggers registered since the last fight: `start_combat` moves
     /// them into the new fight.
     pub(crate) pending_triggers: Vec<CombatTrigger>,
+    pub(crate) map_marks: MapMarks,
 }
 
 pub(crate) type Shared = Rc<RefCell<RuleState>>;
@@ -258,6 +276,8 @@ struct SavePayload {
     /// The triggers registered but not yet moved into a fight.
     #[serde(default)]
     pending_triggers: Vec<CombatTrigger>,
+    #[serde(default, skip_serializing_if = "MapMarks::is_empty")]
+    map_marks: MapMarks,
 }
 
 /// A 64-bit FNV-1a hash of the save payload.
@@ -307,6 +327,7 @@ impl Engine {
             last_fight: None,
             fight_over: false,
             pending_triggers: Vec::new(),
+            map_marks: MapMarks::default(),
         }));
         bind_external_functions(&mut story, &state)?;
         Ok(Self {
@@ -330,6 +351,11 @@ impl Engine {
     /// Read the character sheet.
     pub fn character(&self) -> Ref<'_, Character> {
         Ref::map(self.state.borrow(), |state| &state.character)
+    }
+
+    /// Read the map marks: where the character is and which spots are marked.
+    pub fn map_marks(&self) -> Ref<'_, MapMarks> {
+        Ref::map(self.state.borrow(), |state| &state.map_marks)
     }
 
     /// Take the changes made since the last call.
@@ -356,6 +382,7 @@ impl Engine {
             last_fight: state.last_fight.clone(),
             fight_over: state.fight_over,
             pending_triggers: state.pending_triggers.clone(),
+            map_marks: state.map_marks.clone(),
         };
         let checksum = save_checksum(&payload)?;
         let file = SaveFile {
@@ -398,6 +425,7 @@ impl Engine {
             last_fight,
             fight_over,
             pending_triggers,
+            map_marks,
         } = payload;
         self.story.load_state(&story)?;
         {
@@ -410,6 +438,7 @@ impl Engine {
             state.last_fight = last_fight;
             state.fight_over = fight_over;
             state.pending_triggers = pending_triggers;
+            state.map_marks = map_marks;
             state.dice = match dice {
                 Some(seed) => Box::new(SeededDice::new(seed)),
                 None => Box::new(SystemDice::new()),
@@ -695,6 +724,9 @@ impl Engine {
             if !line.is_empty() {
                 text.push(line.to_string());
             }
+        }
+        if let Some(at) = at_from_tags(&tags) {
+            self.state.borrow_mut().map_marks.at = Some(at);
         }
         // A fight paused the pump at the placeholder choice its knot ends
         // with. The story waits there, and the fight hands it back when it
@@ -2868,6 +2900,7 @@ Outcome {combat_outcome()}, hp {enemy_hp()}, trigger "{combat_trigger()}".
             last_fight: None,
             fight_over: false,
             pending_triggers: Vec::new(),
+            map_marks: MapMarks::default(),
         };
         let error = combat::register_trigger(&mut state, "gate", "rounds", 1, false).unwrap_err();
         assert!(error.to_string().contains("start_combat"), "{error}");
@@ -3111,6 +3144,87 @@ A troll blocks the path.
         assert_eq!(steps, 1, "the restored trigger ends the fight at once");
         let joined = resumed_text(event);
         assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+    }
+
+    const MAP_STORY: &str = r#"
+EXTERNAL mark_spot(id)
+EXTERNAL unmark_spot(id)
+-> camp
+
+=== camp ===
+# at: camp
+~ mark_spot("shrine")
+~ mark_spot("eyrie")
+The camp.
++ [Walk]
+    -> road
+
+=== road ===
+The road.
++ [Arrive]
+    -> shrine
+
+=== shrine ===
+# at: shrine
+~ unmark_spot("shrine")
+~ unmark_spot("never_marked")
+The shrine.
++ [Rest]
+    -> END
+"#;
+
+    #[test]
+    fn the_at_tag_and_mark_spot_set_the_map_marks() {
+        let mut engine = example_engine(MAP_STORY);
+        assert_eq!(*engine.map_marks(), MapMarks::default());
+
+        engine.start().unwrap();
+        assert_eq!(engine.map_marks().at.as_deref(), Some("camp"));
+        let marked: Vec<String> = engine.map_marks().marked.iter().cloned().collect();
+        assert_eq!(marked, ["eyrie", "shrine"]);
+
+        engine.choose(0).unwrap();
+        assert_eq!(
+            engine.map_marks().at.as_deref(),
+            Some("camp"),
+            "a scene without the tag keeps the spot"
+        );
+
+        engine.choose(0).unwrap();
+        assert_eq!(engine.map_marks().at.as_deref(), Some("shrine"));
+        let marked: Vec<String> = engine.map_marks().marked.iter().cloned().collect();
+        assert_eq!(marked, ["eyrie"], "unmarking an absent id does nothing");
+    }
+
+    #[test]
+    fn map_marks_survive_save_and_restore() {
+        let mut engine = example_engine(MAP_STORY);
+        engine.start().unwrap();
+        let snapshot = engine.snapshot().unwrap();
+        let saved = engine.map_marks().clone();
+
+        engine.choose(0).unwrap();
+        engine.choose(0).unwrap();
+        assert_ne!(*engine.map_marks(), saved);
+
+        engine.restore(&snapshot).unwrap();
+        assert_eq!(*engine.map_marks(), saved);
+    }
+
+    #[test]
+    fn a_save_without_map_marks_keeps_its_format_and_loads() {
+        let mut engine = example_engine("A scene.\n+ [Go]\n    -> END\n");
+        engine.start().unwrap();
+        let snapshot = engine.snapshot().unwrap();
+        assert!(
+            !snapshot.contains("map_marks"),
+            "a save without marks has no marks field: {snapshot}"
+        );
+
+        engine.state.borrow_mut().map_marks.at = Some("stale".to_string());
+        engine.restore(&snapshot).unwrap();
+        assert_eq!(*engine.map_marks(), MapMarks::default());
+        assert!(engine.choose(0).is_ok());
     }
 
     #[test]

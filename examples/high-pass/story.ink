@@ -32,6 +32,8 @@ EXTERNAL cast_spell(id)
 EXTERNAL start_combat(enemy)
 EXTERNAL combat_outcome()
 EXTERNAL enemy_hp()
+EXTERNAL mark_spot(id)
+EXTERNAL unmark_spot(id)
 
 VAR outcome = ""
 VAR ready = false
@@ -96,7 +98,9 @@ You go through the pack before the climb: the cleaver is strapped to the side, t
 
 === pass1 ===
 # map: ravine
+# at: cairn
 ~ enter_environment("dark")
+~ mark_spot("shrine")
 Darkness fills the ravine. Loose stones tick above you. A warning cairn stands beside the rockfall.
 { passive_check("logic", 5, "", 0):
     The cairn looks recently disturbed, as if someone rebuilt it in a hurry.
@@ -117,6 +121,7 @@ Darkness fills the ravine. Loose stones tick above you. A warning cairn stands b
     -> cache
 
 === cache ===
+# at: cache
 A flat cairn hides a climber's cache: three rations, wrapped in oilcloth.
 ~ add_item("trail_ration")
 ~ add_item("trail_ration")
@@ -129,6 +134,8 @@ The bread is hard, and the meat will keep. -> shrine
 # mode: image
 # image: art/shrine.png
 # alt: the wayside shrine, older than the guild
+# at: shrine
+~ unmark_spot("shrine")
 A wayside shrine, older than the guild.
 ~ outcome = roll_check("logic", 8, "", 0, "standard")
 { outcome == "success" or outcome == "critical_success":
@@ -143,6 +150,7 @@ A wayside shrine, older than the guild.
 # mood: calm
 # side: right
 ~ clear_environment("dark")
+~ mark_spot("eyrie")
 A brazier burns beside the shrine, and its light reaches the keeper's face. The shrine-keeper offers night-sight training, for sharp minds only. An orc holds the bridge to the eyrie, she adds, and it wants a toll.
 + { characteristic("intellect") >= 5 } [Accept eagle-eyes training]
     ~ add_perk("eagle_eyes")
@@ -178,6 +186,8 @@ An orc holds the bridge, a rusty cleaver resting on its shoulder.
 // The dice tag opens the overlay for the checks of this scene: the
 // heroic 1d20 climb.
 # dice: overlay
+# at: eyrie
+~ unmark_spot("eyrie")
 The storm breaks over the ridge. One rope, one chance.
 ~ outcome = roll_check("endurance", 12, "", 0, "heroic")
 { outcome == "critical_success":

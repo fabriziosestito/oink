@@ -58,21 +58,25 @@ live character. The `Rc` shares one `Rulebook` allocation within a thread.
 | `start(&mut self)` | `Result<Event, EngineError>` | Advances to the first choice or ending. It does not reset a used engine |
 | `choose(&mut self, index)` | `Result<Event, EngineError>` | Selects a zero-based choice and advances the story |
 | `character(&self)` | `Ref<'_, Character>` | Borrows the live character for reading |
+| `map_marks(&self)` | `Ref<'_, MapMarks>` | Borrows the map marks for reading |
 | `set_seed(&mut self, seed: u64)` | `()` | Replaces the rulebook dice source with deterministic dice |
 | `take_changes(&mut self)` | `Vec<StateChange>` | Returns and empties the queue of change notices |
 | `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties the queue of check records |
-| `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, and the last event as one JSON save |
+| `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, the map marks, and the last event as one JSON save |
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
 | `last_event(&self)` | `Option<&Event>` | Returns the last event the story produced |
 
-Drop the `character()` borrow before you advance or mutate the engine.
+Drop the `character()` and `map_marks()` borrows before you advance or mutate
+the engine.
 `set_seed()` affects the rulebook rolls, not the `RANDOM()` calls of Ink.
 The change and check queues grow until `take_changes()` and `take_checks()`
 drain them. `snapshot()` does not drain the queues. `restore()` clears them.
 
 The save has the format version `SAVE_VERSION`, which is 4. The save holds
 the story state, the `Character`, the dice state, the last
-`Event`, the fight state, and a checksum of that payload. The fight state
+`Event`, the fight state, the map marks, and a checksum of that payload.
+A save without map marks has no `map_marks` field, so a save written before
+the marks existed still loads with its checksum. The fight state
 covers the running `combat`, the `last_fight` with its outcome, the
 `fight_over` flag, and the triggers waiting for the next fight. A save made
 mid-fight restores the same round. A save made between a trigger
@@ -82,6 +86,19 @@ checksum, or a checksum that does not match the payload fails with
 `EngineError::Save` before the story runtime parses it. A restore needs the
 same story source and rulebook. The engine keeps its compiled story and
 bindings, and replaces only the state. The dice state continues a seeded run.
+
+```rust
+pub struct MapMarks {
+    pub at: Option<String>,
+    pub marked: BTreeSet<String>,
+}
+```
+
+`MapMarks.at` is the spot of the last `# at: <spot>` tag, or `None` before
+the first one. `MapMarks.marked` holds the spots that `mark_spot` marked and
+`unmark_spot` did not clear. The IDs are raw. The player resolves them against
+the `spots` of the map in the `ui` block. See the
+[map marks](ink-api.md#map-marks).
 
 The active check is not part of the save. After `restore()`, `check_roll()`,
 `check_score()`, and the other check queries report no active check until the
@@ -407,9 +424,10 @@ ui.validate(&engine.data.rulebook)?;
 ```
 
 `UiConfig::from_config` parses the `ui` block of `config.yaml` and checks its
-structure. `from_config` rejects an unknown mood style while it parses the
-block. `validate` then checks the resource and characteristic IDs against the
-rulebook. `UiConfig::default()` is the same as a missing or empty block.
+structure. `from_config` rejects an unknown mood style and a map spot `x` or
+`y` over 100 while it parses the block. `validate` then checks the resource
+and characteristic IDs against the rulebook. `UiConfig::default()` is the same
+as a missing or empty block.
 Every player reads the same block: the two bars, the characters, and the maps.
 The bars hold typed stat values and fixed-page buttons. The sheet order and
 the palettes are fixed. The constant `ITEMS_PER_PAGE` is the number of

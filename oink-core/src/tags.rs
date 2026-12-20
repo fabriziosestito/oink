@@ -9,6 +9,7 @@
 //! - `# portrait: <id>` overrides the portrait of the scene.
 //! - `# side: <left|right>` places the dialog portrait column.
 //! - `# map: <id>` selects the active map of the fixed map page.
+//! - `# at: <spot>` places the character at a spot of the maps.
 //! - `# image: <file>` adds a picture to the scene, relative to the bundle.
 //! - `# alt: <text>` names the picture, for a player that cannot draw it.
 //! - `# dice: <id>` selects how a player shows the checks of the scene.
@@ -71,6 +72,11 @@ pub fn side_from_tags(tags: &[String]) -> Option<String> {
 /// The `map` id of the last scene tag, or `None` without one.
 pub fn map_from_tags(tags: &[String]) -> Option<String> {
     value_from_tags("map", tags)
+}
+
+/// The `at` spot id of the last scene tag, or `None` without one.
+pub fn at_from_tags(tags: &[String]) -> Option<String> {
+    value_from_tags("at", tags)
 }
 
 /// The picture file of the last scene tag, or `None` without one.
@@ -151,6 +157,7 @@ mod tests {
             "portrait: keeper",
             "side: right",
             "map: ravine",
+            "at: cairn",
             "image: art/shrine.png",
             "dice: overlay",
         ]);
@@ -160,6 +167,7 @@ mod tests {
         assert_eq!(portrait_from_tags(&tags), Some("keeper".to_string()));
         assert_eq!(side_from_tags(&tags), Some("right".to_string()));
         assert_eq!(map_from_tags(&tags), Some("ravine".to_string()));
+        assert_eq!(at_from_tags(&tags), Some("cairn".to_string()));
         assert_eq!(image_from_tags(&tags), Some("art/shrine.png".to_string()));
         assert_eq!(dice_from_tags(&tags), Some("overlay".to_string()));
     }
@@ -191,6 +199,11 @@ mod tests {
             Some("right".to_string()),
             "the last side tag wins"
         );
+    }
+
+    #[test]
+    fn the_alt_tag_is_not_an_at_tag() {
+        assert_eq!(at_from_tags(&tags(&["alt: at the cairn"])), None);
     }
 
     #[test]
