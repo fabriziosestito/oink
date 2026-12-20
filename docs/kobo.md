@@ -107,10 +107,16 @@ why.
 - Use the page arrows on the screen, or the page-turn buttons, to move through a
   long scene, choice list, or inventory.
 - The buttons at the top right open the character sheet, the map, the
-  inventory, the log, and the save slots. The top bar has room for two. If a
-  game has more, the first shows as a word and the rest are in the **⋯** menu.
-  Tap an item in the inventory to see its details.
+  inventory, the log, and the save slots. The top bar has room for two buttons.
+  If a game has more, the first button shows as a word. Tap **⋯** next to it to
+  see the others in a small menu. Tap an item in the inventory to see its
+  details.
 - Tap **Back** to leave a page, then the story, then the application.
+
+The Kobo player puts the buttons of both bars in the top bar, in the order of
+`config.yaml`. The first button in that order is the one that shows as a word.
+To choose it, list it first. For example, `buttons: [map, sheet, inventory,
+log, menu]` shows **Map**, and puts **Sheet** in the **⋯** menu.
 
 The values of the game's top bar show in a thin line under the title. The
 values of its bottom bar show in a thin line at the bottom of the screen.
