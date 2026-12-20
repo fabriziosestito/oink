@@ -80,6 +80,11 @@ default for `bottom_bar` is all five buttons. The default for `top_bar` is
 an empty list. An empty list draws no buttons. The buttons open the fixed
 pages. The buttons do not depend on the mode of the scene.
 
+A player with little room can draw fewer buttons than the list holds. If the
+Kobo player has more than two buttons, it shows the first one and puts the rest
+in a menu. See
+[Kobo](../kobo.md#play).
+
 ## Characters
 
 `characters` names the characters a scene can show. The key is the id from the
