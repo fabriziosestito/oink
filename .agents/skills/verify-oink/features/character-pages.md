@@ -6,9 +6,8 @@ and past notices. Closing a page shows the same scene again.
 ## Sub-features
 
 - `pages-sheet` shows characteristics, abilities, and more over several pages.
-- `pages-map` shows the map label and a legend: where the character is, and a
-  number for each marked spot. With `--images halfblocks` the marked map
-  picture draws above the legend.
+- `pages-map` opens the map page. [Map](./map.md) covers the map page in
+  full.
 - `pages-inventory` lists items, and Enter opens an item.
 - `pages-log` lists past notices, newest first.
 - `pages-click` opens a page from the top bar.
