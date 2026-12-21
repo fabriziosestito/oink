@@ -4,13 +4,15 @@
 //! no file, network, or terminal access. Device players supply the target,
 //! the screen metrics, and the input events.
 //!
-//! The [`config`] and [`content`] modules are always available. They read
-//! the `ui` block of `config.yaml` and build the center page without a
-//! renderer dependency, so the terminal player can reuse the presentation
-//! settings. The drawing modules sit behind the `render` feature.
+//! The [`config`], [`content`], and [`map`] modules are always available.
+//! They read the `ui` block of `config.yaml`, build the center page, and
+//! mark the map picture without a renderer dependency, so the terminal
+//! player can reuse the presentation settings. The drawing modules sit
+//! behind the `render` feature.
 
 pub mod config;
 pub mod content;
+pub mod map;
 pub mod reader;
 
 #[cfg(feature = "render")]
@@ -36,6 +38,7 @@ pub use content::{
 pub use input::{Action, BarButton, Effect, Focus, Key, UiState};
 #[cfg(feature = "render")]
 pub use layout::{DirtyZones, Zones};
+pub use map::{LegendLine, LegendMark, MapSpot, MapView};
 #[cfg(feature = "render")]
 pub use metrics::{FontSize, Metrics};
 pub use reader::{diagnostic, notice, outcome_word, passive_result, NoticeKind, ReaderNotice};

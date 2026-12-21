@@ -12,14 +12,29 @@ use ratatui::widgets::{
 use ratatui::Frame;
 use std::collections::BTreeMap;
 
-use crate::picture::{Art, Picture};
+use crate::picture::{paint_half_blocks, Art, Picture};
 use crate::wrap;
 use oink_bundle::THE_END;
 
 use super::app::{App, Screen, Side, Status};
 use super::dice::{self, DiceArt};
+use super::map::MapArt;
 use super::text;
 use super::theme::Theme;
+
+pub struct ComposedArt {
+    pub dice: DiceArt,
+    pub map: MapArt,
+}
+
+impl ComposedArt {
+    pub fn new(dir: &std::path::Path, painter: &crate::picture::Painter) -> Self {
+        Self {
+            dice: DiceArt::new(painter.clone()),
+            map: MapArt::new(dir, painter.clone()),
+        }
+    }
+}
 
 /// Cells kept free on each side of the column.
 const MARGIN: u16 = 2;
@@ -33,7 +48,7 @@ pub fn draw(
     cover: Option<&mut Picture>,
     portrait: Art,
     image: Art,
-    dice: &mut DiceArt,
+    composed: &mut ComposedArt,
 ) {
     let area = frame.area();
     if area.height < 6 || area.width < 2 * MARGIN + 4 {
@@ -85,10 +100,11 @@ pub fn draw(
     let column = column(body);
     match app.screen {
         Screen::Cover => draw_cover(frame, column, app, theme, cover),
+        Screen::Panel(View::Map) => draw_map(frame, column, app, theme, &mut composed.map),
         Screen::Panel(view) => draw_panel(frame, column, app, theme, view),
         Screen::Menu => draw_menu(frame, column, app, theme),
         Screen::Item => draw_item(frame, column, app, theme, image),
-        Screen::Dice => draw_dice(frame, column, app, theme, dice),
+        Screen::Dice => draw_dice(frame, column, app, theme, &mut composed.dice),
         Screen::Combat => draw_combat(frame, column, app, theme),
         Screen::CombatPick(_) => draw_combat_pick(frame, column, app, theme),
         Screen::Page | Screen::End => draw_page(frame, column, body, app, theme, portrait, image),
@@ -307,7 +323,7 @@ fn draw_dice(frame: &mut Frame, column: Rect, app: &App, theme: &Theme, dice: &m
     for (index, area) in dice::dice_areas(rolled, dice_area).into_iter().enumerate() {
         match dice.image(rolled, index) {
             Some(dice::DieArt::Photo(picture)) => picture.render(frame, area),
-            Some(dice::DieArt::Generated(art)) => dice::paint(frame, area, art),
+            Some(dice::DieArt::Generated(art)) => paint_half_blocks(frame, area, art),
             None => {}
         }
     }
@@ -366,6 +382,36 @@ fn draw_panel(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme, vie
         );
     }
 }
+
+fn draw_map(frame: &mut Frame, column: Rect, app: &mut App, theme: &Theme, art: &mut MapArt) {
+    let mut legend = column;
+    if let Some(map) = app.map_view().filter(|map| art.can_draw(map)) {
+        app.sync_panel(View::Map, column.width as usize, column.height as usize);
+        let needed = row_count(app.panel_pager.lines().len()).saturating_add(2);
+        let room = column.height.saturating_sub(needed);
+        if room >= MIN_MAP_ROWS {
+            let drawn = art.draw(
+                frame,
+                Rect {
+                    height: room,
+                    ..column
+                },
+                &map,
+            );
+            if drawn > 0 {
+                let top = drawn + 1;
+                legend = Rect {
+                    y: column.y + top,
+                    height: column.height - top,
+                    ..column
+                };
+            }
+        }
+    }
+    draw_panel(frame, legend, app, theme, View::Map);
+}
+
+const MIN_MAP_ROWS: u16 = 6;
 
 /// The save and load menu: one save row and one load row per numbered slot.
 ///
@@ -671,9 +717,7 @@ fn draw_page(
         .choices
         .iter()
         .enumerate()
-        .map(|(index, runs)| {
-            text::choice_lines(index, runs, index == app.selected, false, width, theme)
-        })
+        .map(|(index, runs)| text::choice_lines(index, runs, index == app.selected, width, theme))
         .collect();
     let choice_rows: u16 = choices.iter().map(|lines| row_count(lines.len())).sum();
     let choices_height = if choice_rows == 0 {
@@ -931,11 +975,23 @@ mod tests {
     }
 
     fn render_with(app: &mut App, width: u16, height: u16, portrait: Art, image: Art) -> Buffer {
+        let painter = crate::picture::Painter::halfblocks();
+        let mut composed = ComposedArt::new(std::path::Path::new("."), &painter);
+        render_composed(app, width, height, portrait, image, &mut composed)
+    }
+
+    fn render_composed(
+        app: &mut App,
+        width: u16,
+        height: u16,
+        portrait: Art,
+        image: Art,
+        composed: &mut ComposedArt,
+    ) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let theme = Theme::colored();
-        let mut dice = DiceArt::new(crate::picture::Painter::halfblocks());
         terminal
-            .draw(|frame| draw(frame, app, &theme, None, portrait, image, &mut dice))
+            .draw(|frame| draw(frame, app, &theme, None, portrait, image, composed))
             .unwrap();
         terminal.backend().buffer().clone()
     }
@@ -1394,7 +1450,8 @@ mod tests {
         let rolled = check.dice.clone().expect("the check rolled dice");
         let mut terminal = Terminal::new(TestBackend::new(40, 16)).unwrap();
         let theme = Theme::colored();
-        let mut dice = DiceArt::new(crate::picture::Painter::probe(crate::picture::Images::Text));
+        let painter = crate::picture::Painter::probe(crate::picture::Images::Text);
+        let mut composed = ComposedArt::new(std::path::Path::new("."), &painter);
         terminal
             .draw(|frame| {
                 draw(
@@ -1404,7 +1461,7 @@ mod tests {
                     None,
                     Art::Missing,
                     Art::Missing,
-                    &mut dice,
+                    &mut composed,
                 )
             })
             .unwrap();
@@ -1545,5 +1602,91 @@ mod tests {
             app.button_areas.is_empty(),
             "stale button targets must not survive the resize"
         );
+    }
+
+    fn ravine() -> (App, std::path::PathBuf) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/high-pass");
+        let bundle = oink_bundle::Bundle::open(&dir).expect("the demo opens");
+        let engine = oink_bundle::game::load(&bundle, Some(7)).expect("the demo loads");
+        let ui = oink_ui::UiConfig::from_config(&bundle.config).expect("the ui block parses");
+        let presentation = crate::tui::app::Presentation {
+            top_bar: ui.top_bar,
+            bottom_bar: ui.bottom_bar,
+            characters: ui.characters,
+            maps: ui.maps,
+            marks: crate::tui::theme::Marks::Unicode,
+        };
+        let saves = crate::saves::Saves::new(std::env::temp_dir().join("oink-map-view-saves"), 3);
+        let mut app = App::new(engine, false, presentation, saves, false).unwrap();
+        for _ in 0..40 {
+            let here = app
+                .map_view()
+                .and_then(|map| map.here)
+                .map(|spot| spot.label);
+            if here.as_deref() == Some("Warning cairn") {
+                app.update(Action::Open(View::Map)).unwrap();
+                return (app, dir);
+            }
+            match app.screen {
+                Screen::Page => app.update(Action::Pick(0)).unwrap(),
+                _ => app.update(Action::Confirm).unwrap(),
+            }
+        }
+        panic!("the demo never reached the ravine");
+    }
+
+    fn legend_row(rows: &[String], text: &str) -> usize {
+        rows.iter()
+            .position(|row| row.trim() == text)
+            .unwrap_or_else(|| panic!("no `{text}` row: {rows:?}"))
+    }
+
+    #[test]
+    fn in_text_mode_the_map_page_shows_the_numbered_legend_alone() {
+        let (mut app, dir) = ravine();
+        let painter = crate::picture::Painter::probe(crate::picture::Images::Text);
+        let mut composed = ComposedArt::new(&dir, &painter);
+        let buffer = render_composed(&mut app, 60, 24, Art::Missing, Art::Missing, &mut composed);
+        let rows = lines_of(&buffer);
+        assert!(
+            rows.iter().any(|row| row.contains("The Ravine")),
+            "{rows:?}"
+        );
+        let here = legend_row(&rows, "◉ You are here: Warning cairn");
+        assert_eq!(legend_row(&rows, "1  The shrine"), here + 1);
+        assert!(
+            rows.iter()
+                .all(|row| !row.contains('▀') && !row.contains('◆')),
+            "no picture and no choices as locations: {rows:?}"
+        );
+        let x = rows[here]
+            .find('◉')
+            .map(|byte| rows[here][..byte].chars().count());
+        let cell = buffer.cell((x.unwrap() as u16, here as u16)).unwrap();
+        assert!(cell.modifier.contains(Modifier::BOLD), "the mark is bold");
+    }
+
+    #[test]
+    fn with_half_blocks_the_map_page_draws_the_marked_map_above_the_legend() {
+        let (mut app, dir) = ravine();
+        let mut composed = ComposedArt::new(&dir, &crate::picture::Painter::halfblocks());
+        let buffer = render_composed(&mut app, 60, 30, Art::Missing, Art::Missing, &mut composed);
+        let rows = lines_of(&buffer);
+        let here = legend_row(&rows, "◉ You are here: Warning cairn");
+        assert_eq!(legend_row(&rows, "1  The shrine"), here + 1);
+        let picture: Vec<usize> = (0..rows.len())
+            .filter(|row| rows[*row].contains('▀'))
+            .collect();
+        assert!(picture.len() > 6, "the map draws: {rows:?}");
+        assert!(
+            picture.iter().all(|row| *row < here),
+            "the legend sits under the map"
+        );
+        let black =
+            (0..buffer.area.width).flat_map(|x| picture.iter().map(move |y| (x, *y as u16)));
+        let inked = black
+            .filter_map(|position| buffer.cell(position))
+            .any(|cell| cell.fg == ratatui::style::Color::Rgb(0, 0, 0));
+        assert!(inked, "the markers are drawn in ink");
     }
 }

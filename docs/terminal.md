@@ -89,6 +89,14 @@ symbols. A terminal does not tell oink which font it uses. If your terminal font
 is a Nerd Font, set `OINK_NERD_FONT=1` to get the icons. To turn the icons off,
 set `OINK_NERD_FONT=0`.
 
+## Read the map
+
+Press `a` to open the map page. It shows the picture of the active map. A
+ringed dot marks where the character is. A numbered circle marks each spot the
+story marked, and the list under the map names each number. With
+`--images text`, in a terminal that draws no pictures, or for a map without a
+picture, the page shows the list only.
+
 ## Read the dice
 
 Some scenes open a dice page after a roll. It shows one picture for each die, the

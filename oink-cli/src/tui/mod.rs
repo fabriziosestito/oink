@@ -5,6 +5,7 @@
 mod app;
 mod dice;
 mod faces;
+mod map;
 mod text;
 mod theme;
 mod view;
@@ -30,9 +31,9 @@ use ratatui::DefaultTerminal;
 use crate::picture::{Art, Images, Painter, Picture};
 use crate::saves::Saves;
 use app::{Action, App, Presentation, Screen};
-use dice::DiceArt;
 use oink_bundle::{game, Bundle, THE_END};
 use theme::{Marks, Theme};
+use view::ComposedArt;
 
 /// Rows one notch of the mouse wheel scrolls.
 const WHEEL_ROWS: u16 = 3;
@@ -108,13 +109,14 @@ fn play(
         true => cover_image.map(|picture| painter.view(picture)),
         false => None,
     };
-    let mut dice_art = DiceArt::new(painter.clone());
+    let mut composed = ComposedArt::new(&bundle.dir, &painter);
     let saves = Saves::beside(&bundle.dir, crate::saves::SAVE_SLOTS);
     let presentation = Presentation {
         top_bar: ui.top_bar,
         bottom_bar: ui.bottom_bar,
         characters: ui.characters,
         maps: ui.maps,
+        marks: theme.marks,
     };
     let mut app = App::new(
         engine,
@@ -167,7 +169,7 @@ fn play(
                     cover.as_mut(),
                     portrait,
                     image,
-                    &mut dice_art,
+                    &mut composed,
                 )
             })?;
             app.notice = None;

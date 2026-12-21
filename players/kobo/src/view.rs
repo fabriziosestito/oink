@@ -11,8 +11,9 @@ use kobo_sdk::{
 };
 
 use crate::pages::{self, Block};
-use crate::story::{MapView, Story};
+use crate::story::Story;
 use crate::{App, Panel, View, DEMO_LABEL, SLOTS};
+use oink_ui::map::MapView;
 
 impl App {
     /// Build the screen for the current state and hand it to the runtime.
@@ -421,16 +422,9 @@ pub fn map_builder(map: &MapView, picture: Option<(TilePicture, u16)>) -> Screen
         ..kobo_sdk::TextPresentation::default()
     };
     let plain = kobo_sdk::TextPresentation::default();
-    if let Some(here) = &map.here {
-        let line = Block::styled(&[
-            (HERE_MARK, mark),
-            (&format!("You are here: {}", here.label), plain),
-        ]);
-        builder = builder.rich_text(&line.text, line.spans, Block::presentation());
-    }
-    for (number, spot) in map.numbered() {
-        let lead = number.map_or_else(|| "·  ".to_owned(), |number| format!("{number}  "));
-        let line = Block::styled(&[(&lead, mark), (&spot.label, plain)]);
+    for line in map.legend() {
+        let lead = line.mark.lead(HERE_MARK);
+        let line = Block::styled(&[(&lead, mark), (&line.text, plain)]);
         builder = builder.rich_text(&line.text, line.spans, Block::presentation());
     }
     builder

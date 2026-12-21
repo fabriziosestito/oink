@@ -8,12 +8,14 @@ use oink_core::oink_rulebook::{Character, Item, Rulebook};
 use oink_core::{CheckRecord, CombatAction, Combatant, Engine, EngineError, Event, DEFAULT_MODE};
 use oink_ui::{
     reader::{self, ReaderNotice},
-    BarConfig, CharacterConfig, Log, MapConfig, Pager, Panel, Stat, StatKind, TextStyle, Tone,
-    View, LOG_ENTRIES,
+    BarConfig, CharacterConfig, Log, MapConfig, MapView, Pager, Panel, Stat, StatKind, TextStyle,
+    Tone, View, LOG_ENTRIES,
 };
 use ratatui::layout::{Position, Rect};
 use std::collections::{BTreeMap, VecDeque};
+use unicode_width::UnicodeWidthStr;
 
+use super::theme::Marks;
 use crate::saves::{Saves, SlotState};
 
 /// The `# dice: <id>` id that shows the checks of a scene as the dice
@@ -30,6 +32,7 @@ pub struct Presentation {
     pub characters: BTreeMap<String, CharacterConfig>,
     /// The maps of the fixed map page, keyed by id.
     pub maps: BTreeMap<String, MapConfig>,
+    pub marks: Marks,
 }
 
 impl Default for Presentation {
@@ -42,6 +45,7 @@ impl Default for Presentation {
             bottom_bar: BarConfig::default(),
             characters: BTreeMap::new(),
             maps: BTreeMap::new(),
+            marks: Marks::default(),
         }
     }
 }
@@ -306,6 +310,7 @@ pub struct App {
     maps: BTreeMap<String, MapConfig>,
     /// The active map of the map page, from the last `# map: <id>` tag.
     active_map: Option<String>,
+    marks: Marks,
     engine: Engine,
     /// The column width the panel lines were built for.
     panel_columns: usize,
@@ -352,6 +357,7 @@ impl App {
             bottom_bar,
             characters,
             maps,
+            marks,
         } = presentation;
         let event = engine.start()?;
         let mut app = Self {
@@ -387,6 +393,7 @@ impl App {
             characters,
             maps,
             active_map: None,
+            marks,
             engine,
             panel_columns: 0,
             panel_view: None,
@@ -1083,29 +1090,26 @@ impl App {
         }
     }
 
-    /// The fixed map page: the active map label and the locations of the
-    /// current scene. Map geometry is future work; the page lists the
-    /// choices as locations for now.
     fn map_panel(&self, columns: usize) -> Panel {
-        let mut lines = Vec::new();
-        if self.active_map.is_none() {
-            lines.extend(text_lines("No map referenced yet.", columns, Tone::Dim));
-        } else if self.page.choices.is_empty() {
-            lines.extend(text_lines(
-                "No locations in this scene.",
-                columns,
-                Tone::Dim,
-            ));
-        } else {
-            for runs in &self.page.choices {
-                let text: String = runs.iter().map(|run| run.text.as_str()).collect();
-                lines.extend(text_lines(&format!("◆ {text}"), columns, Tone::Ink));
-            }
-        }
+        let lines = match self.map_view() {
+            None => text_lines("No map referenced yet.", columns, Tone::Dim),
+            Some(map) => map
+                .legend()
+                .iter()
+                .flat_map(|line| {
+                    legend_lines(&line.mark.lead(self.marks.map_here()), &line.text, columns)
+                })
+                .collect(),
+        };
         Panel {
             title: self.map_title(),
             lines,
         }
+    }
+
+    pub fn map_view(&self) -> Option<MapView> {
+        let id = self.active_map.as_deref()?;
+        Some(MapView::new(&self.maps, id, &self.engine.map_marks()))
     }
 
     /// The label of the active map, or `Map` without one.
@@ -1503,7 +1507,30 @@ fn item_ids(lines: &[oink_ui::Line]) -> Vec<String> {
     ids
 }
 
-/// One plain text block wrapped to `columns`, as panel lines.
+fn legend_lines(mark: &str, label: &str, columns: usize) -> Vec<oink_ui::Line> {
+    let span = |text: String, tone: Tone| oink_ui::Span {
+        text,
+        emphasis: markup::Emphasis::default(),
+        tone,
+    };
+    let lead = mark.width();
+    let indent = " ".repeat(lead);
+    crate::wrap::wrap_plain(label, columns.saturating_sub(lead).max(1))
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let first = match index {
+                0 => span(mark.to_owned(), Tone::Accent),
+                _ => span(indent.clone(), Tone::Ink),
+            };
+            oink_ui::Line {
+                spans: vec![first, span(text, Tone::Ink)],
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
 fn text_lines(text: &str, columns: usize, tone: Tone) -> Vec<oink_ui::Line> {
     crate::wrap::wrap_plain(text, columns)
         .into_iter()
@@ -2413,7 +2440,7 @@ Two ways down.
     }
 
     #[test]
-    fn the_map_page_opens_and_lists_the_locations() {
+    fn the_map_page_opens_and_shows_the_legend_not_the_choices() {
         let mut app = app();
         app.update(Action::Open(View::Map)).unwrap();
         assert_eq!(app.screen, Screen::Panel(View::Map));
@@ -2427,7 +2454,6 @@ Two ways down.
             .collect();
         assert!(lines.contains(&"No map referenced yet.".to_string()));
 
-        // After the image scene names a map, the page lists its locations.
         app.update(Action::Close).unwrap();
         app.update(Action::Pick(0)).unwrap();
         app.update(Action::Confirm).unwrap();
@@ -2440,8 +2466,10 @@ Two ways down.
             .iter()
             .map(|line| line.text())
             .collect();
-        assert!(lines.contains(&"◆ The bridge".to_string()));
-        assert!(lines.contains(&"◆ The scree".to_string()));
+        assert!(
+            lines.iter().all(|line| !line.contains("The bridge")),
+            "the choices are not map spots: {lines:?}"
+        );
         app.update(Action::Close).unwrap();
         assert_eq!(app.screen, Screen::Page);
     }

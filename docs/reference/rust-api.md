@@ -465,6 +465,35 @@ and `Panel::log` wrap to a column count. `Pager` splits the lines into pages by
 row count and keeps the page breaks of the panel. `View` names the fixed pages
 a reader shows: `Sheet`, `Map`, `Inventory`, `Log`, and `Menu`.
 
+The `map` module is always compiled too. It builds the map page and marks
+the map picture:
+
+```rust
+use oink_ui::map::{draw_marks, MapView};
+
+let map = MapView::new(&ui.maps, "ravine", &engine.map_marks());
+for line in map.legend() {
+    println!("{}{}", line.mark.lead("◉ "), line.text);
+}
+// Mark a grey picture of `width` by `height` pixels in place, with
+// markers of at least 10 pixels radius.
+draw_marks(width, height, 10.0, &map, |x, y, value| {
+    grey[(y * width + x) as usize] = value;
+});
+```
+
+`MapView::new` resolves the map ID and the `MapMarks` IDs against the
+`ui` maps. An unknown ID keeps the raw ID and has no place on the picture.
+`legend` lists the place of the character first, then each marked spot.
+`LegendMark` is the lead of a line: `Here`, `Number(n)` for a spot the map
+names, or `Unnamed` for an unknown spot. `lead` takes the text of the
+`Here` mark, because each player draws it in its own font. `draw_marks`
+draws a bullseye at the place of the character and a numbered disc on each
+numbered spot. A marker grows with the picture and never shrinks below the
+minimum radius, in pixels, that the player still shows legibly. The callback
+sets one grey value inside the picture, so each player draws on its own pixel
+format.
+
 A device player draws both bars with `draw_reader`. Each bar is a `ReaderBar`,
 with the `Header` values on the left and the `BarButton` list on the right. A
 bar that sets both `stats` and `buttons` draws both lists.
