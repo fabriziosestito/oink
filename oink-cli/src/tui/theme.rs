@@ -46,6 +46,13 @@ impl Marks {
         }
     }
 
+    pub fn map_here(self) -> &'static str {
+        match self {
+            Self::Unicode => "◉ ",
+            Self::Nerd => "\u{f05dd} ",
+        }
+    }
+
     pub fn fighter(self) -> &'static str {
         match self {
             Self::Unicode => "⚔ ",

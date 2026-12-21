@@ -14,8 +14,6 @@ use std::collections::HashMap;
 use image::{DynamicImage, Rgb, RgbImage};
 use oink_core::oink_rulebook::{DiceRoll, Die, RollKind};
 use ratatui::layout::Rect;
-use ratatui::style::Color;
-use ratatui::Frame;
 
 use super::faces;
 use crate::picture::{Painter, Picture};
@@ -235,28 +233,6 @@ pub fn dice_areas(roll: &DiceRoll, area: Rect) -> Vec<Rect> {
     areas
 }
 
-/// Paint one die picture into `area` as half blocks: each cell carries two
-/// art pixels, the upper one as its foreground and the lower one as its
-/// background. The picture is the size of the area, so no resampling takes
-/// place and the art stays legible on every terminal.
-pub fn paint(frame: &mut Frame, area: Rect, art: &RgbImage) {
-    let width = area.width.min(art.width() as u16);
-    let rows = area.height.min(art.height().div_ceil(2) as u16);
-    for row in 0..rows {
-        for column in 0..width {
-            let x = u32::from(column);
-            let y = u32::from(row) * 2;
-            let upper = art.get_pixel(x, y).0;
-            let lower = art.get_pixel(x, y + 1).0;
-            if let Some(cell) = frame.buffer_mut().cell_mut((area.x + column, area.y + row)) {
-                cell.set_symbol("▀")
-                    .set_fg(Color::Rgb(upper[0], upper[1], upper[2]))
-                    .set_bg(Color::Rgb(lower[0], lower[1], lower[2]));
-            }
-        }
-    }
-}
-
 /// The ring of the coin.
 fn ring(canvas: &mut RgbImage, ink: u8) {
     let radius = 6.5f32;
@@ -354,6 +330,7 @@ mod tests {
     use super::*;
     use crate::picture::{Images, Painter};
     use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
     use ratatui::Terminal;
 
     fn roll(die: Die, dice: Vec<u16>, kept: Vec<bool>) -> DiceRoll {
@@ -466,7 +443,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(DIE_CELLS, DIE_ROWS)).unwrap();
         let art = die_image(Die::D6, "4", true);
         terminal
-            .draw(|frame| paint(frame, frame.area(), &art))
+            .draw(|frame| crate::picture::paint_half_blocks(frame, frame.area(), &art))
             .unwrap();
         let buffer = terminal.backend().buffer();
         let cell = buffer.cell((5, 0)).unwrap();

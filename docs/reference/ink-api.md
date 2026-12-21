@@ -180,10 +180,10 @@ The four layouts differ in what they draw:
   runs the rounds through its own menu. See [Combat](#combat).
 
 The map is not a layout. The `map` tag sets the active map that the fixed map
-page shows. See [UI configuration](ui.md#fixed-pages-and-modes). The map page
-lists the locations the current scene offers. The `at` tag and the
-[map marks](#map-marks) functions tell the map page where the character is
-and which spots to mark.
+page shows. See [UI configuration](ui.md#fixed-pages-and-modes). The `at`
+tag and the [map marks](#map-marks) functions tell the map page where the
+character is and which spots to mark. See [Maps](ui.md#maps) for how the map
+page draws them.
 
 The player resolves character and map IDs against the `ui.characters` and
 `ui.maps` blocks of `config.yaml`. See the

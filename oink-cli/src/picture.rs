@@ -3,8 +3,9 @@
 //! the alt text instead, unless the player asks for the Unicode half
 //! blocks. The cover and the dialog portraits draw through the same painter.
 
-use image::DynamicImage;
+use image::{DynamicImage, RgbImage};
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use ratatui::Frame;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Picker, ProtocolType};
@@ -124,10 +125,39 @@ impl Painter {
         self.picker.protocol_type() != ProtocolType::Halfblocks
     }
 
+    pub fn half_blocks(&self) -> bool {
+        self.picker.protocol_type() == ProtocolType::Halfblocks
+    }
+
+    pub fn cell_pixels(&self) -> (u32, u32) {
+        let size = self.picker.font_size();
+        (u32::from(size.width), u32::from(size.height))
+    }
+
     /// Prepare `picture` for drawing.
     pub fn view(&self, picture: DynamicImage) -> Picture {
         Picture {
             protocol: self.picker.new_resize_protocol(picture),
+        }
+    }
+}
+
+pub fn paint_half_blocks(frame: &mut Frame, area: Rect, art: &RgbImage) {
+    let width = area.width.min(art.width() as u16);
+    let rows = area.height.min(art.height().div_ceil(2) as u16);
+    for row in 0..rows {
+        for column in 0..width {
+            let x = u32::from(column);
+            let y = u32::from(row) * 2;
+            let upper = art.get_pixel(x, y).0;
+            let lower = art
+                .get_pixel_checked(x, y + 1)
+                .map_or(upper, |pixel| pixel.0);
+            if let Some(cell) = frame.buffer_mut().cell_mut((area.x + column, area.y + row)) {
+                cell.set_symbol("▀")
+                    .set_fg(Color::Rgb(upper[0], upper[1], upper[2]))
+                    .set_bg(Color::Rgb(lower[0], lower[1], lower[2]));
+            }
         }
     }
 }

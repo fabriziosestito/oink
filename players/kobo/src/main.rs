@@ -7,7 +7,6 @@
 
 mod dice_art;
 mod dice_faces;
-mod map_art;
 mod pages;
 mod story;
 mod view;
@@ -162,6 +161,8 @@ fn tallest_fitting(mut low: u16, mut high: u16, fits: impl Fn(u16) -> bool) -> O
 
 const MIN_MAP_MM: u16 = 20;
 
+const MIN_MARK_RADIUS: f32 = 10.0;
+
 /// Everything the application knows.
 pub struct App {
     pub view: View,
@@ -199,7 +200,7 @@ pub struct App {
 }
 
 pub struct MapPicture {
-    pub key: story::MapView,
+    pub key: oink_ui::map::MapView,
     pub picture: TilePicture,
     pub mm: u16,
 }
@@ -571,17 +572,9 @@ impl App {
                 .unwrap_or(low)
                 .min(low);
         let mut grey = fitted.into_grey();
-        let marked: Vec<((u8, u8), usize)> = map
-            .numbered()
-            .filter_map(|(number, spot)| Some((spot.at?, number?)))
-            .collect();
-        map_art::mark_map(
-            &mut grey,
-            width,
-            height,
-            map.here.as_ref().and_then(|spot| spot.at),
-            &marked,
-        );
+        oink_ui::map::draw_marks(width, height, MIN_MARK_RADIUS, &map, |x, y, value| {
+            grey[(y * width + x) as usize] = value;
+        });
         let handle = PictureHandle(self.next_picture);
         self.next_picture = self.next_picture.saturating_add(1);
         if let Some(picture) = context.put_picture(handle, width, height, grey) {

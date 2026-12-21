@@ -199,24 +199,17 @@ pub fn notice_lines(notice: &ReaderNotice, width: usize, theme: &Theme) -> Vec<L
     wrap_lines(&[(sign, style), (notice.text.as_str(), style)], width)
 }
 
-/// One numbered choice, wrapped, continuation lines indented under the
-/// text. The selected choice is highlighted across the full width. A map
-/// choice carries a location marker before the text.
 pub fn choice_lines(
     number: usize,
     runs: &[Run],
     selected: bool,
-    marker: bool,
     width: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
     let label = format!("{}. ", number + 1);
     let indent = label.chars().count();
     let text_width = width.saturating_sub(indent).max(1);
-    let mut pieces = pieces(runs, theme.choice);
-    if marker {
-        pieces.insert(0, ("◆ ", theme.choice_number));
-    }
+    let pieces = pieces(runs, theme.choice);
     let mut lines = Vec::new();
     for (index, line) in wrap::wrap(&pieces, text_width).into_iter().enumerate() {
         let mut spans = Vec::with_capacity(line.len() + 1);
@@ -557,28 +550,19 @@ mod tests {
     fn choices_number_the_first_line_and_indent_the_rest() {
         let theme = Theme::colored();
         let runs = markup::parse("Open the heavy door and step through");
-        let lines = choice_lines(0, &runs, false, false, 20, &theme);
+        let lines = choice_lines(0, &runs, false, 20, &theme);
         assert_eq!(
             lines.iter().map(text).collect::<Vec<String>>(),
             vec!["1. Open the heavy", "   door and step", "   through"]
         );
         assert_eq!(lines[0].spans[0].style, theme.choice_number);
 
-        let selected = choice_lines(1, &runs, true, false, 20, &theme);
+        let selected = choice_lines(1, &runs, true, 20, &theme);
         assert!(selected.iter().all(|line| line.width() == 20));
         assert!(selected[0]
             .spans
             .iter()
             .all(|span| span.style.add_modifier.contains(Modifier::REVERSED)));
-    }
-
-    #[test]
-    fn a_map_choice_carries_the_location_marker() {
-        let theme = Theme::colored();
-        let runs = markup::parse("The rope bridge");
-        let lines = choice_lines(0, &runs, false, true, 40, &theme);
-        assert_eq!(text(&lines[0]), "1. ◆ The rope bridge");
-        assert_eq!(lines[0].spans[1].style, theme.choice_number);
     }
 
     #[test]

@@ -117,10 +117,14 @@ back to the raw id as the display name.
 Each entry has a `label` and two optional fields.
 
 `label` is the display name. It is required. The map page draws the label
-and the locations that the current scene offers. An id that is not in the
-block falls back to the raw id as the label.
+above the map. An id that is not in the block falls back to the raw id as
+the label.
 
 `image` is the path of the map picture, relative to the bundle directory.
+The map page draws the picture with a bullseye where the character is and a
+numbered disc on each marked spot. A list under the picture names the place
+of the character and each number. A player that draws no pictures, or a map
+without a picture, shows the list only.
 
 `spots` names the places on the map. The key is the spot id that the story
 uses in the `# at: <spot>` tag and in `mark_spot`. See the
