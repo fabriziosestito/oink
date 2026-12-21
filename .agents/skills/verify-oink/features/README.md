@@ -39,6 +39,8 @@ Each file has a title, one paragraph, and four sections in this order:
   overlay, level-up, the ending, and the exit.
 - [Fight](./fight.md): the combat screen, all five actions, and the return to the story.
 - [Character pages](./character-pages.md): sheet, map, inventory, item, and log.
+- [Map](./map.md): the legend, the place and the marks after the story moves,
+  and the marked map picture.
 - [Save and load](./save-and-load.md): slots, empty slots, and a new process.
 - [Transcript](./transcript.md): scripted runs, debug details, and errors.
 - [3DS player](./3ds-player.md): views, choices, dice, pictures, paging, and saves
