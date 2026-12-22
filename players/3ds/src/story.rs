@@ -27,6 +27,7 @@ use oink_core::{CombatAction, Engine};
 use oink_ui::config::UiConfig;
 use oink_ui::content;
 use oink_ui::content::{Log, Scene};
+use oink_ui::map::MapView;
 use oink_ui::reader;
 
 pub struct Story {
@@ -454,24 +455,27 @@ impl Story {
         panel_lines(content::Panel::log(entries, 1000).lines)
     }
 
-    /// The configured maps, with the active one marked.
+    /// The active map, with the reader's place and the marked spots.
+    pub fn map_view(&self) -> Option<MapView> {
+        let id = self.active_map.as_deref()?;
+        Some(MapView::new(&self.ui.maps, id, &self.engine.map_marks()))
+    }
+
+    /// The map page as text, for a map without a picture: the map name,
+    /// then the legend.
     pub fn map_lines(&self) -> Vec<PanelLine> {
-        let active = self.active_map.as_deref();
-        let mut lines = Vec::new();
-        for (id, map) in &self.ui.maps {
-            let mark = if Some(id.as_str()) == active {
-                "* "
-            } else {
-                "  "
-            };
-            lines.push(PanelLine::text(format!("{mark}{}", map.label)));
-        }
-        if lines.is_empty() {
-            lines.push(PanelLine::text("This game has no maps."));
-        } else if let Some(active) = active.and_then(|id| self.ui.maps.get(id)) {
-            lines.insert(0, PanelLine::text(format!("Now: {}", active.label)));
-            lines.insert(1, PanelLine::text(String::new()));
-        }
+        let Some(map) = self.map_view() else {
+            return vec![PanelLine::text("No map referenced yet.")];
+        };
+        let mut lines = vec![PanelLine {
+            text: map.label.clone(),
+            heading: true,
+        }];
+        lines.extend(
+            map.legend()
+                .into_iter()
+                .map(|line| PanelLine::text(format!("{}{}", line.mark.lead(""), line.text))),
+        );
         lines
     }
 

@@ -494,6 +494,13 @@ minimum radius, in pixels, that the player still shows legibly. The callback
 sets one grey value inside the picture, so each player draws on its own pixel
 format.
 
+A player that draws shapes instead of pixels, such as the 3DS player, uses
+the same geometry. `markers` returns each `Marker` with its `MarkerKind`
+(`Here` or `Number(n)`), its centre, its radius, and the width of its ring,
+in the order to draw them. Each marker has a white halo of `HALO` pixels
+around it. `number_squares` returns the squares of the pixel digits inside a
+numbered disc.
+
 A device player draws both bars with `draw_reader`. Each bar is a `ReaderBar`,
 with the `Header` values on the left and the `BarButton` list on the right. A
 bar that sets both `stats` and `buttons` draws both lists.

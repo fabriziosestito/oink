@@ -124,6 +124,17 @@ extern "C" {
         params: *const C2D_DrawParams,
         tint: C2D_ImageTint,
     ) -> bool;
+    pub fn C2D_DrawEllipse(
+        x: f32,
+        y: f32,
+        z: f32,
+        w: f32,
+        h: f32,
+        c0: u32,
+        c1: u32,
+        c2: u32,
+        c3: u32,
+    ) -> bool;
     pub fn C2D_DrawRectangle(
         x: f32,
         y: f32,
@@ -183,6 +194,26 @@ pub unsafe fn scene_begin(target: C3D_RenderTarget, width: u32, height: u32) {
 /// Must run inside a prepared frame and scene.
 pub unsafe fn rect_solid(x: f32, y: f32, z: f32, w: f32, h: f32, color: u32) -> bool {
     C2D_DrawRectangle(x, y, z, w, h, color, color, color, color)
+}
+
+/// C2D_DrawCircleSolid from citro2d's base.h, as a Rust helper, around a
+/// centre instead of from a corner.
+///
+/// # Safety
+/// Must run inside a prepared frame and scene.
+pub unsafe fn circle_solid(x: f32, y: f32, z: f32, radius: f32, color: u32) -> bool {
+    let side = radius * 2.0;
+    C2D_DrawEllipse(
+        x - radius,
+        y - radius,
+        z,
+        side,
+        side,
+        color,
+        color,
+        color,
+        color,
+    )
 }
 
 /// C2D_DrawImageAt from citro2d's base.h, as a Rust helper: the image with

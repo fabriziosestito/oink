@@ -36,8 +36,10 @@ cache.
 - The shoulder buttons (L and R, plus ZL and ZR on New models) cycle the
   views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
   out of the rotation.
-- The Sheet, the Map, and the Log show their panels; the Map marks
-  the active map of the scene. These menus take no touch interaction.
+- The Sheet, the Map, and the Log show their panels. The Map draws the
+  picture of the active map with the reader's place and the marked spots,
+  and puts its legend on the touch page. These menus take no touch
+  interaction.
 - The Inventory lists the carried items, and a tap on one opens its page
   on the reading page: description, weight, tags, consumable flag, count,
   and picture when the game has one.
