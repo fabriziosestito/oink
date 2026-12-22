@@ -30,7 +30,7 @@ $T start target/edge.oink
 ```
 
 - **Views.** Run `$T tap 1 3`, then `$T press L` and `$T expect 3`. One press goes from Text back to Saves. Run `$T press R` and `$T expect 2`.
-- **Map.** Run `$T tap 1`, `$T tap 1`, `$T press R`, `$T press R`, and `$T snap map`. The page shows `Now: The Ravine`. Run `$T press L` and `$T press L`.
+- **No map.** Run `$T tap 1`, `$T tap 1`, `$T press R`, `$T press R`, and `$T snap map`. The edge game names no map, so the page shows `No map referenced yet.`. Run `$T press L` and `$T press L`.
 - **Speaker.** Run `$T tap 2` and `$T snap speaker`. The page starts with `The Shrine-Keeper`.
 - **Picture.** Run `$T tap 3`, `$T expect 1`, and `$T snap picture`. Run `$T tap 1`.
 - **Saves.** Run `$T press L`, `$T tap 2`, and `$T saves`. The list has `slot-1.json` and `auto.json`, and no `.tmp` file. Run `$T tap 5` and `$T expect 3`. The load returns to the scene.
@@ -40,6 +40,7 @@ $T start target/edge.oink
 - **Long ending.** Run `$T tap 3`, `$T expect 1`, `$T tap 1`, `$T expect 2`, and `$T snap ending`. The last page has Previous and Restart.
 - **Look once.** Run `$T sheet all map speaker picture dice damaged ending`, then open `target/verify-oink/3ds/evidence/all.png`.
 - **Clean up.** Run `$T stop`.
+- **Demo map.** Run `$T start` with no archive, then `$T tap 1 1.5` to open The High Pass. Run `$T tap 1`, `$T tap 1`, `$T press R`, `$T press R`, and `$T snap demo-map`. The top screen shows the map picture, with a bullseye at the cairn and a disc with `1` at the shrine. The touch screen shows `You are here: Warning cairn` and `The shrine`, each after a small copy of its marker. Run `$T stop`.
 
 ## Gotchas
 

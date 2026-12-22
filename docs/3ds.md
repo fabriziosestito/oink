@@ -135,6 +135,11 @@ screen and tap on the bottom screen.
 
 The views are Text, Sheet, Map, Inventory, Log, and Saves.
 
+The Map view shows the map picture on the top screen. A ringed dot marks where
+the character is, and a numbered circle marks each spot the story marked. The
+touch screen shows the legend, which names your place and each number. A map
+without a picture shows the legend as text on the top screen.
+
 - Long scenes and lists have buttons for the next and the previous page.
 - In the Inventory, tap an item to see its details.
 - If a scene has a picture, tap **Show picture** to see it and **Back to text** to

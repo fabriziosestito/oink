@@ -108,12 +108,65 @@ impl LegendMark {
     }
 }
 
-/// Draw the markers of `map` into a picture of `width` by `height` pixels:
-/// a numbered white disc with a black ring on each numbered spot, and a
-/// bullseye where the character stands. A marker grows with the picture and
-/// never shrinks below `min_radius` pixels, the smallest the player still
-/// shows legibly. `paint` sets the grey value of one pixel inside the
-/// picture, so a player draws on its own pixel format.
+/// One marker on a map picture of a given size, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Marker {
+    pub kind: MarkerKind,
+    pub centre: (f32, f32),
+    /// The outer radius of the black ring, without the white halo.
+    pub radius: f32,
+    /// The width of the black ring of a numbered disc.
+    pub ring: f32,
+}
+
+/// What a marker shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerKind {
+    /// The bullseye of the character's place.
+    Here,
+    /// A white disc with this number in a black ring.
+    Number(usize),
+}
+
+/// The white halo around every marker, in pixels.
+pub const HALO: f32 = 3.0;
+
+/// The markers of `map` on a picture of `width` by `height` pixels, in
+/// drawing order: the numbered discs, then the bullseye on top. A marker
+/// grows with the picture and never shrinks below `min_radius` pixels,
+/// the smallest the player still shows legibly. A marker near an edge
+/// moves inside, so its halo stays whole.
+pub fn markers(width: f32, height: f32, min_radius: f32, map: &MapView) -> Vec<Marker> {
+    let radius = (width.min(height) / 18.0).max(min_radius);
+    let place = |(x, y): (u8, u8), outer: f32| {
+        let reach = outer + HALO;
+        let along = |percent: u8, size: f32| {
+            (f32::from(percent.min(100)) * size / 100.0)
+                .clamp(reach.min(size / 2.0), (size - reach).max(size / 2.0))
+        };
+        (along(x, width), along(y, height))
+    };
+    let numbered = map.numbered().filter_map(|(number, spot)| {
+        let ring = radius * 0.8;
+        Some(Marker {
+            kind: MarkerKind::Number(number?),
+            centre: place(spot.at?, ring),
+            radius: ring,
+            ring: (radius / 7.0).max(2.0),
+        })
+    });
+    let here = map.here.as_ref().and_then(|spot| spot.at).map(|at| Marker {
+        kind: MarkerKind::Here,
+        centre: place(at, radius),
+        radius,
+        ring: radius * 0.2,
+    });
+    numbered.chain(here).collect()
+}
+
+/// Draw the markers of `map` into a picture of `width` by `height` pixels,
+/// as [`markers`] places them. `paint` sets the grey value of one pixel
+/// inside the picture, so a player draws on its own pixel format.
 pub fn draw_marks(
     width: u32,
     height: u32,
@@ -121,40 +174,42 @@ pub fn draw_marks(
     map: &MapView,
     mut paint: impl FnMut(u32, u32, u8),
 ) {
-    let radius = (width.min(height) as f32 / 18.0).max(min_radius);
-    for (number, spot) in map.numbered() {
-        let (Some(number), Some(at)) = (number, spot.at) else {
-            continue;
-        };
-        let ring = radius * 0.8;
-        let thickness = (radius / 7.0).max(2.0);
-        let centre = stamp(&mut paint, width, height, at, ring, |depth| {
-            if depth < -HALO {
-                None
-            } else if (0.0..=thickness).contains(&depth) {
-                Some(0)
-            } else {
-                Some(255)
+    for marker in markers(width as f32, height as f32, min_radius, map) {
+        let Marker {
+            centre,
+            radius,
+            ring,
+            ..
+        } = marker;
+        match marker.kind {
+            MarkerKind::Number(number) => {
+                stamp(&mut paint, width, height, centre, radius, |depth| {
+                    if depth < -HALO {
+                        None
+                    } else if (0.0..=ring).contains(&depth) {
+                        Some(0)
+                    } else {
+                        Some(255)
+                    }
+                });
+                draw_number(&mut paint, width, height, centre, radius - ring, number);
             }
-        });
-        draw_number(&mut paint, width, height, centre, ring - thickness, number);
-    }
-    if let Some(at) = map.here.as_ref().and_then(|spot| spot.at) {
-        stamp(&mut paint, width, height, at, radius, |depth| {
-            if depth < -HALO {
-                None
-            } else if depth < 0.0 {
-                Some(255)
-            } else if depth <= radius * 0.2 || depth >= radius * 0.45 {
-                Some(0)
-            } else {
-                Some(255)
+            MarkerKind::Here => {
+                stamp(&mut paint, width, height, centre, radius, |depth| {
+                    if depth < -HALO {
+                        None
+                    } else if depth < 0.0 {
+                        Some(255)
+                    } else if depth <= radius * 0.2 || depth >= radius * 0.45 {
+                        Some(0)
+                    } else {
+                        Some(255)
+                    }
+                });
             }
-        });
+        }
     }
 }
-
-const HALO: f32 = 3.0;
 
 const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b101, 0b101, 0b111],
@@ -169,39 +224,48 @@ const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b111, 0b001, 0b111],
 ];
 
-fn draw_number(
-    paint: &mut impl FnMut(u32, u32, u8),
-    width: u32,
-    height: u32,
-    (cx, cy): (f32, f32),
-    inner: f32,
-    number: usize,
-) {
+/// The black squares of `number` in the disc of a numbered marker around
+/// `centre`, with `inner` the radius inside its ring: the digits of a 3 by 5
+/// pixel font, one column apart, each font pixel a square of whole pixels.
+/// Each square is its left, top, and side, in pixels.
+pub fn number_squares((cx, cy): (f32, f32), inner: f32, number: usize) -> Vec<(i64, i64, u32)> {
     let digits: Vec<usize> = number
         .to_string()
         .bytes()
         .map(|digit| usize::from(digit - b'0'))
         .collect();
     let columns = digits.len() * 4 - 1;
-    let box_side = inner * 1.3;
-    let scale = (box_side / columns.max(5) as f32).floor().max(1.0) as u32;
-    let left = cx as i64 - i64::from(scale) * columns as i64 / 2;
-    let top = cy as i64 - i64::from(scale) * 5 / 2;
+    let side = (inner * 1.3 / columns.max(5) as f32).floor().max(1.0) as u32;
+    let step = i64::from(side);
+    let left = cx as i64 - step * columns as i64 / 2;
+    let top = cy as i64 - step * 5 / 2;
+    let mut squares = Vec::new();
     for (place, digit) in digits.iter().enumerate() {
         for (row, bits) in DIGITS[*digit].iter().enumerate() {
             for column in 0..3 {
-                if bits & (0b100 >> column) == 0 {
-                    continue;
+                if bits & (0b100 >> column) != 0 {
+                    let x = left + step * (place as i64 * 4 + column);
+                    squares.push((x, top + step * row as i64, side));
                 }
-                let x0 = left + i64::from(scale) * (place as i64 * 4 + column);
-                let y0 = top + i64::from(scale) * row as i64;
-                for y in y0..y0 + i64::from(scale) {
-                    for x in x0..x0 + i64::from(scale) {
-                        if (0..i64::from(width)).contains(&x) && (0..i64::from(height)).contains(&y)
-                        {
-                            paint(x as u32, y as u32, 0);
-                        }
-                    }
+            }
+        }
+    }
+    squares
+}
+
+fn draw_number(
+    paint: &mut impl FnMut(u32, u32, u8),
+    width: u32,
+    height: u32,
+    centre: (f32, f32),
+    inner: f32,
+    number: usize,
+) {
+    for (x0, y0, side) in number_squares(centre, inner, number) {
+        for y in y0..y0 + i64::from(side) {
+            for x in x0..x0 + i64::from(side) {
+                if (0..i64::from(width)).contains(&x) && (0..i64::from(height)).contains(&y) {
+                    paint(x as u32, y as u32, 0);
                 }
             }
         }
@@ -212,19 +276,11 @@ fn stamp(
     paint: &mut impl FnMut(u32, u32, u8),
     width: u32,
     height: u32,
-    (x, y): (u8, u8),
+    (cx, cy): (f32, f32),
     radius: f32,
     shade: impl Fn(f32) -> Option<u8>,
-) -> (f32, f32) {
+) {
     let reach = radius + HALO;
-    let place = |percent: u8, size: u32| {
-        let wanted = f32::from(percent.min(100)) * size as f32 / 100.0;
-        wanted.clamp(
-            reach.min(size as f32 / 2.0),
-            (size as f32 - reach).max(size as f32 / 2.0),
-        )
-    };
-    let (cx, cy) = (place(x, width), place(y, height));
     let span = |centre: f32, size: u32| {
         let low = (centre - reach).floor().max(0.0) as u32;
         let high = ((centre + reach).ceil() as u32).min(size);
@@ -239,7 +295,6 @@ fn stamp(
             }
         }
     }
-    (cx, cy)
 }
 
 #[cfg(test)]

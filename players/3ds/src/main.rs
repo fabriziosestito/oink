@@ -1575,8 +1575,19 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         scene_begin(top, 240, 400);
         C2D_ViewReset();
         rect_solid(0.0, 0.0, 0.5, 240.0, BAR_H, BAR);
+        let map_view = if view == VIEW_MAP {
+            story.as_ref().and_then(Story::map_view)
+        } else {
+            None
+        };
+        let map_picture = map_view
+            .as_ref()
+            .and_then(|map| map.image.clone())
+            .filter(|name| story.as_ref().is_some_and(|story| story.has_picture(name)));
         let title_source = if view == VIEW_LIBRARY {
             String::from("Library")
+        } else if let Some(map) = &map_view {
+            format!("Map: {}", map.label)
         } else if view != VIEW_SCENE {
             VIEW_TITLES[view].to_owned()
         } else {
@@ -1646,7 +1657,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     INK,
                 );
             }
-        } else if (view == VIEW_SCENE && scene_image) || (view == VIEW_INVENTORY && item_image) {
+        } else if (view == VIEW_SCENE && scene_image)
+            || (view == VIEW_INVENTORY && item_image)
+            || map_picture.is_some()
+        {
             // The scene or item picture, fitted into the page. The demo's
             // art ships as tex3ds textures in the romfs (converted at
             // build time by `make 3ds-art`), so the first tap imports one
@@ -1654,7 +1668,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             // card have no such file: their PNGs decode on a thread, and
             // the placeholder covers the wait and a missing or
             // undecodable picture.
-            let name: Option<String> = if view == VIEW_SCENE {
+            let name: Option<String> = if view == VIEW_MAP {
+                map_picture.clone()
+            } else if view == VIEW_SCENE {
                 story
                     .as_ref()
                     .and_then(|story| story.page_picture().map(str::to_owned))
@@ -1682,9 +1698,16 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     // The picture sits under the title bar, in the prose
                     // area: it starts at PROSE_TOP and keeps the bottom
                     // margin, so it never covers the bar.
-                    let scale = (216.0 / w).min(330.0 / h).min(1.0);
+                    // A map fills the page from the top. Its legend is on the
+                    // touch screen, beside it in the book hold.
+                    let room = 350.0;
+                    let scale = (216.0 / w).min(room / h).min(1.0);
                     let x = (240.0 - w * scale) / 2.0;
-                    let y = 40.0 + (330.0 - h * scale) / 2.0;
+                    let y = if map_view.is_some() {
+                        PROSE_TOP
+                    } else {
+                        40.0 + (330.0 - h * scale) / 2.0
+                    };
                     draw_image_at(
                         C2D_Image {
                             tex: image.tex,
@@ -1696,6 +1719,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         scale,
                         scale,
                     );
+                    if let Some(map) = &map_view {
+                        let marks =
+                            oink_ui::map::markers(w * scale, h * scale, MIN_MARK_RADIUS, map);
+                        for (index, marker) in marks.iter().enumerate() {
+                            let (cx, cy) = marker.centre;
+                            draw_marker(marker, x + cx, y + cy, index);
+                        }
+                    }
                     drawn = true;
                 } else {
                     let queued = pending.as_ref().is_some_and(|(q, _)| q == name);
@@ -1792,6 +1823,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 y += LINE_H;
             }
         }
+        if let Some(map) = map_view.as_ref().filter(|_| map_picture.is_some()) {
+            draw_legend(&rig, &map.legend(), ROW_TOP + 4.0);
+        }
         rect_solid(0.0, 308.0, 0.5, 240.0, 12.0, BAR);
 
         // SYNCDRAW blocks inside FrameBegin until the vblank, so the drawn
@@ -1799,6 +1833,87 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         // would spend two vblanks on every answer; the idle path above
         // keeps the loop ticking when nothing draws.
         C3D_FrameEnd(0);
+    }
+}
+
+/// The smallest marker radius on the map picture, in pixels: a smaller disc
+/// would not hold its number.
+const MIN_MARK_RADIUS: f32 = 12.5;
+/// The marker radius in the map legend.
+const LEGEND_MARK_RADIUS: f32 = 9.0;
+const LEGEND_LINE_H: f32 = 24.0;
+const WHITE: u32 = color32(0xFF, 0xFF, 0xFF, 0xFF);
+const BLACK: u32 = color32(0x00, 0x00, 0x00, 0xFF);
+
+/// The legend of a map, one line per marker from `top` down: a small copy
+/// of the marker on the picture, then its text.
+unsafe fn draw_legend(rig: &Rig, legend: &[oink_ui::map::LegendLine], top: f32) {
+    let mut line_y = top;
+    for (index, line) in legend.iter().enumerate() {
+        let kind = match line.mark {
+            oink_ui::map::LegendMark::Here => Some(oink_ui::map::MarkerKind::Here),
+            oink_ui::map::LegendMark::Number(number) => {
+                Some(oink_ui::map::MarkerKind::Number(number))
+            }
+            oink_ui::map::LegendMark::Unnamed => None,
+        };
+        if let Some(kind) = kind {
+            let radius = LEGEND_MARK_RADIUS;
+            let marker = oink_ui::map::Marker {
+                kind,
+                centre: (0.0, 0.0),
+                radius,
+                ring: if kind == oink_ui::map::MarkerKind::Here {
+                    radius * 0.2
+                } else {
+                    1.2
+                },
+            };
+            draw_marker(
+                &marker,
+                12.0 + radius + 3.0,
+                line_y + LEGEND_LINE_H / 2.0,
+                index,
+            );
+        }
+        let (text, scale) = fit_text(rig, &line.text, SCALE, SCALE_HINT, PROSE_MAX_W - 30.0);
+        let text = rig.parse(&text);
+        C2D_DrawText(
+            &text,
+            C2D_WITH_COLOR,
+            42.0,
+            line_y + (LEGEND_LINE_H - 30.0 * scale) / 2.0,
+            0.6,
+            scale,
+            scale,
+            INK,
+        );
+        line_y += LEGEND_LINE_H;
+    }
+}
+
+/// One map marker around `x`, `y`, as the shared map model shapes it: a
+/// white halo, then the bullseye of the reader's place or a numbered disc.
+/// Overlapping circles need rising depths, so each marker of the page takes
+/// its own `index`.
+unsafe fn draw_marker(marker: &oink_ui::map::Marker, x: f32, y: f32, index: usize) {
+    let z = 0.62 + index as f32 * 0.02;
+    let radius = marker.radius;
+    circle_solid(x, y, z, radius + oink_ui::map::HALO, WHITE);
+    circle_solid(x, y, z + 0.004, radius, BLACK);
+    match marker.kind {
+        oink_ui::map::MarkerKind::Here => {
+            circle_solid(x, y, z + 0.008, radius * 0.8, WHITE);
+            circle_solid(x, y, z + 0.012, radius * 0.55, BLACK);
+        }
+        oink_ui::map::MarkerKind::Number(number) => {
+            let inner = radius - marker.ring;
+            circle_solid(x, y, z + 0.008, inner, WHITE);
+            for (left, top, side) in oink_ui::map::number_squares((x, y), inner, number) {
+                let side = side as f32;
+                rect_solid(left as f32, top as f32, z + 0.012, side, side, BLACK);
+            }
+        }
     }
 }
 
