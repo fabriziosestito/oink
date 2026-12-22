@@ -56,9 +56,9 @@ cache.
 ### With the dev container
 
 The easiest way to get the toolchain is the dev container in `.devcontainer/`:
-it ships devkitARM, a pinned Rust nightly with rust-src, clang, and cargo-3ds,
-so Docker is all you need on the host. Open the repository in any editor with
-dev container support, or build straight from a shell:
+it ships devkitARM, a pinned Rust nightly with rust-src, clang, cargo-3ds, and
+ImageMagick, so Docker is all you need on the host. Open the repository in any
+editor with dev container support, or build straight from a shell:
 
 ```sh
 docker build -t oink-3ds .devcontainer
@@ -77,7 +77,8 @@ clang with libclang for the ctru-sys bindings.
 
 1. Install devkitPro with devkitARM. Follow the
    [devkitPro getting started guide](https://devkitpro.org/wiki/Getting_Started).
-2. Set `DEVKITPRO` and `DEVKITARM`, and put the devkitPro tools and the
+2. Install ImageMagick for the picture scripts.
+3. Set `DEVKITPRO` and `DEVKITARM`, and put the devkitPro tools and the
    devkitARM linker on your `PATH` (the build calls `arm-none-eabi-gcc`,
    `tex3ds`, `smdhtool`, and `3dsxtool` by name):
 
@@ -87,14 +88,14 @@ clang with libclang for the ctru-sys bindings.
    export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH
    ```
 
-3. Install Rust nightly, the rust-src component, and clippy:
+4. Install Rust nightly, the rust-src component, and clippy:
 
    ```sh
    rustup toolchain install nightly
    rustup component add rust-src clippy --toolchain nightly
    ```
 
-4. Install cargo-3ds:
+5. Install cargo-3ds:
 
    ```sh
    cargo install --locked cargo-3ds
@@ -110,8 +111,9 @@ make 3ds-release     # release .3dsx
 The crate is its own workspace. You can also run `cargo 3ds build` in
 `players/3ds` directly.
 
-The dice face photos convert to textures with tex3ds, which ships with
-devkitPro:
+The picture scripts scale pictures larger than 1024 px down to fit the 3DS
+texture limit, and name the picture when a conversion fails. The dice face
+photos convert to textures with tex3ds, which ships with devkitPro:
 
 ```sh
 make 3ds-dice             # players/assets/dice -> romfs textures

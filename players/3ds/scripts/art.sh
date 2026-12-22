@@ -11,15 +11,16 @@
 #   sh players/3ds/scripts/art.sh examples/high-pass players/3ds/romfs/art
 #   sh players/3ds/scripts/art.sh path/to/game <card>/3ds/oink/<game>/art
 set -e
+. "$(dirname "$0")/tex3ds.sh"
 SRC=${1:-examples/high-pass}
 DST=${2:-players/3ds/romfs/art}
 rm -rf "$DST"
 mkdir -p "$DST"
-find "$SRC" -name '*.png' | while read -r png; do
+find "$SRC" -name '*.png' | while IFS= read -r png; do
     rel=${png#"$SRC"/}
     out="$DST/$rel.t3x"
     mkdir -p "$(dirname "$out")"
-    tex3ds -f rgba5551 -o "$out" "$png"
+    tex3ds_convert "$png" "$out"
 done
 find "$DST" -name '*.t3x' | sed "s|^$DST/||; s|\.t3x$||" | sort > "$DST/index.txt"
 find "$DST" -name '*.t3x' | wc -l

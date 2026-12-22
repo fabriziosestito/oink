@@ -4,5 +4,6 @@
 # tex3ds from devkitPro on the PATH. Invoked by `make 3ds-logo` from the
 # repository root.
 set -e
-tex3ds -f rgba5551 -o players/3ds/romfs/logo.t3x assets/logo.png
+. "$(dirname "$0")/tex3ds.sh"
+tex3ds_convert assets/logo.png players/3ds/romfs/logo.t3x
 ls -l players/3ds/romfs/logo.t3x

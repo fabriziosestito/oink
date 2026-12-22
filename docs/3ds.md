@@ -23,7 +23,7 @@ Run the commands from the root of the oink checkout.
 ### With Docker
 
 The dev container has the whole toolchain. It holds devkitARM, a pinned Rust
-nightly with rust-src, clang, and cargo-3ds:
+nightly with rust-src, clang, cargo-3ds, and ImageMagick:
 
 ```sh
 docker build -t oink-3ds .devcontainer
@@ -38,7 +38,7 @@ container, so the build output belongs to you.
 
 1. Install devkitPro with devkitARM. Follow the
    [devkitPro getting started guide](https://devkitpro.org/wiki/Getting_Started).
-2. Install clang with libclang.
+2. Install clang with libclang, and ImageMagick for the picture scripts.
 3. Set the devkitPro variables:
 
    ```sh
@@ -98,7 +98,9 @@ The library lists the built-in game first, then your games by file name.
 ### Make the pictures load faster
 
 The console is slow to read the pictures inside a `.oink` file. You can convert
-them on the computer instead. This needs `tex3ds`, which comes with devkitPro.
+them on the computer instead. This needs `tex3ds`, which comes with devkitPro,
+and ImageMagick. The script scales pictures larger than 1024 px down to fit the
+3DS texture limit, and names the picture when a conversion fails.
 
 1. Pack the game without pictures:
 
