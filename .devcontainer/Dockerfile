@@ -6,7 +6,7 @@ FROM devkitpro/devkitarm:20260610@sha256:116afba8df8453961de2936ffab20dd441edf4d
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464
 
-RUN apk add --no-cache bash build-base clang-21 curl git libstdc++ openssh-client openssl-dev pkgconf rustup
+RUN apk add --no-cache bash build-base clang-21 curl git imagemagick-7 libstdc++ openssh-client openssl-dev pkgconf rustup
 
 COPY --from=devkitpro /opt/devkitpro /opt/devkitpro
 
