@@ -62,6 +62,7 @@ make 3ds             # build the debug .3dsx
 make 3ds-release     # build the release .3dsx
 make 3ds-demo        # pack the demo into the romfs
 make 3ds-dice        # convert the dice photos with tex3ds
+make 3ds-marks       # convert the line marks with tex3ds
 make 3ds-lint        # formatting and clippy
 make 3ds-test        # compile the tests
 make 3ds-copy SD=/run/media/$USER/<card>

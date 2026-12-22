@@ -27,7 +27,6 @@ use std::ffi::CString;
 use std::sync::mpsc;
 
 use ctru::prelude::*;
-use oink_core::markup::{Emphasis, Run};
 
 mod c2d;
 mod dice;
@@ -35,7 +34,7 @@ mod images;
 mod saves;
 mod story;
 use c2d::*;
-use story::Story;
+use story::{Look, Mark, Piece, Story};
 
 extern "C" {
     // libctru: unlocks the 804 MHz CPU and the L2 cache on New models, and
@@ -84,6 +83,11 @@ const BODY: u32 = color32(0x4A, 0x46, 0x41, 0xFF);
 const BAR: u32 = color32(0xB7, 0xB4, 0xAD, 0xFF);
 const BUTTON: u32 = color32(0xD6, 0xD3, 0xCD, 0xFF);
 const BUTTON_TAP: u32 = color32(0x8F, 0x8C, 0x85, 0xFF);
+/// The grey of the reader's lines: check results and the fight round.
+const MUTED_INK: u32 = color32(0x7A, 0x76, 0x70, 0xFF);
+/// The light grey wash behind a roll outcome, a gain or a loss, and a
+/// fighter close to defeat.
+const WASH: u32 = color32(0xD8, 0xD5, 0xCE, 0xFF);
 
 // The page metrics, in framebuffer (book) coordinates. The system font at
 // scale 0.5 draws 15 px lines, so the prose area holds 22 lines under the
@@ -95,6 +99,8 @@ const LINE_H: f32 = 15.0;
 const BAR_H: f32 = 28.0;
 const PROSE_TOP: f32 = 40.0;
 const PROSE_MAX_W: f32 = 216.0;
+/// The room of the mark in front of a check, fight, or notice line.
+const MARK_W: f32 = 17.0;
 const LINES_PER_PAGE: usize = 22;
 
 // The touch page rows. A row wraps its label to more lines, because a
@@ -254,20 +260,24 @@ impl Rig {
     }
 }
 
-/// A piece of one wrapped line with one emphasis, at its offset from the
+/// A piece of one wrapped line with one look, at its offset from the
 /// start of the line.
 #[derive(Clone)]
 struct Span {
     text: String,
-    emphasis: Emphasis,
+    look: Look,
     x: f32,
 }
 
-/// One line of the reading page.
+/// One line of the reading page. The first line of a check, fight, or
+/// notice block carries its mark, and every line of such a block starts
+/// after the mark.
 #[derive(Clone)]
 struct PageLine {
     spans: Vec<Span>,
     heading: bool,
+    mark: Option<Mark>,
+    indent: f32,
 }
 
 impl PageLine {
@@ -278,11 +288,16 @@ impl PageLine {
         if !text.is_empty() {
             spans.push(Span {
                 text,
-                emphasis: Emphasis::default(),
+                look: Look::default(),
                 x: 0.0,
             });
         }
-        Self { spans, heading }
+        Self {
+            spans,
+            heading,
+            mark: None,
+            indent: 0.0,
+        }
     }
 }
 
@@ -290,22 +305,22 @@ impl PageLine {
 /// paragraph costs one cache lookup per word, and the widths accumulate,
 /// so a scene re-wraps in the time its new words take to parse. Explicit
 /// newlines stay, and a single word wider than the page goes on its own
-/// line whole. A word can hold more than one emphasis, as in `**bo**ld`.
-unsafe fn wrap_runs(rig: &Rig, runs: &[Run], scale: f32, max_w: f32) -> Vec<Vec<Span>> {
+/// line whole. A word can hold more than one look, as in `**bo**ld`.
+unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Vec<Vec<Span>> {
     let space = rig.space_advance() * scale;
     let mut lines = Vec::new();
     let mut line: Vec<Span> = Vec::new();
     let mut line_w = 0.0f32;
-    let mut word: Vec<(String, Emphasis)> = Vec::new();
-    let chars = runs
+    let mut word: Vec<(String, Look)> = Vec::new();
+    let chars = pieces
         .iter()
-        .flat_map(|run| run.text.chars().map(|ch| (ch, run.emphasis)));
+        .flat_map(|piece| piece.text.chars().map(|ch| (ch, piece.look)));
     // The last newline closes the last word and the last line.
-    for (ch, emphasis) in chars.chain([('\n', Emphasis::default())]) {
+    for (ch, look) in chars.chain([('\n', Look::default())]) {
         if !ch.is_whitespace() {
             match word.last_mut() {
-                Some((text, last)) if *last == emphasis => text.push(ch),
-                _ => word.push((ch.to_string(), emphasis)),
+                Some((text, last)) if *last == look => text.push(ch),
+                _ => word.push((ch.to_string(), look)),
             }
             continue;
         }
@@ -318,17 +333,17 @@ unsafe fn wrap_runs(rig: &Rig, runs: &[Run], scale: f32, max_w: f32) -> Vec<Vec<
             if !line.is_empty() {
                 line_w += space;
             }
-            for (index, (text, emphasis)) in word.drain(..).enumerate() {
+            for (index, (text, look)) in word.drain(..).enumerate() {
                 let x = line_w;
                 line_w += rig.width(&text, scale);
                 match line.last_mut() {
-                    Some(span) if span.emphasis == emphasis => {
+                    Some(span) if span.look == look => {
                         if index == 0 {
                             span.text.push(' ');
                         }
                         span.text.push_str(&text);
                     }
-                    _ => line.push(Span { text, emphasis, x }),
+                    _ => line.push(Span { text, look, x }),
                 }
             }
         }
@@ -340,13 +355,13 @@ unsafe fn wrap_runs(rig: &Rig, runs: &[Run], scale: f32, max_w: f32) -> Vec<Vec<
     lines
 }
 
-/// `wrap_runs` for a text without emphasis.
+/// `wrap_pieces` for a text without emphasis.
 unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
-    let run = Run {
+    let piece = Piece {
         text: text.to_owned(),
-        emphasis: Emphasis::default(),
+        look: Look::default(),
     };
-    wrap_runs(rig, &[run], scale, max_w)
+    wrap_pieces(rig, &[piece], scale, max_w)
         .into_iter()
         .map(|line| line.into_iter().map(|span| span.text).collect())
         .collect()
@@ -356,13 +371,13 @@ unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
 /// face, so bold draws twice with a small offset, and italic leans the text.
 unsafe fn draw_span(rig: &Rig, span: &Span, x: f32, y: f32, color: u32) {
     let text = rig.parse(&span.text);
-    let passes: &[f32] = if span.emphasis.bold {
+    let passes: &[f32] = if span.look.emphasis.bold {
         &[0.0, 0.6]
     } else {
         &[0.0]
     };
     C2D_ViewTranslate(x, y + LINE_H);
-    if span.emphasis.italic {
+    if span.look.emphasis.italic {
         C2D_ViewShear(-0.2, 0.0);
     }
     for offset in passes {
@@ -631,7 +646,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut combat_menu: Option<CombatMenu> = None;
     let mut scene_error: Option<String> = None;
     let mut picture_cache = images::Cache::new();
-    let mut dice_faces = dice::Faces::new();
+    let mut dice_faces = dice::Faces::new("dice");
+    let mut marks = dice::Faces::new("marks");
     // The picture decoding on its own thread: one name at a time, with the
     // channel reporting the decoded pixels back to the loop.
     let mut pending: Option<(String, mpsc::Receiver<Decoded>)> = None;
@@ -711,10 +727,15 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             if i > 0 {
                                 current_lines.push(PageLine::plain("", false));
                             }
-                            for spans in wrap_runs(&rig, block, SCALE, PROSE_MAX_W) {
+                            let indent = if block.mark.is_some() { MARK_W } else { 0.0 };
+                            let wrapped =
+                                wrap_pieces(&rig, &block.pieces, SCALE, PROSE_MAX_W - indent);
+                            for (n, spans) in wrapped.into_iter().enumerate() {
                                 current_lines.push(PageLine {
                                     spans,
                                     heading: false,
+                                    mark: block.mark.filter(|_| n == 0),
+                                    indent,
                                 });
                             }
                         }
@@ -1775,10 +1796,23 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 .enumerate()
             {
                 let y = PROSE_TOP + LINE_H * i as f32;
+                if let Some(mark) = line.mark.and_then(|mark| marks.get(mark.stem())) {
+                    draw_image_at(mark.image, 12.0, y + 1.0, 0.6, 1.0, 1.0);
+                }
                 for span in &line.spans {
-                    let strong = line.heading || span.emphasis.bold;
-                    let color = if strong { INK } else { BODY };
-                    draw_span(&rig, span, 12.0 + span.x, y, color);
+                    let x = 12.0 + line.indent + span.x;
+                    if span.look.washed {
+                        let w = rig.width(&span.text, SCALE);
+                        rect_solid(x - 2.0, y, 0.55, w + 4.0, LINE_H - 1.0, WASH);
+                    }
+                    let color = if line.heading || span.look.emphasis.bold {
+                        INK
+                    } else if span.look.muted {
+                        MUTED_INK
+                    } else {
+                        BODY
+                    };
+                    draw_span(&rig, span, x, y, color);
                 }
             }
             if pages > 1 {

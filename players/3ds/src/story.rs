@@ -39,10 +39,9 @@ pub struct Story {
     pub rulebook: Rc<Rulebook>,
     pub ui: UiConfig,
     pub scene: Scene,
-    /// The prose of the page as blocks of emphasis runs: the paragraphs first,
-    /// then the compact passive results, the fight lines, and the reader
-    /// notices.
-    pub blocks: Vec<Vec<Run>>,
+    /// The prose of the page: the paragraphs first, then the compact passive
+    /// results, the fight lines, and the reader notices.
+    pub blocks: Vec<Block>,
     /// The action menu of the running fight, in the order the touch page
     /// shows it. Empty outside a fight.
     pub combat_actions: Vec<CombatAction>,
@@ -318,55 +317,226 @@ impl Story {
         self.dice_queue = dice_queue_for(&self.scene);
         self.blocks = self
             .scene_heading()
-            .map(|text| bold(&text))
+            .map(|text| Block::new(None, &[(&text, BOLD)]))
             .into_iter()
             .collect();
         for paragraph in &self.scene.paragraphs {
             if paragraph.iter().any(|run| !run.text.trim().is_empty()) {
-                self.blocks.push(paragraph.clone());
+                self.blocks.push(Block::from_runs(paragraph));
             }
         }
         for check in &self.scene.checks {
             if check.dice.is_none() {
-                self.blocks
-                    .push(plain(&reader::passive_result(check, &self.rulebook)));
+                self.blocks.push(check_block(check, &self.rulebook));
             }
         }
         if let Some(combat) = &self.scene.combat {
-            for line in combat.lines() {
-                self.blocks.push(plain(&line));
-            }
+            self.blocks.extend(fight_blocks(combat));
         }
         for change in &changes {
             if let Some(notice) = reader::notice(change, &self.rulebook) {
-                self.blocks.push(plain(&notice.text));
+                self.blocks.push(notice_block(&notice));
                 self.log.push(notice.text);
             }
         }
         if self.scene.ending {
             self.log.push(oink_bundle::THE_END.to_owned());
-            self.blocks.push(plain(oink_bundle::THE_END));
+            self.blocks
+                .push(Block::new(None, &[(oink_bundle::THE_END, Look::default())]));
         }
     }
 }
 
-/// One block of text without emphasis.
-fn plain(text: &str) -> Vec<Run> {
-    vec![Run {
-        text: text.to_owned(),
-        emphasis: Emphasis::default(),
-    }]
+/// How a piece of the reading page looks: its emphasis, the lighter grey of
+/// the reader's lines, and the grey wash behind the words that matter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Look {
+    pub emphasis: Emphasis,
+    pub muted: bool,
+    pub washed: bool,
 }
 
-/// One block of bold text.
-fn bold(text: &str) -> Vec<Run> {
-    vec![Run {
-        text: text.to_owned(),
+const BOLD: Look = Look {
+    emphasis: Emphasis {
+        bold: true,
+        italic: false,
+    },
+    muted: false,
+    washed: false,
+};
+
+const MUTED: Look = Look {
+    emphasis: Emphasis {
+        bold: false,
+        italic: false,
+    },
+    muted: true,
+    washed: false,
+};
+
+/// One run of text with one look.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    pub text: String,
+    pub look: Look,
+}
+
+/// The mark in front of a check, fight, or notice line, as the Kobo player
+/// draws it. Each mark is a texture in `romfs:/marks`, because the console
+/// font has none of these symbols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Die,
+    Swords,
+    Item,
+    Perk,
+    Ability,
+    Condition,
+    Gain,
+    Loss,
+    Rules,
+}
+
+impl Mark {
+    pub fn stem(self) -> &'static str {
+        match self {
+            Self::Die => "die",
+            Self::Swords => "swords",
+            Self::Item => "item",
+            Self::Perk => "perk",
+            Self::Ability => "ability",
+            Self::Condition => "condition",
+            Self::Gain => "gain",
+            Self::Loss => "loss",
+            Self::Rules => "rules",
+        }
+    }
+}
+
+/// One block of the reading page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub mark: Option<Mark>,
+    pub pieces: Vec<Piece>,
+}
+
+impl Block {
+    fn new(mark: Option<Mark>, pieces: &[(&str, Look)]) -> Self {
+        Self {
+            mark,
+            pieces: pieces
+                .iter()
+                .filter(|(text, _)| !text.is_empty())
+                .map(|(text, look)| Piece {
+                    text: (*text).to_owned(),
+                    look: *look,
+                })
+                .collect(),
+        }
+    }
+
+    fn from_runs(runs: &[Run]) -> Self {
+        Self {
+            mark: None,
+            pieces: runs
+                .iter()
+                .map(|run| Piece {
+                    text: run.text.clone(),
+                    look: Look {
+                        emphasis: run.emphasis,
+                        ..Look::default()
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A passive check: the die mark, the line in muted grey, and the outcome
+/// word washed, bold for a success and italic for a failure.
+fn check_block(check: &oink_core::CheckRecord, rulebook: &Rulebook) -> Block {
+    let text = reader::passive_result(check, rulebook);
+    let word = reader::outcome_word(&check.outcome);
+    let Some(at) = text.find(&format!(": {word}")).map(|at| at + 2) else {
+        return Block::new(Some(Mark::Die), &[(&text, MUTED)]);
+    };
+    let end = at + word.len();
+    let failed = matches!(
+        check.outcome.as_str(),
+        "fail" | "failure" | "critical_failure"
+    );
+    let outcome = Look {
         emphasis: Emphasis {
-            bold: true,
-            italic: false,
+            bold: !failed || check.outcome == "critical_failure",
+            italic: failed,
         },
-    }]
+        muted: false,
+        washed: true,
+    };
+    Block::new(
+        Some(Mark::Die),
+        &[
+            (&text[..at], MUTED),
+            (&text[at..end], outcome),
+            (&text[end..], MUTED),
+        ],
+    )
+}
+
+/// A running fight: the swords mark with both fighters, a fighter close to
+/// defeat washed, then the lines of the last round in muted grey.
+fn fight_blocks(combat: &content::CombatScene) -> Vec<Block> {
+    let fighter = |fighter: &oink_core::Combatant| {
+        let low = fighter.hp_max > 0 && fighter.hp * 4 <= fighter.hp_max;
+        (
+            format!("{} {}/{}", fighter.name, fighter.hp, fighter.hp_max),
+            Look {
+                washed: low,
+                ..BOLD
+            },
+        )
+    };
+    let (player, player_look) = fighter(&combat.player);
+    let (enemy, enemy_look) = fighter(&combat.enemy);
+    let mut blocks = vec![Block::new(
+        Some(Mark::Swords),
+        &[
+            (&player, player_look),
+            (" vs ", MUTED),
+            (&enemy, enemy_look),
+        ],
+    )];
+    blocks.extend(
+        combat
+            .round
+            .iter()
+            .map(|line| Block::new(None, &[(line, MUTED)])),
+    );
+    blocks
+}
+
+/// A reader notice: the mark of its subject, and the line washed.
+fn notice_block(notice: &reader::ReaderNotice) -> Block {
+    use reader::{NoticeKind, NoticeSubject};
+    let mark = match (notice.subject, notice.kind) {
+        (NoticeSubject::Item, _) => Mark::Item,
+        (NoticeSubject::Perk, _) => Mark::Perk,
+        (NoticeSubject::Ability, _) => Mark::Ability,
+        (NoticeSubject::Condition, _) => Mark::Condition,
+        (NoticeSubject::Resource, NoticeKind::Loss) => Mark::Loss,
+        (NoticeSubject::Resource, _) => Mark::Gain,
+        (NoticeSubject::Rules, _) => Mark::Rules,
+    };
+    Block::new(
+        Some(mark),
+        &[(
+            &notice.text,
+            Look {
+                washed: true,
+                ..Look::default()
+            },
+        )],
+    )
 }
 
 /// Read the texture index of the game from `<root>/art/index.txt`. An absent

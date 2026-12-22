@@ -119,6 +119,7 @@ photos convert to textures with tex3ds, which ships with devkitPro:
 
 ```sh
 make 3ds-dice             # players/assets/dice -> romfs textures
+make 3ds-marks            # players/assets/marks -> romfs textures
 ```
 
 The demo art converts the same way, so the console imports the scene and
@@ -193,6 +194,7 @@ sh players/3ds/scripts/art.sh path/to/bundle <card>/3ds/oink/my-story/art
 - `make 3ds-art` converts the demo art to romfs textures
 - `make 3ds-logo` converts the mascot logo to a romfs texture
 - `make 3ds-dice` converts the dice photos to textures
+- `make 3ds-marks` converts the line marks to textures
 
 ## Limits
 
