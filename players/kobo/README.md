@@ -9,19 +9,25 @@ the input, and the files, and this crate describes screens.
 - The demo story, The High Pass, is built into the binary and plays offline.
 - A bundle arrives as one `.oink` file on the application's shelf, and the
   library lists what is there.
-- A scene shows the sheet values, the scene picture, the prose with its
-  emphasis, the check records, the numbered choices, and the pages of a long
-  scene or a long choice list. When an image scene cannot show its picture,
-  its `# alt:` text takes its place.
-- A dialog scene names its speaker and shows the portrait, with the mood's
-  own picture when the story gives one.
+- A scene shows the scene picture, the prose with its emphasis, the check
+  results and notices with their marks, the numbered choices, and the pages of
+  a long scene or a long choice list. The player makes the picture smaller to
+  keep a scene and its choices on one page. When an image scene cannot show
+  its picture, its `# alt:` text takes its place.
+- The values of the top bar show in a thin line under the title, and the
+  values of the bottom bar in a thin line at the bottom of the screen.
+- A dialog scene shows the portrait and names its speaker in a heading, with
+  the mood's own picture when the story gives one.
 - A scene tagged `# dice: overlay` shows each active check as a real photo of
   every die rolled, the total, and the outcome. A large pool pages with the
   page arrows.
 - The inventory lists the carried items, and each row opens a page with the
   item's picture, weight, tags, and description.
-- The Panels button opens the character sheet, the map, the inventory, the
-  log, and the save slots.
+- The buttons in the top bar open the character sheet, the map, the
+  inventory, the log, and the save slots. The first button shows as a word,
+  and the rest are in the **⋯** menu.
+- The map page shows the map picture with the reader's place and a numbered
+  marker on each spot the story marked.
 - The application saves on every scene it leaves, and it reopens the saved
   game with its autosave when it starts again.
 

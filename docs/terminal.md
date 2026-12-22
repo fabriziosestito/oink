@@ -97,6 +97,8 @@ story marked, and the list under the map names each number. With
 `--images text`, in a terminal that draws no pictures, or for a map without a
 picture, the page shows the list only.
 
+![The map of the demo in Ghostty, with a ringed dot on the shrine and a circle with the number 1 on the eyrie](../assets/player-map.png)
+
 ## Read the dice
 
 Some scenes open a dice page after a roll. It shows one picture for each die, the

@@ -20,10 +20,12 @@ The same game then runs in a terminal, on a Kobo e-reader, and on a Nintendo 3DS
 | A scene with a portrait | A dice check |
 | --- | --- |
 | ![The shrine-keeper scene of the demo, with a portrait and two choices](assets/player-scene.png) | ![Two dice on the check screen, with the total and the outcome](assets/player-dice.png) |
+| ![The shrine-keeper portrait on a Kobo, with her name as a heading and the sheet values at the bottom of the page](assets/player-kobo-scene.png) | ![A two-dice check on a Kobo, with the total and the outcome marked in grey](assets/player-kobo-dice.png) |
 | ![The same shrine-keeper portrait on a 3DS held like a book, with Back to text on the touch screen](assets/player-3ds-scene.png) | ![A two-dice check on a 3DS, with the total and the outcome on the top screen and Continue on the touch screen](assets/player-3ds-dice.png) |
 
 The pictures show the demo game, The High Pass: on top in the terminal player,
-running in Ghostty, and below in the 3DS player, running in the Azahar emulator.
+running in Ghostty, in the middle in the Kobo player, running in the Cobalt
+simulator, and below in the 3DS player, running in the Azahar emulator.
 
 oink is in early development, so the file formats and the Rust API can change.
 
