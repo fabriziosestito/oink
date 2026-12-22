@@ -41,24 +41,27 @@ pub struct C2D_SpriteSheet_s {
 }
 pub type C2D_SpriteSheet = *mut C2D_SpriteSheet_s;
 
-/// The textures of the faces loaded so far, by file stem.
+/// The textures of one romfs folder loaded so far, by file stem: the dice
+/// faces, or the marks in front of the reader's lines.
 pub struct Faces {
+    folder: &'static str,
     loaded: BTreeMap<String, Face>,
 }
 
 impl Faces {
-    pub fn new() -> Self {
+    pub fn new(folder: &'static str) -> Self {
         Self {
+            folder,
             loaded: BTreeMap::new(),
         }
     }
 
-    /// The face photo by file stem, loading it from the romfs on the first
-    /// request. `None` when the face has no photo or the texture does not
+    /// The texture by file stem, loading it from the romfs on the first
+    /// request. `None` when the folder has no such texture or it does not
     /// load.
     pub fn get(&mut self, stem: &str) -> Option<&Face> {
         if !self.loaded.contains_key(stem) {
-            let path = format!("romfs:/dice/{stem}.t3x");
+            let path = format!("romfs:/{}/{stem}.t3x", self.folder);
             let loaded = std::fs::read(&path)
                 .ok()
                 .and_then(|bytes| unsafe { load_t3x(&bytes) });

@@ -135,6 +135,11 @@ screen and tap on the bottom screen.
 
 The views are Text, Sheet, Map, Inventory, Log, and Saves.
 
+Check results, fight lines, and notices have a small mark in front, the same
+marks as on the Kobo: ⚄ for a check, ⚔ for a fight, and a mark for the kind
+of notice, such as ▣ for an item. A light grey wash marks the outcome of a
+roll, a gain or a loss, and a fighter close to defeat.
+
 The Map view shows the map picture on the top screen. A ringed dot marks where
 the character is, and a numbered circle marks each spot the story marked. The
 touch screen shows the legend, which names your place and each number. A map
@@ -170,7 +175,7 @@ make 3ds-release
 
 To return to the demo, run `make 3ds-demo` and build again.
 
-The first build converts the pictures, the logo, and the dice photos. Later
+The first build converts the pictures, the logo, the dice photos, and the marks. Later
 builds reuse them. If you change one, convert it again before you build:
 
 | Change | Command |
@@ -179,6 +184,7 @@ builds reuse them. If you change one, convert it again before you build:
 | Pictures of another built-in game | `make 3ds-game GAME=path/to/game` |
 | Logo | `make 3ds-logo` |
 | Dice photos | `make 3ds-dice` |
+| Marks in front of check, fight, and notice lines | `make 3ds-marks` |
 
 ## Know the limits
 
