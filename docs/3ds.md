@@ -144,10 +144,14 @@ marks as on the Kobo: ⚄ for a check, ⚔ for a fight, and a mark for the kind
 of notice, such as ▣ for an item. A light grey wash marks the outcome of a
 roll, a gain or a loss, and a fighter close to defeat.
 
+![A scene on a 3DS, with two inventory notices marked and washed, and the bottom bar values at the foot of the page](../assets/player-3ds-notices.png)
+
 The Map view shows the map picture on the top screen. A ringed dot marks where
 the character is, and a numbered circle marks each spot the story marked. The
 touch screen shows the legend, which names your place and each number. A map
 without a picture shows the legend as text on the top screen.
+
+![The map of the demo on a 3DS, with a ringed dot on the shrine and a circle with the number 1 on the eyrie, and the legend on the touch screen](../assets/player-3ds-map.png)
 
 - Long scenes and lists have buttons for the next and the previous page.
 - In the Inventory, tap an item to see its details.
