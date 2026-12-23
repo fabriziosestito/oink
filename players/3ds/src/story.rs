@@ -461,18 +461,7 @@ fn check_block(check: &oink_core::CheckRecord, rulebook: &Rulebook) -> Block {
         return Block::new(Some(Mark::Die), &[(&text, MUTED)]);
     };
     let end = at + word.len();
-    let failed = matches!(
-        check.outcome.as_str(),
-        "fail" | "failure" | "critical_failure"
-    );
-    let outcome = Look {
-        emphasis: Emphasis {
-            bold: !failed || check.outcome == "critical_failure",
-            italic: failed,
-        },
-        muted: false,
-        washed: true,
-    };
+    let outcome = outcome_look(&check.outcome);
     Block::new(
         Some(Mark::Die),
         &[
@@ -481,6 +470,20 @@ fn check_block(check: &oink_core::CheckRecord, rulebook: &Rulebook) -> Block {
             (&text[end..], MUTED),
         ],
     )
+}
+
+/// The look of a check outcome: washed, bold for a success and italic for a
+/// failure, and both for a critical failure.
+pub fn outcome_look(outcome: &str) -> Look {
+    let failed = matches!(outcome, "fail" | "failure" | "critical_failure");
+    Look {
+        emphasis: Emphasis {
+            bold: !failed || outcome == "critical_failure",
+            italic: failed,
+        },
+        muted: false,
+        washed: true,
+    }
 }
 
 /// A running fight: the swords mark with both fighters, a fighter close to
@@ -623,6 +626,15 @@ impl Story {
     pub fn log_lines(&self) -> Vec<PanelLine> {
         let entries: Vec<&str> = self.log.entries().collect();
         panel_lines(content::Panel::log(entries, 1000).lines)
+    }
+
+    /// The name of an ability, from the rulebook, or its id when the
+    /// rulebook does not name it.
+    pub fn ability_name(&self, id: &str) -> String {
+        self.rulebook
+            .abilities
+            .get(id)
+            .map_or_else(|| id.to_owned(), |ability| ability.name.clone())
     }
 
     /// The values of the top bar, as the reading page shows them.

@@ -1611,6 +1611,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             .filter(|name| story.as_ref().is_some_and(|story| story.has_picture(name)));
         let title_source = if view == VIEW_LIBRARY {
             String::from("Library")
+        } else if let Some(check) = story.as_ref().filter(|_| dice_shown).and_then(|story| {
+            story
+                .dice_check()
+                .map(|check| story.ability_name(&check.ability))
+        }) {
+            check
         } else if let Some(map) = &map_view {
             format!("Map: {}", map.label)
         } else if view != VIEW_SCENE {
@@ -1683,30 +1689,50 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         }
                     }
                 }
-                let total = rig.parse(&format!("Total: {}", roll.total));
-                C2D_DrawText(
-                    &total,
-                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
-                    120.0,
-                    220.0,
-                    0.6,
-                    SCALE_TITLE,
-                    SCALE_TITLE,
-                    INK,
-                );
+                // The faces and the total, with a dropped die named so.
+                let faces: Vec<String> = roll
+                    .dice
+                    .iter()
+                    .zip(roll.kept.iter())
+                    .map(|(face, kept)| {
+                        if *kept {
+                            face.to_string()
+                        } else {
+                            format!("{face} dropped")
+                        }
+                    })
+                    .collect();
+                let parts = [faces.join(" + "), format!("total {}", roll.total)];
+                let w = values_width(&rig, &parts, SCALE);
+                draw_values(&rig, &parts, 120.0 - w / 2.0, 222.0, SCALE, BODY);
             }
             if let Some(check) = check {
-                let outcome = rig.parse(&oink_ui::reader::outcome_word(&check.outcome));
-                C2D_DrawText(
-                    &outcome,
-                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
-                    120.0,
-                    250.0,
-                    0.6,
-                    SCALE,
-                    SCALE,
-                    INK,
+                // The score against the target, then the outcome washed, as
+                // the check lines of the page show it.
+                let lead = Span {
+                    text: format!("{} against {}:", check.score, check.target),
+                    look: Look::default(),
+                    x: 0.0,
+                };
+                let outcome = Span {
+                    text: oink_ui::reader::outcome_word(&check.outcome),
+                    look: story::outcome_look(&check.outcome),
+                    x: 0.0,
+                };
+                let lead_w = rig.width(&lead.text, SCALE) + rig.space_advance() * SCALE;
+                let outcome_w = rig.width(&outcome.text, SCALE);
+                let x = 120.0 - (lead_w + outcome_w) / 2.0;
+                let y = 246.0;
+                rect_solid(
+                    x + lead_w - 2.0,
+                    y,
+                    0.55,
+                    outcome_w + 4.0,
+                    LINE_H - 1.0,
+                    WASH,
                 );
+                draw_span(&rig, &lead, x, y, BODY);
+                draw_span(&rig, &outcome, x + lead_w, y, INK);
             }
         } else if (view == VIEW_SCENE && scene_image)
             || (view == VIEW_INVENTORY && item_image)
