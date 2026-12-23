@@ -33,6 +33,9 @@ cache.
   with Back to the menu. The last screen of a fight offers Continue, which
   hands the story back; a fight a story trigger stops ends the same way and
   branches on `interrupted` in the story.
+- The reading page shows the values of the bottom bar in a thin line at
+  its foot, next to the page number, and the values of the top bar at the
+  right of the title.
 - The shoulder buttons (L and R, plus ZL and ZR on New models) cycle the
   views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
   out of the rotation.

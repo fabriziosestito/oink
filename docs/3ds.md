@@ -135,6 +135,10 @@ screen and tap on the bottom screen.
 
 The views are Text, Sheet, Map, Inventory, Log, and Saves.
 
+The values of the game's bottom bar show in a thin line at the foot of the
+text, with the page number of a long scene at the right. The values of its
+top bar show at the right of the title.
+
 Check results, fight lines, and notices have a small mark in front, the same
 marks as on the Kobo: ⚄ for a check, ⚔ for a fight, and a mark for the kind
 of notice, such as ▣ for an item. A light grey wash marks the outcome of a
