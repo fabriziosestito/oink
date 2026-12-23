@@ -153,7 +153,9 @@ without a picture shows the legend as text on the top screen.
 - In the Inventory, tap an item to see its details.
 - If a scene has a picture, tap **Show picture** to see it and **Back to text** to
   return.
-- Some scenes show the dice after a roll. Tap **Continue** to go on.
+- Some scenes show the dice after a roll, with the name of the check, each die
+  and the total, and the score against the target with the outcome. Tap
+  **Continue** to go on.
 - In a fight, tap an action. **Use item** and **Special** open a list to pick from.
   If the game rejects an action, the reason shows under the prose. Tap
   **Continue** at the end of the fight.
