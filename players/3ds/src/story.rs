@@ -625,6 +625,23 @@ impl Story {
         panel_lines(content::Panel::log(entries, 1000).lines)
     }
 
+    /// The values of the top bar, as the reading page shows them.
+    pub fn top_values(&self) -> Vec<content::BarValue> {
+        self.bar_values(&self.ui.top_bar)
+    }
+
+    /// The values of the bottom bar, as the reading page shows them.
+    pub fn bottom_values(&self) -> Vec<content::BarValue> {
+        self.bar_values(&self.ui.bottom_bar)
+    }
+
+    fn bar_values(&self, bar: &oink_ui::BarConfig) -> Vec<content::BarValue> {
+        if bar.hidden {
+            return Vec::new();
+        }
+        content::Header::new(&self.rulebook, &self.engine.character(), &bar.stats).values
+    }
+
     /// The active map, with the reader's place and the marked spots.
     pub fn map_view(&self) -> Option<MapView> {
         let id = self.active_map.as_deref()?;

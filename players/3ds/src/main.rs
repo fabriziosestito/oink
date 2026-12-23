@@ -99,6 +99,9 @@ const LINE_H: f32 = 15.0;
 const BAR_H: f32 = 28.0;
 const PROSE_TOP: f32 = 40.0;
 const PROSE_MAX_W: f32 = 216.0;
+/// The top of the foot line of the reading page: the bottom bar values and
+/// the page number, under the last prose line.
+const FOOT_Y: f32 = 380.0;
 /// The room of the mark in front of a check, fight, or notice line.
 const MARK_W: f32 = 17.0;
 const LINES_PER_PAGE: usize = 22;
@@ -1589,6 +1592,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         // One render: the reading page and the touch page, with the text
         // parsed fresh into a cleared buffer.
         rig.clear();
+        let mut page_label: Option<String> = None;
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
         C2D_TargetClear(top, PAPER);
         C2D_TargetClear(bottom, PAPER);
@@ -1619,8 +1623,34 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         };
         // A long title shrinks a little, and one still too wide loses its
         // tail, so it never draws past the bar.
+        // The reading page shows the values of the game's bars: the top bar
+        // at the right of the title, the bottom bar in a thin line at the
+        // foot of the page.
+        let (top_values, bottom_values) = match story.as_ref().filter(|_| view == VIEW_SCENE) {
+            Some(story) => (
+                values_texts(&story.top_values()),
+                values_texts(&story.bottom_values()),
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
+        let top_values_w = values_width(&rig, &top_values, SCALE_HINT);
+        if !top_values.is_empty() {
+            draw_values(
+                &rig,
+                &top_values,
+                230.0 - top_values_w,
+                (BAR_H - 30.0 * SCALE_HINT) / 2.0,
+                SCALE_HINT,
+                INK,
+            );
+        }
+        let title_max_w = if top_values.is_empty() {
+            TITLE_MAX_W
+        } else {
+            TITLE_MAX_W - top_values_w - 12.0
+        };
         let (title_text, title_scale) =
-            fit_text(&rig, &title_source, SCALE_TITLE, SCALE_HINT, TITLE_MAX_W);
+            fit_text(&rig, &title_source, SCALE_TITLE, SCALE_HINT, title_max_w);
         let title = rig.parse(&title_text);
         C2D_DrawText(
             &title,
@@ -1816,18 +1846,38 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
             }
             if pages > 1 {
-                let indicator = rig.parse(&format!("page {} of {}", page + 1, pages));
-                C2D_DrawText(
-                    &indicator,
-                    C2D_WITH_COLOR,
-                    12.0,
-                    380.0,
-                    0.6,
-                    SCALE_HINT,
-                    SCALE_HINT,
-                    INK,
-                );
+                page_label = Some(format!("{} of {}", page + 1, pages));
             }
+        }
+
+        // The foot line: the bottom bar values on the left, the page number
+        // of a long text on the right. Values too wide for the room shrink.
+        let page_w = page_label
+            .as_ref()
+            .map_or(0.0, |label| rig.width(label, SCALE_HINT) + 10.0);
+        if let Some(label) = &page_label {
+            let text = rig.parse(label);
+            C2D_DrawText(
+                &text,
+                C2D_WITH_COLOR,
+                228.0 - rig.width(label, SCALE_HINT),
+                FOOT_Y,
+                0.6,
+                SCALE_HINT,
+                SCALE_HINT,
+                INK,
+            );
+        }
+        if !bottom_values.is_empty() {
+            rect_solid(12.0, FOOT_Y - 5.0, 0.5, 216.0, 1.0, BAR);
+            let room = 216.0 - page_w;
+            let full = values_width(&rig, &bottom_values, SCALE_HINT);
+            let scale = if full > room {
+                SCALE_HINT * room / full
+            } else {
+                SCALE_HINT
+            };
+            draw_values(&rig, &bottom_values, 12.0, FOOT_Y, scale, MUTED_INK);
         }
 
         scene_begin(bottom, 240, 320);
@@ -1948,6 +1998,44 @@ unsafe fn draw_marker(marker: &oink_ui::map::Marker, x: f32, y: f32, index: usiz
                 rect_solid(left as f32, top as f32, z + 0.012, side, side, BLACK);
             }
         }
+    }
+}
+
+/// The values of one bar, in configuration order.
+fn values_texts(values: &[oink_ui::content::BarValue]) -> Vec<String> {
+    values
+        .iter()
+        .map(oink_ui::content::BarValue::text)
+        .collect()
+}
+
+/// The gap between two bar values, with a dot drawn in its middle. The
+/// console font draws the middle dot glyph only some of the time, so the
+/// dot is a shape.
+const VALUE_GAP: f32 = 13.0;
+
+unsafe fn values_width(rig: &Rig, values: &[String], scale: f32) -> f32 {
+    let texts: f32 = values.iter().map(|value| rig.width(value, scale)).sum();
+    texts + VALUE_GAP * values.len().saturating_sub(1) as f32
+}
+
+/// Draws the values of one bar from `x`, `y`, with a dot between two values.
+unsafe fn draw_values(rig: &Rig, values: &[String], x: f32, y: f32, scale: f32, color: u32) {
+    let mut x = x;
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            circle_solid(
+                x + VALUE_GAP / 2.0,
+                y + 30.0 * scale * 0.42,
+                0.6,
+                1.1,
+                color,
+            );
+            x += VALUE_GAP;
+        }
+        let text = rig.parse(value);
+        C2D_DrawText(&text, C2D_WITH_COLOR, x, y, 0.6, scale, scale, color);
+        x += rig.width(value, scale);
     }
 }
 
