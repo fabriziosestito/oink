@@ -3,7 +3,8 @@
 # tex3ds textures for the romfs. The marks are the DejaVu Sans Mono glyphs
 # the Kobo player draws, because the console font has none of them. Runs
 # with tex3ds from devkitPro on the PATH. Invoked by `make 3ds-marks` from
-# the repository root.
+# the repository root. The marks skip tex3ds.sh, because its rgba5551 keeps
+# one bit of alpha and would lose the smooth edges of a 13 px glyph.
 set -e
 mkdir -p players/3ds/romfs/marks
 for png in players/assets/marks/*.png; do
