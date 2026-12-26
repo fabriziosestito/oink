@@ -442,8 +442,13 @@ Use what the user's rulebook supports:
 - A named speaker passage: `# mode: dialog`, `# speaker: <id>`, and a
   `ui.characters` entry with the name and an optional portrait. Use
   `# side:` and `# mood:` when the book marks them.
-- A book map: a `ui.maps` entry and `# map: <id>` on the scenes in that
-  area. Map geometry is not supported. Report it.
+- A book map: a `ui.maps` entry with the map picture in `image` and one
+  spot per place, with `x` and `y` as whole percentages of the picture.
+  Set `# map: <id>` on the first scene in that area and `# at: <spot>` on
+  every scene set at a spot. Mark goals with `mark_spot` and clear them with
+  `unmark_spot` on arrival. Add `map` to the bar buttons. Check the spot
+  positions by drawing them on a copy of the picture. If the source has no
+  map picture, ask the user for one before you invent the geometry.
 - No tag means `prose`. A prose scene draws no picture even with an image
   tag.
 
@@ -473,7 +478,6 @@ as a choice, so use `_italic_` there. Keep every other character verbatim.
 | Bribe price | the engine action is a check only; the story branch applies the payment; report |
 | Random starting stats | fixed values or a check roll; report |
 | Book dice differ from the ruleset | keep the user's profile; report |
-| Map geometry | label and markers only; report |
 | Time limits, real-time rounds | scene boundaries and conditions; report |
 
 Record every approximation in `CONVERSION.md`.
