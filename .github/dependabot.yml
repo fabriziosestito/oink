@@ -36,6 +36,21 @@ updates:
     ignore:
       - dependency-name: "bladeink*"
 
+  - package-ecosystem: cargo
+    directory: /players/tauri
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    allow:
+      - dependency-type: all
+    groups:
+      tauri:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "bladeink*"
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
