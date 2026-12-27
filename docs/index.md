@@ -5,8 +5,8 @@ title: oink documentation
 # oink documentation
 
 oink is a gamebook engine for e-ink devices. You write the story in Ink and the
-rules in YAML. The same game then runs in a terminal, on a Kobo, and on a
-Nintendo 3DS.
+rules in YAML. The same game then runs in a terminal, in a window on a
+computer, on a Kobo, and on a Nintendo 3DS.
 
 oink is in development, so the file formats and the Rust API can change. These
 pages describe the current code. Plans live in
@@ -15,6 +15,7 @@ pages describe the current code. Plans live in
 ## Play a game
 
 - [Play in a terminal](terminal.md). Start here. It needs only Rust.
+- [Play on a computer](desktop.md), as a book in a window.
 - [Play on a Kobo](kobo.md).
 - [Play on a Nintendo 3DS](3ds.md).
 

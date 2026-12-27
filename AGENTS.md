@@ -38,6 +38,8 @@ show. Do not add feature descriptions, API lists, or plans here.
 - The workspace commands also skip `players/3ds`. If you change it or one of those
   crates, run `make 3ds-lint` and `make 3ds-test`. They need devkitPro, which the
   dev container in `.devcontainer/` has. If you cannot run them, report it.
+- The workspace commands also skip `players/tauri`. If you change it or one of those
+  crates, run `make tauri-lint` and `make tauri-test`.
 - Do not run `make kobo-install` without a request from the user. It replaces the
   Cobalt runtime on the connected reader.
 

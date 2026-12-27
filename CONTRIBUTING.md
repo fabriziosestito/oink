@@ -71,6 +71,21 @@ make 3ds-copy SD=/run/media/$USER/<card>
 See [Play on a Nintendo 3DS](docs/3ds.md) for the toolchain steps and the
 console setup.
 
+## The desktop player
+
+The desktop player is its own crate and its own workspace, so the commands above
+do not reach it. On Linux it needs WebKitGTK:
+
+```sh
+make tauri           # run the player
+make tauri-test      # run the tests
+make tauri-lint      # formatting and clippy
+make tauri-package   # build the installers, needs the Tauri CLI
+```
+
+The page in `players/tauri/ui/` has no build step. Restart the player to see a
+change. See [Play on a computer](docs/desktop.md) for the setup.
+
 ## Run the player
 
 [Play in a terminal](docs/terminal.md) is the guide for readers.

@@ -212,5 +212,6 @@ A save file keeps the dice repeatable. The restored dice continue the same roll
 sequence, so a loaded game follows the same path as the original game.
 
 Each player decides where to keep its saves. See the guides for the
-[terminal](../terminal.md#save-and-load), the [Kobo](../kobo.md#save-and-load), and
+[terminal](../terminal.md#save-and-load), the
+[desktop player](../desktop.md#save-and-load), the [Kobo](../kobo.md#save-and-load), and
 the [Nintendo 3DS](../3ds.md#save-and-load).
