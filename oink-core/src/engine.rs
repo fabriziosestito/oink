@@ -13,7 +13,7 @@ use bladeink::value_type::ValueType;
 use bladeink_compiler::Compiler;
 use oink_rulebook::{
     Breakdown, Character, CheckResult, Dice, DiceRoll, RollKind, Rulebook, SeededDice, StateChange,
-    SystemDice,
+    StoryValue, SystemDice,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Ref, RefCell};
@@ -219,106 +219,32 @@ impl MapMarks {
     }
 }
 
-/// The value of a story variable. Flags, counters, numbers, and text cover
-/// the Ink global variables that oink exposes. Ink lists and divert targets
-/// stay internal to Ink.
-#[derive(Debug, Clone, PartialEq)]
-pub enum StoryValue {
-    Flag(bool),
-    Counter(i32),
-    Number(f32),
-    Text(String),
-}
-
-impl StoryValue {
-    /// The value of a boolean Ink variable.
-    pub fn as_flag(&self) -> Option<bool> {
-        match self {
-            Self::Flag(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    /// The value of an integer Ink variable.
-    pub fn as_counter(&self) -> Option<i32> {
-        match self {
-            Self::Counter(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    /// The value of a float Ink variable.
-    pub fn as_number(&self) -> Option<f32> {
-        match self {
-            Self::Number(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    /// The value of a string Ink variable.
-    pub fn as_text(&self) -> Option<&str> {
-        match self {
-            Self::Text(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Flag(_) => "boolean",
-            Self::Counter(_) => "integer",
-            Self::Number(_) => "number",
-            Self::Text(_) => "string",
-        }
-    }
-
-    fn from_ink(value: ValueType) -> Option<Self> {
-        match value {
-            ValueType::Bool(value) => Some(Self::Flag(value)),
-            ValueType::Int(value) => Some(Self::Counter(value)),
-            ValueType::Float(value) => Some(Self::Number(value)),
-            ValueType::String(value) => Some(Self::Text(value.string)),
-            _ => None,
-        }
-    }
-
-    fn to_ink(&self) -> ValueType {
-        match self {
-            Self::Flag(value) => ValueType::Bool(*value),
-            Self::Counter(value) => ValueType::Int(*value),
-            Self::Number(value) => ValueType::Float(*value),
-            Self::Text(value) => ValueType::from(value.as_str()),
-        }
+/// The type name of a story variable value, for error messages.
+fn story_value_kind(value: &StoryValue) -> &'static str {
+    match value {
+        StoryValue::Flag(_) => "boolean",
+        StoryValue::Counter(_) => "integer",
+        StoryValue::Number(_) => "number",
+        StoryValue::Text(_) => "string",
     }
 }
 
-impl From<bool> for StoryValue {
-    fn from(value: bool) -> Self {
-        Self::Flag(value)
+fn story_value_from_ink(value: ValueType) -> Option<StoryValue> {
+    match value {
+        ValueType::Bool(value) => Some(StoryValue::Flag(value)),
+        ValueType::Int(value) => Some(StoryValue::Counter(value)),
+        ValueType::Float(value) => Some(StoryValue::Number(value)),
+        ValueType::String(value) => Some(StoryValue::Text(value.string)),
+        _ => None,
     }
 }
 
-impl From<i32> for StoryValue {
-    fn from(value: i32) -> Self {
-        Self::Counter(value)
-    }
-}
-
-impl From<f32> for StoryValue {
-    fn from(value: f32) -> Self {
-        Self::Number(value)
-    }
-}
-
-impl From<&str> for StoryValue {
-    fn from(value: &str) -> Self {
-        Self::Text(value.to_string())
-    }
-}
-
-impl From<String> for StoryValue {
-    fn from(value: String) -> Self {
-        Self::Text(value)
+fn story_value_to_ink(value: &StoryValue) -> ValueType {
+    match value {
+        StoryValue::Flag(value) => ValueType::Bool(*value),
+        StoryValue::Counter(value) => ValueType::Int(*value),
+        StoryValue::Number(value) => ValueType::Float(*value),
+        StoryValue::Text(value) => ValueType::from(value.as_str()),
     }
 }
 
@@ -353,8 +279,24 @@ fn read_story_variables(story: &Story, names: &BTreeSet<String>) -> BTreeMap<Str
     names
         .iter()
         .filter_map(|name| {
-            let value = story.get_variable(name).and_then(StoryValue::from_ink)?;
+            let value = story.get_variable(name).and_then(story_value_from_ink)?;
             Some((name.clone(), value))
+        })
+        .collect()
+}
+
+fn read_story_variable_kinds(
+    story: &Story,
+    names: &BTreeSet<String>,
+) -> BTreeMap<String, Option<&'static str>> {
+    names
+        .iter()
+        .map(|name| {
+            let kind = story
+                .get_variable(name)
+                .and_then(story_value_from_ink)
+                .map(|value| story_value_kind(&value));
+            (name.clone(), kind)
         })
         .collect()
 }
@@ -439,6 +381,7 @@ pub struct Engine {
     state: Shared,
     last_event: Option<Event>,
     story_variable_names: BTreeSet<String>,
+    story_variable_kinds: BTreeMap<String, Option<&'static str>>,
     story_snapshot: BTreeMap<String, StoryValue>,
 }
 
@@ -474,6 +417,7 @@ impl Engine {
         }));
         bind_external_functions(&mut story, &state)?;
         let story_variable_names = collect_story_variable_names(story_json)?;
+        let story_variable_kinds = read_story_variable_kinds(&story, &story_variable_names);
         let story_snapshot = read_story_variables(&story, &story_variable_names);
         Ok(Self {
             story,
@@ -481,6 +425,7 @@ impl Engine {
             state,
             last_event: None,
             story_variable_names,
+            story_variable_kinds,
             story_snapshot,
         })
     }
@@ -508,7 +453,7 @@ impl Engine {
     /// Read one story variable. Returns `None` for an absent variable or an
     /// Ink value that oink does not expose, such as a list.
     pub fn story_variable(&self, name: &str) -> Option<StoryValue> {
-        self.story.get_variable(name).and_then(StoryValue::from_ink)
+        self.story.get_variable(name).and_then(story_value_from_ink)
     }
 
     /// List every exposed story variable with its current value, sorted by
@@ -528,31 +473,38 @@ impl Engine {
     }
 
     /// Write a story variable. The variable must be declared in the Ink
-    /// story with the same type. A changed value queues a `StateChange`.
+    /// story, and the value must have the declared type. A changed value
+    /// queues a `StateChange`.
     pub fn set_story_variable(
         &mut self,
         name: &str,
         value: impl Into<StoryValue>,
     ) -> Result<(), EngineError> {
         let value = value.into();
-        if self.story.get_variable(name).is_none() {
+        let Some(declared_kind) = self.story_variable_kinds.get(name) else {
             return Err(EngineError::Story(format!(
                 "unknown story variable `{name}`"
             )));
-        }
-        let current = self.story_variable(name).ok_or_else(|| {
-            EngineError::Story(format!(
-                "story variable `{name}` has a type that oink does not expose"
-            ))
-        })?;
-        if current.kind() != value.kind() {
+        };
+        let Some(declared_kind) = *declared_kind else {
             return Err(EngineError::Story(format!(
-                "story variable `{name}` is {}, not {}",
-                current.kind(),
-                value.kind()
+                "story variable `{name}` has a type that oink does not expose"
+            )));
+        };
+        let value_kind = story_value_kind(&value);
+        if declared_kind != value_kind {
+            return Err(EngineError::Story(format!(
+                "story variable `{name}` is {declared_kind}, not {value_kind}"
             )));
         }
-        self.story.set_variable(name, &value.to_ink())?;
+        if let StoryValue::Number(number) = &value {
+            if !number.is_finite() {
+                return Err(EngineError::Story(format!(
+                    "story variable `{name}` must be a finite number"
+                )));
+            }
+        }
+        self.story.set_variable(name, &story_value_to_ink(&value))?;
         self.record_story_changes();
         Ok(())
     }
@@ -580,32 +532,11 @@ impl Engine {
             if from == to {
                 continue;
             }
-            let change = match (from, to) {
-                (StoryValue::Flag(from), StoryValue::Flag(to)) => StateChange::FlagChanged {
-                    id: name.clone(),
-                    from: *from,
-                    to: *to,
-                },
-                (StoryValue::Counter(from), StoryValue::Counter(to)) => {
-                    StateChange::CounterChanged {
-                        id: name.clone(),
-                        from: *from,
-                        to: *to,
-                    }
-                }
-                (StoryValue::Number(from), StoryValue::Number(to)) => StateChange::NumberChanged {
-                    id: name.clone(),
-                    from: *from,
-                    to: *to,
-                },
-                (StoryValue::Text(from), StoryValue::Text(to)) => StateChange::TextChanged {
-                    id: name.clone(),
-                    from: from.clone(),
-                    to: to.clone(),
-                },
-                _ => continue,
-            };
-            changes.push(change);
+            changes.push(StateChange::VariableChanged {
+                id: name.clone(),
+                from: from.clone(),
+                to: to.clone(),
+            });
         }
         if !changes.is_empty() {
             self.state.borrow_mut().changes.extend(changes);
@@ -1771,25 +1702,25 @@ Visits {visits}.
         assert_eq!(engine.counter("visits"), Some(1));
         let changes = engine.take_changes();
         assert_eq!(changes.len(), 2);
-        assert!(changes.contains(&StateChange::FlagChanged {
+        assert!(changes.contains(&StateChange::VariableChanged {
             id: "spoke_with_guard".to_string(),
-            from: false,
-            to: true,
+            from: StoryValue::Flag(false),
+            to: StoryValue::Flag(true),
         }));
-        assert!(changes.contains(&StateChange::CounterChanged {
+        assert!(changes.contains(&StateChange::VariableChanged {
             id: "visits".to_string(),
-            from: 0,
-            to: 1,
+            from: StoryValue::Counter(0),
+            to: StoryValue::Counter(1),
         }));
 
         assert!(matches!(engine.choose(0).unwrap(), Event::Scene { .. }));
         assert_eq!(engine.counter("visits"), Some(2));
         assert_eq!(
             engine.take_changes(),
-            vec![StateChange::CounterChanged {
+            vec![StateChange::VariableChanged {
                 id: "visits".to_string(),
-                from: 1,
-                to: 2,
+                from: StoryValue::Counter(1),
+                to: StoryValue::Counter(2),
             }]
         );
 
@@ -1830,25 +1761,25 @@ A sealed door.
         assert_eq!(
             engine.take_changes(),
             vec![
-                StateChange::FlagChanged {
+                StateChange::VariableChanged {
                     id: "spoke".to_string(),
-                    from: false,
-                    to: true,
+                    from: StoryValue::Flag(false),
+                    to: StoryValue::Flag(true),
                 },
-                StateChange::CounterChanged {
+                StateChange::VariableChanged {
                     id: "visits".to_string(),
-                    from: 0,
-                    to: 3,
+                    from: StoryValue::Counter(0),
+                    to: StoryValue::Counter(3),
                 },
-                StateChange::NumberChanged {
+                StateChange::VariableChanged {
                     id: "ratio".to_string(),
-                    from: 0.0,
-                    to: 1.5,
+                    from: StoryValue::Number(0.0),
+                    to: StoryValue::Number(1.5),
                 },
-                StateChange::TextChanged {
+                StateChange::VariableChanged {
                     id: "note".to_string(),
-                    from: String::new(),
-                    to: "open".to_string(),
+                    from: StoryValue::Text(String::new()),
+                    to: StoryValue::Text("open".to_string()),
                 },
             ]
         );
@@ -1881,6 +1812,140 @@ A sealed door.
             engine.take_changes().is_empty(),
             "a rejected write queues no change"
         );
+    }
+
+    #[test]
+    fn story_variable_type_changes_queue_records_and_writes_follow_declared_type() {
+        let mut engine = example_engine(
+            r#"
+VAR ratio = 1
+VAR flag = false
+The lab.
+~ ratio = ratio + 0.5
+~ flag = 1
+Current {ratio}.
+-> END
+"#,
+        );
+        engine.start().unwrap();
+        assert_eq!(
+            engine.story_variable("ratio"),
+            Some(StoryValue::Number(1.5))
+        );
+        assert_eq!(engine.story_variable("flag"), Some(StoryValue::Counter(1)));
+        assert_eq!(
+            engine.take_changes(),
+            vec![
+                StateChange::VariableChanged {
+                    id: "flag".to_string(),
+                    from: StoryValue::Flag(false),
+                    to: StoryValue::Counter(1),
+                },
+                StateChange::VariableChanged {
+                    id: "ratio".to_string(),
+                    from: StoryValue::Counter(1),
+                    to: StoryValue::Number(1.5),
+                },
+            ]
+        );
+
+        let error = engine.set_story_variable("ratio", 2.5_f32).unwrap_err();
+        assert!(
+            error.to_string().contains("is integer, not number"),
+            "{error}"
+        );
+        engine.set_counter("ratio", 4).unwrap();
+        assert_eq!(
+            engine.take_changes(),
+            vec![StateChange::VariableChanged {
+                id: "ratio".to_string(),
+                from: StoryValue::Number(1.5),
+                to: StoryValue::Counter(4),
+            }]
+        );
+
+        let error = engine.set_counter("flag", 2).unwrap_err();
+        assert!(
+            error.to_string().contains("is boolean, not integer"),
+            "{error}"
+        );
+        engine.set_flag("flag", true).unwrap();
+        assert_eq!(
+            engine.take_changes(),
+            vec![StateChange::VariableChanged {
+                id: "flag".to_string(),
+                from: StoryValue::Counter(1),
+                to: StoryValue::Flag(true),
+            }]
+        );
+    }
+
+    #[test]
+    fn unexposed_ink_variables_emit_no_change_record() {
+        let mut engine = example_engine(
+            r#"
+VAR target = -> vault
+VAR flag = false
+A room.
+~ target = 1
+~ flag = true
+-> END
+
+=== vault ===
+-> END
+"#,
+        );
+        assert_eq!(engine.story_variable("target"), None);
+        engine.start().unwrap();
+        assert_eq!(
+            engine.story_variable("target"),
+            Some(StoryValue::Counter(1))
+        );
+        assert_eq!(engine.story_variable("flag"), Some(StoryValue::Flag(true)));
+        assert_eq!(
+            engine.take_changes(),
+            vec![StateChange::VariableChanged {
+                id: "flag".to_string(),
+                from: StoryValue::Flag(false),
+                to: StoryValue::Flag(true),
+            }]
+        );
+        let error = engine.set_counter("target", 2).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("has a type that oink does not expose"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn non_finite_story_numbers_are_rejected() {
+        let mut engine = example_engine(
+            r#"
+VAR ratio = 0.0
+A quiet room.
+-> END
+"#,
+        );
+        engine.start().unwrap();
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let error = engine.set_story_variable("ratio", value).unwrap_err();
+            assert!(
+                error.to_string().contains("finite number"),
+                "{value}: {error}"
+            );
+        }
+        assert_eq!(
+            engine.story_variable("ratio"),
+            Some(StoryValue::Number(0.0))
+        );
+        assert!(
+            engine.take_changes().is_empty(),
+            "a rejected write queues no change"
+        );
+        let snapshot = engine.snapshot().unwrap();
+        engine.restore(&snapshot).unwrap();
     }
 
     #[test]
@@ -2447,10 +2512,10 @@ Stamina is {resource("stamina")}.
                     from: 3,
                     to: 1,
                 },
-                StateChange::TextChanged {
+                StateChange::VariableChanged {
                     id: "outcome".to_string(),
-                    from: String::new(),
-                    to: "success".to_string(),
+                    from: StoryValue::Text(String::new()),
+                    to: StoryValue::Text("success".to_string()),
                 },
             ]
         );
@@ -2647,10 +2712,10 @@ Rounds {rounds}.
         assert_eq!(engine.flag("fought"), Some(false));
         assert_eq!(
             engine.take_changes(),
-            vec![StateChange::CounterChanged {
+            vec![StateChange::VariableChanged {
                 id: "rounds".to_string(),
-                from: 0,
-                to: 1,
+                from: StoryValue::Counter(0),
+                to: StoryValue::Counter(1),
             }]
         );
         let snapshot = engine.snapshot().unwrap();
@@ -2665,15 +2730,15 @@ Rounds {rounds}.
         assert_eq!(engine.flag("fought"), Some(true));
         assert_eq!(engine.counter("rounds"), Some(2));
         let changes = engine.take_changes();
-        assert!(changes.contains(&StateChange::FlagChanged {
+        assert!(changes.contains(&StateChange::VariableChanged {
             id: "fought".to_string(),
-            from: false,
-            to: true,
+            from: StoryValue::Flag(false),
+            to: StoryValue::Flag(true),
         }));
-        assert!(changes.contains(&StateChange::CounterChanged {
+        assert!(changes.contains(&StateChange::VariableChanged {
             id: "rounds".to_string(),
-            from: 1,
-            to: 2,
+            from: StoryValue::Counter(1),
+            to: StoryValue::Counter(2),
         }));
 
         let restored = engine.restore(&snapshot).unwrap();

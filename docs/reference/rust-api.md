@@ -63,7 +63,7 @@ live character. The `Rc` shares one `Rulebook` allocation within a thread.
 | `story_variable(&self, name)` | `Option<StoryValue>` | Reads one Ink global variable, or `None` when it is absent or not an exposed type |
 | `flag(&self, name)` | `Option<bool>` | Reads a boolean Ink variable |
 | `counter(&self, name)` | `Option<i32>` | Reads an integer Ink variable |
-| `set_story_variable(&mut self, name, value)` | `Result<(), EngineError>` | Writes a declared Ink variable with an `impl Into<StoryValue>` of the same type and queues a change |
+| `set_story_variable(&mut self, name, value)` | `Result<(), EngineError>` | Writes a declared Ink variable with an `impl Into<StoryValue>` of its declared type and queues a change |
 | `set_flag(&mut self, name, value)` | `Result<(), EngineError>` | Writes a boolean Ink variable and queues a change |
 | `set_counter(&mut self, name, value)` | `Result<(), EngineError>` | Writes an integer Ink variable and queues a change |
 | `set_seed(&mut self, seed: u64)` | `()` | Replaces the rulebook dice source with deterministic dice |
@@ -107,46 +107,6 @@ the first one. `MapMarks.marked` holds the spots that `mark_spot` marked and
 `unmark_spot` did not clear. The IDs are raw. The player resolves them against
 the `spots` of the map in the `ui` block. See the
 [map marks](ink-api.md#map-marks).
-
-## Story state
-
-Ink global variables are the store for story and world state. The story
-declares them, and the engine reads and writes the same values from Rust. The
-engine exposes flags, counters, numbers, and text; Ink lists and divert targets
-stay internal to Ink.
-
-```rust
-pub enum StoryValue {
-    Flag(bool),
-    Counter(i32),
-    Number(f32),
-    Text(String),
-}
-```
-
-`story_variables()` omits Ink values of an unexposed type. `story_variable(name)`
-returns `None` for an absent name or an unexposed type. `flag()` and `counter()`
-return `None` when the variable has another type. `as_flag()`, `as_counter()`,
-`as_number()`, and `as_text()` read a `StoryValue`, returning `None` for another
-variant. `StoryValue` implements `From<bool>`, `From<i32>`, `From<f32>`,
-`From<&str>`, and `From<String>`.
-
-`set_story_variable()` requires a global variable declared in Ink and a value of
-the same type. `set_flag()` and `set_counter()` write booleans and integers.
-An unknown name, an unexposed variable, or a type mismatch fails with
-`EngineError::Story` and changes nothing. A successful write is visible to the
-story on its next step.
-
-Each changed variable queues a `StateChange::FlagChanged`,
-`CounterChanged`, `NumberChanged`, or `TextChanged` record, with the old and
-new values. The engine compares all global variables after each story step and
-after each Rust write. A variable that changes and returns to its old value
-within one story step emits no record. Rulebook checks do not read story
-variables; the story branches on them and passes any needed value to a check.
-
-Story variables are part of the Bladeink story state in `SavePayload.story`.
-`snapshot()` and `restore()` keep them with no extra save field, so the save
-format stays version 4. A restore clears pending change records.
 
 The active check is not part of the save. After `restore()`, `check_roll()`,
 `check_score()`, and the other check queries report no active check until the
@@ -206,6 +166,51 @@ dice overlay for `overlay` and shows a text line for any other id.
 `TheEnd.dice` holds the tag of the final scene, so a check that ends the story
 can still show its dice. The host chooses its own display and input handling
 for each layout. See the [scene tags](ink-api.md#scene-tags).
+
+## Story state
+
+Ink global variables are the store for story and world state. The story
+declares them, and the engine reads and writes the same values from Rust. The
+engine exposes flags, counters, numbers, and text; Ink lists and divert targets
+stay internal to Ink.
+
+```rust
+pub enum StoryValue {
+    Flag(bool),
+    Counter(i32),
+    Number(f32),
+    Text(String),
+}
+```
+
+`StoryValue` is re-exported by `oink-core` from `oink-rulebook`.
+`story_variables()` omits Ink values of an unexposed type. `story_variable(name)`
+returns `None` for an absent name or an unexposed type. `flag()` and `counter()`
+return `None` when the variable has another type. `as_flag()`, `as_counter()`,
+`as_number()`, and `as_text()` read a `StoryValue`, returning `None` for another
+variant. `StoryValue` implements `From<bool>`, `From<i32>`, `From<f32>`,
+`From<&str>`, and `From<String>`.
+
+`set_story_variable()` requires a global variable declared in Ink and a value of
+its declared type. The declared type is the type of the variable's initial
+value in Ink; Ink can change a variable's type at runtime, but writes from Rust
+check the declared type. `set_flag()` and `set_counter()` write booleans and
+integers. An unknown name, an unexposed variable, a type mismatch, or a
+non-finite number such as `NaN` or infinity fails with `EngineError::Story` and
+changes nothing. A successful write is visible to the story on its next step.
+
+Each changed variable queues a `StateChange::VariableChanged { id, from, to }`
+record with the old and new values. The values can have different types because
+Ink allows a variable to change type. The engine compares all global variables
+after each story step and after each Rust write. A variable that changes and
+returns to its old value within one story step emits no record. Ink lists and
+divert targets stay internal, so a change from or to one emits no record.
+Rulebook checks do not read story variables; the story branches on them and
+passes any needed value to a check.
+
+Story variables are part of the Bladeink story state in `SavePayload.story`.
+`snapshot()` and `restore()` keep them with no extra save field, so the save
+format stays version 4. A restore clears pending change records.
 
 ## Rulebook loader
 

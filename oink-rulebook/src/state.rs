@@ -5,6 +5,92 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+/// The value of a story variable. Flags, counters, numbers, and text cover
+/// the Ink global variables that oink exposes. Ink lists and divert targets
+/// stay internal to Ink.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StoryValue {
+    Flag(bool),
+    Counter(i32),
+    Number(f32),
+    Text(String),
+}
+
+impl StoryValue {
+    /// The value of a boolean Ink variable.
+    pub fn as_flag(&self) -> Option<bool> {
+        match self {
+            Self::Flag(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The value of an integer Ink variable.
+    pub fn as_counter(&self) -> Option<i32> {
+        match self {
+            Self::Counter(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The value of a float Ink variable.
+    pub fn as_number(&self) -> Option<f32> {
+        match self {
+            Self::Number(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The value of a string Ink variable.
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for StoryValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Flag(value) => write!(f, "{value}"),
+            Self::Counter(value) => write!(f, "{value}"),
+            Self::Number(value) => write!(f, "{value}"),
+            Self::Text(value) => write!(f, "{value}"),
+        }
+    }
+}
+
+impl From<bool> for StoryValue {
+    fn from(value: bool) -> Self {
+        Self::Flag(value)
+    }
+}
+
+impl From<i32> for StoryValue {
+    fn from(value: i32) -> Self {
+        Self::Counter(value)
+    }
+}
+
+impl From<f32> for StoryValue {
+    fn from(value: f32) -> Self {
+        Self::Number(value)
+    }
+}
+
+impl From<&str> for StoryValue {
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_string())
+    }
+}
+
+impl From<String> for StoryValue {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
 /// Something that changed on the character sheet or in story state. The UI
 /// can render these as notices or log lines.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,25 +112,12 @@ pub enum StateChange {
         from: i32,
         to: i32,
     },
-    FlagChanged {
+    /// A story variable changed. The old and new values can have different
+    /// types because Ink allows a variable to change type.
+    VariableChanged {
         id: String,
-        from: bool,
-        to: bool,
-    },
-    CounterChanged {
-        id: String,
-        from: i32,
-        to: i32,
-    },
-    NumberChanged {
-        id: String,
-        from: f32,
-        to: f32,
-    },
-    TextChanged {
-        id: String,
-        from: String,
-        to: String,
+        from: StoryValue,
+        to: StoryValue,
     },
 }
 
@@ -66,18 +139,21 @@ impl fmt::Display for StateChange {
             StateChange::ResourceChanged { id, from, to } => {
                 write!(f, "resource {id}: {from} -> {to}")
             }
-            StateChange::FlagChanged { id, from, to } => {
-                write!(f, "flag {id}: {from} -> {to}")
-            }
-            StateChange::CounterChanged { id, from, to } => {
-                write!(f, "counter {id}: {from} -> {to}")
-            }
-            StateChange::NumberChanged { id, from, to } => {
-                write!(f, "number {id}: {from} -> {to}")
-            }
-            StateChange::TextChanged { id, from, to } => {
-                write!(f, "text {id}: {from} -> {to}")
-            }
+            StateChange::VariableChanged { id, from, to } => match (from, to) {
+                (StoryValue::Flag(_), StoryValue::Flag(_)) => {
+                    write!(f, "flag {id}: {from} -> {to}")
+                }
+                (StoryValue::Counter(_), StoryValue::Counter(_)) => {
+                    write!(f, "counter {id}: {from} -> {to}")
+                }
+                (StoryValue::Number(_), StoryValue::Number(_)) => {
+                    write!(f, "number {id}: {from} -> {to}")
+                }
+                (StoryValue::Text(_), StoryValue::Text(_)) => {
+                    write!(f, "text {id}: {from} -> {to}")
+                }
+                _ => write!(f, "variable {id}: {from} -> {to}"),
+            },
         }
     }
 }

@@ -105,10 +105,7 @@ pub fn notice(change: &StateChange, rulebook: &Rulebook) -> Option<ReaderNotice>
         | StateChange::EnvironmentCleared(_)
         | StateChange::TagAdded(_)
         | StateChange::TagRemoved(_)
-        | StateChange::FlagChanged { .. }
-        | StateChange::CounterChanged { .. }
-        | StateChange::NumberChanged { .. }
-        | StateChange::TextChanged { .. } => return None,
+        | StateChange::VariableChanged { .. } => return None,
     };
     Some(ReaderNotice {
         kind,
@@ -390,25 +387,30 @@ resources:
     fn story_state_changes_are_internal() {
         let rulebook = rulebook();
         for change in [
-            StateChange::FlagChanged {
+            StateChange::VariableChanged {
                 id: "spoke".into(),
-                from: false,
-                to: true,
+                from: oink_core::StoryValue::Flag(false),
+                to: oink_core::StoryValue::Flag(true),
             },
-            StateChange::CounterChanged {
+            StateChange::VariableChanged {
                 id: "visits".into(),
-                from: 0,
-                to: 1,
+                from: oink_core::StoryValue::Counter(0),
+                to: oink_core::StoryValue::Counter(1),
             },
-            StateChange::NumberChanged {
+            StateChange::VariableChanged {
                 id: "ratio".into(),
-                from: 0.0,
-                to: 0.5,
+                from: oink_core::StoryValue::Number(0.0),
+                to: oink_core::StoryValue::Number(0.5),
             },
-            StateChange::TextChanged {
+            StateChange::VariableChanged {
                 id: "note".into(),
-                from: "old".into(),
-                to: "new".into(),
+                from: oink_core::StoryValue::Text("old".into()),
+                to: oink_core::StoryValue::Text("new".into()),
+            },
+            StateChange::VariableChanged {
+                id: "n".into(),
+                from: oink_core::StoryValue::Counter(1),
+                to: oink_core::StoryValue::Number(1.5),
             },
         ] {
             assert!(notice(&change, &rulebook).is_none(), "{change:?}");
