@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy docs docs-build docs-serve pr-check
+.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package docs docs-build docs-serve pr-check
 
 all: build
 
@@ -172,6 +172,25 @@ $(ROMFS_3DS)/marks/die.t3x:
 	@test -n "$(SD)" || { echo "usage: make 3ds-copy SD=/run/media/$$USER/<card>" >&2; exit 1; }
 	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.3dsx $(SD)/3ds/
 	cp players/3ds/target/armv6k-nintendo-3ds/$(PROFILE)/oink-3ds.smdh $(SD)/3ds/
+
+# Player for computers (players/tauri). A Tauri application and its own
+# workspace. On Linux it needs the WebKitGTK packages, see docs/desktop.md.
+#   make tauri          run the player
+#   make tauri-test     run the tests
+#   make tauri-lint     formatting and clippy
+#   make tauri-package  build the installers, with the Tauri CLI
+tauri:
+	cd players/tauri && cargo run
+
+tauri-test:
+	cd players/tauri && cargo test
+
+tauri-lint:
+	cd players/tauri && cargo fmt --check
+	cd players/tauri && cargo clippy --all-targets -- -D warnings
+
+tauri-package:
+	cd players/tauri && cargo tauri build
 
 # Fails when a pull request has no assignee or no label. CI runs it too.
 pr-check:

@@ -1,0 +1,65 @@
+@font-face { font-family: Fredericka; src: url(fonts/Fredericka.ttf); }
+@font-face { font-family: Averia; src: url(fonts/Averia.ttf); }
+@font-face { font-family: Averia; src: url(fonts/Averia-Italic.ttf); font-style: italic; }
+@font-face { font-family: Averia; src: url(fonts/Averia-Bold.ttf); font-weight: 600 800; }
+
+:root[data-look="pencil"] {
+  --ink: #1c1c1c;
+  --faint: #555;
+  --accent: #1c1c1c;
+  --wash: rgb(30 30 30 / .13);
+  --line: rgb(28 28 28 / .5);
+  --paper: #f7f6f2;
+  --title: Fredericka, Averia, serif;
+  --sheet: url(textures/pencil/page.webp);
+}
+
+[data-look="pencil"] {
+  & body {
+    font-family: Averia, serif;
+    background: radial-gradient(ellipse at 50% 50%, transparent 50%, rgb(0 0 0 / .4)), url(textures/pencil/table.jpg) center / cover #6d6d6d;
+  }
+  & body::before {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    pointer-events: none;
+    left: calc(var(--side) * .06);
+    bottom: 5%;
+    width: calc(var(--side) * .84);
+    aspect-ratio: 620 / 1130;
+    background: url(textures/pencil/loot.webp) center / contain no-repeat;
+    filter: drop-shadow(5px 7px 3px rgb(0 0 0 / .55));
+  }
+  &[data-full="true"] body::before { display: none; }
+
+  & #book { line-height: 1.4; }
+  & .cover { background-image: url(textures/pencil/cover.webp); border-radius: 12px; box-shadow: 0 12px 30px 4px rgb(0 0 0 / .6); }
+  &[data-pages="one"] .cover { background-image: url(textures/pencil/cover-single.webp); }
+  & .cover::after { background: repeating-linear-gradient(90deg, #f2f1ec 0 2px, #2b2b2b 2px 3px, #d6d5d0 3px 5px); box-shadow: 0 0 0 1.5px #1c1c1c; }
+
+  & .page { padding-left: calc(var(--pw) * .125); }
+  & .page::after { background: linear-gradient(270deg, rgb(0 0 0 / .34), rgb(0 0 0 / .1) 4%, transparent 9%); }
+  & .page.right::after { background: linear-gradient(90deg, rgb(0 0 0 / .34), rgb(0 0 0 / .1) 4%, transparent 9%); }
+  &[data-pages="one"] .page::after { background: linear-gradient(90deg, rgb(0 0 0 / .25), transparent 6%); }
+
+  & .logo { height: calc(var(--vh) * .4); }
+  & h1 { font-size: 3em; }
+  & h2, & .ribbon { font-size: 1.65em; }
+  & h2::after, & .ribbon::after { content: ""; display: block; height: 7px; width: 62%; margin: .12em auto 0; background: url(textures/pencil/rule.svg) center / 100% 100%; }
+  & .prose.opening::first-letter { font-family: var(--title); font-size: 3em; line-height: .82; float: left; padding: .05em .1em 0 0; }
+  & .choices button::before { font-size: 1.1em; }
+  & .choices button > span { text-decoration: none; padding-bottom: 5px; background: url(textures/pencil/rule.svg) 0 100% / 100% 6px no-repeat; }
+
+  & .map { width: min(92%, calc(var(--vh) * .66 * var(--ratio))); margin-block: .9em 1.2em; }
+  & .map::after { content: ""; position: absolute; inset: -.9em; border: 1em solid transparent; border-image: url(textures/pencil/frame.svg) 20 stretch; pointer-events: none; }
+
+  & .medal { color: var(--ink); background-image: url(textures/pencil/button.webp); box-shadow: none; }
+  & .medal[aria-pressed="true"] { color: var(--ink); background-color: transparent; background-blend-mode: normal; box-shadow: none; filter: invert(1); }
+  & .shade { background: #000; }
+
+  & #dice { position: fixed; background: rgb(0 0 0 / .5); }
+  & dialog::backdrop { background: rgb(0 0 0 / .5); }
+  & .card { filter: drop-shadow(0 12px 18px rgb(0 0 0 / .65)); }
+  & .die img { filter: grayscale(1) contrast(1.25) drop-shadow(0 5px 3px rgb(0 0 0 / .4)); }
+}
