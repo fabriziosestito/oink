@@ -1,0 +1,10 @@
+{
+  "identifier": "default",
+  "description": "The reader window",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

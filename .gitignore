@@ -5,6 +5,13 @@ saves/
 # The Kobo player is its own workspace with its own target directory.
 /players/kobo/target
 
+# The Tauri player is its own workspace with its own target directory.
+/players/tauri/target
+# The build script copies the dice photos from players/assets/dice.
+/players/tauri/ui/dice/
+# Tauri generates these schemas in every build.
+/players/tauri/gen/schemas/
+
 # The 3DS player is its own workspace with its own target directory.
 /players/3ds/target
 

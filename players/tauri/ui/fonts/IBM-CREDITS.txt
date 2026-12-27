@@ -1,0 +1,3 @@
+IBM-CGA.ttf is AcPlus_IBM_CGA.ttf from the Ultimate Oldschool PC Font Pack v2.2
+by VileR, https://int10h.org/oldschool-pc-fonts/. Only the file name changed.
+License: CC BY-SA 4.0, in IBM-LICENSE.txt.

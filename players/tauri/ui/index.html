@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>oink</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="terminal.css">
+    <link rel="stylesheet" href="cosmic.css">
+    <link rel="stylesheet" href="pencil.css">
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main id="book" hidden>
+      <div class="cover"></div>
+      <section class="page left">
+        <header></header>
+        <div class="view"><div class="flow"></div></div>
+        <footer></footer>
+      </section>
+      <section class="page right">
+        <header></header>
+        <div class="view"><div class="flow"></div></div>
+        <footer></footer>
+      </section>
+      <div id="turn"></div>
+      <div id="dice" hidden></div>
+    </main>
+    <dialog id="menu"></dialog>
+    <p id="toast" role="status" hidden></p>
+  </body>
+</html>
