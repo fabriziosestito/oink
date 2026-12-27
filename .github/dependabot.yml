@@ -10,6 +10,9 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    # The default is direct dependencies only, which leaves the rest of Cargo.lock behind.
+    allow:
+      - dependency-type: all
     groups:
       cargo:
         update-types: [minor, patch]
