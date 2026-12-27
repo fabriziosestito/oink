@@ -17,12 +17,10 @@ jobs:
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
-      # CI does not build players/3ds or players/kobo, so their updates wait for a person.
       - name: Merge minor and patch updates when CI passes
         if: >-
-          (steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-patch') &&
-          !contains(steps.metadata.outputs.updated-dependencies-json, '"directory":"/players/')
+          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-patch'
         run: gh pr merge --auto --rebase "$PR_URL"
         env:
           GH_TOKEN: ${{ github.token }}

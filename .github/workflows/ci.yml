@@ -42,7 +42,7 @@ jobs:
       - name: Test with all features
         run: cargo test --workspace --all-features
 
-  3ds:
+  player-3ds:
     name: 3ds
     runs-on: ubuntu-latest
     steps:
