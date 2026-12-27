@@ -59,6 +59,13 @@ live character. The `Rc` shares one `Rulebook` allocation within a thread.
 | `choose(&mut self, index)` | `Result<Event, EngineError>` | Selects a zero-based choice and advances the story |
 | `character(&self)` | `Ref<'_, Character>` | Borrows the live character for reading |
 | `map_marks(&self)` | `Ref<'_, MapMarks>` | Borrows the map marks for reading |
+| `story_variables(&self)` | `BTreeMap<String, StoryValue>` | Returns the exposed Ink global variables, sorted by name |
+| `story_variable(&self, name)` | `Option<StoryValue>` | Reads one Ink global variable, or `None` when it is absent or not an exposed type |
+| `flag(&self, name)` | `Option<bool>` | Reads a boolean Ink variable |
+| `counter(&self, name)` | `Option<i32>` | Reads an integer Ink variable |
+| `set_story_variable(&mut self, name, value)` | `Result<(), EngineError>` | Writes a declared Ink variable with an `impl Into<StoryValue>` of the same type and queues a change |
+| `set_flag(&mut self, name, value)` | `Result<(), EngineError>` | Writes a boolean Ink variable and queues a change |
+| `set_counter(&mut self, name, value)` | `Result<(), EngineError>` | Writes an integer Ink variable and queues a change |
 | `set_seed(&mut self, seed: u64)` | `()` | Replaces the rulebook dice source with deterministic dice |
 | `take_changes(&mut self)` | `Vec<StateChange>` | Returns and empties the queue of change notices |
 | `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties the queue of check records |
@@ -73,8 +80,9 @@ The change and check queues grow until `take_changes()` and `take_checks()`
 drain them. `snapshot()` does not drain the queues. `restore()` clears them.
 
 The save has the format version `SAVE_VERSION`, which is 4. The save holds
-the story state, the `Character`, the dice state, the last
-`Event`, the fight state, the map marks, and a checksum of that payload.
+the story state, including the Ink story variables, the `Character`, the dice
+state, the last `Event`, the fight state, the map marks, and a checksum of that
+payload.
 A save without map marks has no `map_marks` field, so a save written before
 the marks existed still loads with its checksum. The fight state
 covers the running `combat`, the `last_fight` with its outcome, the
@@ -99,6 +107,46 @@ the first one. `MapMarks.marked` holds the spots that `mark_spot` marked and
 `unmark_spot` did not clear. The IDs are raw. The player resolves them against
 the `spots` of the map in the `ui` block. See the
 [map marks](ink-api.md#map-marks).
+
+## Story state
+
+Ink global variables are the store for story and world state. The story
+declares them, and the engine reads and writes the same values from Rust. The
+engine exposes flags, counters, numbers, and text; Ink lists and divert targets
+stay internal to Ink.
+
+```rust
+pub enum StoryValue {
+    Flag(bool),
+    Counter(i32),
+    Number(f32),
+    Text(String),
+}
+```
+
+`story_variables()` omits Ink values of an unexposed type. `story_variable(name)`
+returns `None` for an absent name or an unexposed type. `flag()` and `counter()`
+return `None` when the variable has another type. `as_flag()`, `as_counter()`,
+`as_number()`, and `as_text()` read a `StoryValue`, returning `None` for another
+variant. `StoryValue` implements `From<bool>`, `From<i32>`, `From<f32>`,
+`From<&str>`, and `From<String>`.
+
+`set_story_variable()` requires a global variable declared in Ink and a value of
+the same type. `set_flag()` and `set_counter()` write booleans and integers.
+An unknown name, an unexposed variable, or a type mismatch fails with
+`EngineError::Story` and changes nothing. A successful write is visible to the
+story on its next step.
+
+Each changed variable queues a `StateChange::FlagChanged`,
+`CounterChanged`, `NumberChanged`, or `TextChanged` record, with the old and
+new values. The engine compares all global variables after each story step and
+after each Rust write. A variable that changes and returns to its old value
+within one story step emits no record. Rulebook checks do not read story
+variables; the story branches on them and passes any needed value to a check.
+
+Story variables are part of the Bladeink story state in `SavePayload.story`.
+`snapshot()` and `restore()` keep them with no extra save field, so the save
+format stays version 4. A restore clears pending change records.
 
 The active check is not part of the save. After `restore()`, `check_roll()`,
 `check_score()`, and the other check queries report no active check until the

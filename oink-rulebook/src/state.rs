@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Something that changed on the character sheet. The UI can render these
-/// as notices or log lines.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Something that changed on the character sheet or in story state. The UI
+/// can render these as notices or log lines.
+#[derive(Debug, Clone, PartialEq)]
 pub enum StateChange {
     ItemAdded(String),
     ItemRemoved(String),
@@ -21,7 +21,31 @@ pub enum StateChange {
     TagAdded(String),
     TagRemoved(String),
     AbilityGranted(String),
-    ResourceChanged { id: String, from: i32, to: i32 },
+    ResourceChanged {
+        id: String,
+        from: i32,
+        to: i32,
+    },
+    FlagChanged {
+        id: String,
+        from: bool,
+        to: bool,
+    },
+    CounterChanged {
+        id: String,
+        from: i32,
+        to: i32,
+    },
+    NumberChanged {
+        id: String,
+        from: f32,
+        to: f32,
+    },
+    TextChanged {
+        id: String,
+        from: String,
+        to: String,
+    },
 }
 
 impl fmt::Display for StateChange {
@@ -41,6 +65,18 @@ impl fmt::Display for StateChange {
             StateChange::AbilityGranted(id) => write!(f, "ability granted: {id}"),
             StateChange::ResourceChanged { id, from, to } => {
                 write!(f, "resource {id}: {from} -> {to}")
+            }
+            StateChange::FlagChanged { id, from, to } => {
+                write!(f, "flag {id}: {from} -> {to}")
+            }
+            StateChange::CounterChanged { id, from, to } => {
+                write!(f, "counter {id}: {from} -> {to}")
+            }
+            StateChange::NumberChanged { id, from, to } => {
+                write!(f, "number {id}: {from} -> {to}")
+            }
+            StateChange::TextChanged { id, from, to } => {
+                write!(f, "text {id}: {from} -> {to}")
             }
         }
     }
