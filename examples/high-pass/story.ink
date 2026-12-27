@@ -114,14 +114,19 @@ You go through the pack before the climb: the cleaver is strapped to the side, t
 + { notes < 1 } [Read the first warning]
     ~ notes = notes + 1
     The cairn hides a climber's cache, not a grave. -> waybill
-+ { notes < 2 } [Read the second warning]
++ { notes == 1 } [Read the second warning]
     ~ notes = notes + 1
     The bridge orc takes coin or steel, never both. -> waybill
 + { notes >= 2 } [Fold the waybill and mark it read]
     ~ warned = true
     The route is clear now. -> pass1
 * [Put the waybill away]
-    The warnings stay unread. -> pass1
+    { notes == 0:
+        The warnings stay unread.
+    - else:
+        You put the waybill away.
+    }
+    -> pass1
 
 === pass1 ===
 # map: ravine

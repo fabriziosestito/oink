@@ -31,7 +31,7 @@ pub use model::{
 pub use modifiers::{Breakdown, BreakdownEntry};
 pub use names::{Names, Section};
 pub use spell::{CastResult, SpellError};
-pub use state::{Character, CreationPointKind, CreationSpent, StateChange};
+pub use state::{Character, CreationPointKind, CreationSpent, StateChange, StoryValue};
 
 #[cfg(test)]
 mod tests {

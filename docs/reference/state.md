@@ -113,10 +113,7 @@ pub enum StateChange {
     TagRemoved(String),
     AbilityGranted(String),
     ResourceChanged { id: String, from: i32, to: i32 },
-    FlagChanged { id: String, from: bool, to: bool },
-    CounterChanged { id: String, from: i32, to: i32 },
-    NumberChanged { id: String, from: f32, to: f32 },
-    TextChanged { id: String, from: String, to: String },
+    VariableChanged { id: String, from: StoryValue, to: StoryValue },
 }
 ```
 
@@ -169,15 +166,20 @@ engine.set_counter("visits", 2)?;
 `Engine::story_variable(name)` reads one `StoryValue`. `set_story_variable()`
 writes a variable with a `StoryValue`, and `set_flag()` and `set_counter()`
 write flags and counters. A variable must be declared in the Ink story. A
-write with an unknown name or a different type fails with `EngineError::Story`
-and changes nothing. The story reads a value written from Rust on its next
-step.
+write with an unknown name or a type other than the declared type fails with
+`EngineError::Story` and changes nothing. The declared type is the type of the
+variable's initial value in Ink; Ink can change a variable's type later, but
+writes from Rust still check the declared type. A non-finite number such as
+`NaN` or infinity fails with `EngineError::Story`. The story reads a value
+written from Rust on its next step.
 
 The engine compares the global variables after each story step and after each
-Rust write. Every changed flag, counter, number, or text queues a
-`StateChange` record in the same queue as the character changes. A variable
+Rust write. Every changed exposed variable queues a
+`StateChange::VariableChanged { id, from, to }` record in the same queue as the
+character changes. The old and new values can have different types. A variable
 that changes and returns to its old value within one story step emits no
-record. These records report changes; they are not the story memory.
+record. Ink lists and divert targets stay internal, so a change from or to one
+emits no record. These records report changes; they are not the story memory.
 
 Rulebook checks and operations do not read story variables. They read the
 character sheet. The story branches on its variables and passes any modifier
