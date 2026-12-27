@@ -257,5 +257,6 @@ You have a complete game. From here you can:
   [Enemies and combat](reference/yaml.md#enemies-and-combat).
 - Give an item a bonus. See [Modifiers](reference/yaml.md#modifiers).
 - Add a portrait or a picture. See [Scene tags](reference/ink-api.md#scene-tags).
+- Open the game as a book in the [desktop player](desktop.md#add-a-game).
 - Send the game to a [Kobo](kobo.md#add-a-game) or a [Nintendo 3DS](3ds.md#add-a-game).
 - Read `examples/high-pass`, a longer game that uses most of the engine.

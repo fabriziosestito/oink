@@ -21,7 +21,7 @@ const sidebars = {
       type: 'category',
       label: 'Guides',
       collapsed: false,
-      items: ['terminal', 'kobo', '3ds', 'converting', 'publishing'],
+      items: ['terminal', 'desktop', 'kobo', '3ds', 'converting', 'publishing'],
     },
     {
       type: 'category',

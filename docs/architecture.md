@@ -23,6 +23,7 @@ It also keeps tests fast, because they run the engine without a screen.
 | `oink-cli` | The `oink` command, with the terminal player and `pack` |
 | `players/kobo` | The Kobo player |
 | `players/3ds` | The Nintendo 3DS player |
+| `players/tauri` | The desktop player |
 
 ```text
 oink-core    -> oink-rulebook, bladeink, bladeink-compiler
@@ -32,15 +33,17 @@ oink-ui      -> oink-core
 oink-cli      -> oink-bundle, oink-ui (no renderer)
 players/kobo  -> oink-core, oink-bundle (no files), oink-ui (no renderer), Cobalt
 players/3ds   -> oink-core, oink-bundle (no files), oink-ui (no renderer), libctru, citro2d
+players/tauri -> oink-core, oink-bundle (no files), oink-ui (no renderer), Tauri
 ```
 
 Two features keep the device builds small. The `fs` feature of `oink-bundle`
 reads folders and compiles Ink. The `render` feature of `oink-ui` draws through
-`embedded-graphics`. Both are on by default, and the device players turn them off.
+`embedded-graphics`. Both are on by default, and the players outside the workspace turn them
+off.
 `oink-core` never reads the `ui` block.
 
-Both device players are outside the workspace, because each one needs its own
-toolchain. The Kobo player is also under another license, AGPL-3.0-only, because
+The Kobo, 3DS, and desktop players are outside the workspace, because each one
+needs its own toolchain or system libraries. The Kobo player is also under another license, AGPL-3.0-only, because
 `kobo-sdk` is.
 
 ## Games and archives
@@ -164,6 +167,27 @@ Decoding a PNG is slow on this hardware, so pictures take one of two paths:
 
 The built-in game keys its saves by a fingerprint of its story, so two builds with
 different games never share saves.
+
+### Desktop
+
+The desktop player is a Tauri application. Rust runs the engine, and a page of
+plain HTML, CSS, and JavaScript in `ui/` draws the book in the web view of the
+system. There is no JavaScript build step.
+
+The engine shares its state through `Rc`, so it cannot move between threads. One
+thread owns the library and the open story. Each command from the page sends that
+thread a closure and waits for the answer.
+
+After each step, Rust sends the page one description of everything on screen: the
+text, the choices, the fight, the panels, and the rolls. The page keeps no game
+state. It splits the text into pages with CSS columns, and it converts the pictures
+to greys, black ink, or screen colours on a canvas.
+
+A theme is an entry in `ui/themes.js` and a set of rules for its `data-look`
+value. `style.css` holds the shared layout with the Old book and E-ink themes, and
+each other theme has its own file.
+
+Saves are keyed by a fingerprint of the story, as on the 3DS.
 
 ### New devices
 

@@ -15,17 +15,19 @@
 oink plays [gamebooks](https://en.wikipedia.org/wiki/Gamebook), the kind of
 book where you choose what happens next and the dice decide if it works. Write
 the story in [Ink](https://www.inklestudios.com/ink/) and the rules in YAML.
-The same game then runs in a terminal, on a Kobo e-reader, and on a Nintendo 3DS.
+The same game then runs in a terminal, in a window on a computer, on a Kobo
+e-reader, and on a Nintendo 3DS.
 
 | A scene with a portrait | A dice check |
 | --- | --- |
 | ![The shrine-keeper scene of the demo, with a portrait and two choices](assets/player-scene.png) | ![Two dice on the check screen, with the total and the outcome](assets/player-dice.png) |
+| ![The shrine-keeper scene in the desktop player, drawn as an open book in pencil](assets/player-desktop-pencil.jpg) | ![A two-dice check in the desktop player, on a torn sheet over the open book](assets/player-desktop-dice.jpg) |
 | ![The shrine-keeper portrait on a Kobo, with her name as a heading and the sheet values at the bottom of the page](assets/player-kobo-scene.png) | ![A two-dice check on a Kobo, with the total and the outcome marked in grey](assets/player-kobo-dice.png) |
 | ![The same shrine-keeper portrait on a 3DS held like a book, with Back to text on the touch screen](assets/player-3ds-scene.png) | ![An endurance check on a 3DS, with two dice, the faces and the total, and the outcome marked in grey on the top screen, and Continue on the touch screen](assets/player-3ds-dice.png) |
 
-The pictures show the demo game, The High Pass: on top in the terminal player,
-running in Ghostty, in the middle in the Kobo player, running in the Cobalt
-simulator, and below in the 3DS player, running in the Azahar emulator.
+The pictures show the demo game, The High Pass. From top to bottom, it runs in the
+terminal player in Ghostty, in the desktop player with the Pencil theme, in the
+Kobo player in the Cobalt simulator, and in the 3DS player in the Azahar emulator.
 
 oink is in early development, so the file formats and the Rust API can change.
 
@@ -106,6 +108,16 @@ To play it, run `cargo run -p oink-cli -- run path/to/game`. The
 If you own a gamebook as a PDF or an EPUB, the `convert-gamebook` agent skill
 can turn it into an oink game and playtest it. See
 [Convert a gamebook](docs/converting.md).
+
+## Play on a computer
+
+The desktop player opens a game as a book, with pages that turn. It has five
+themes, from a flat e-ink page to a leather book and a pair of old computer
+screens. It keeps an autosave and three save slots for each game. To start it with
+the demo, run `make tauri`. It is tested on macOS.
+
+[Play on a computer](docs/desktop.md) describes the setup for each system and how
+to add your own games.
 
 ## Play on a Kobo
 
