@@ -78,6 +78,61 @@ fn the_cairn_cache_adds_a_stack_of_rations() {
 }
 
 #[test]
+fn the_waybill_choices_follow_story_state() {
+    let example = example();
+    let output = oink(&[
+        "run",
+        example.to_str().unwrap(),
+        "--seed",
+        "7",
+        "--debug",
+        "--choices",
+        "1,2,1,1,1,4",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(stdout.contains("counter notes: 0 -> 1"), "{stdout}");
+    assert!(stdout.contains("counter notes: 1 -> 2"), "{stdout}");
+    assert!(stdout.contains("flag warned: false -> true"), "{stdout}");
+    assert!(
+        stdout.contains("1. Read the second warning\n2. Put the waybill away\n"),
+        "reading one warning removes the first choice: {stdout}"
+    );
+    assert!(
+        stdout.contains("1. Fold the waybill and mark it read\n2. Put the waybill away\n"),
+        "two notes open the folding choice: {stdout}"
+    );
+    assert!(
+        stdout.contains("4. Take the waybill's safe path"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("The margin route winds past the rockfall."),
+        "{stdout}"
+    );
+
+    let output = oink(&[
+        "run",
+        example.to_str().unwrap(),
+        "--seed",
+        "7",
+        "--choices",
+        "1,2,1,2",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(
+        !stdout.contains("Take the waybill's safe path"),
+        "an unread waybill hides the safe path: {stdout}"
+    );
+}
+
+#[test]
 fn the_demo_explains_the_ravine_without_diagnostics() {
     let example = example();
     let output = oink(&[

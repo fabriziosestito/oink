@@ -1,5 +1,6 @@
 // Mountain pass: body-or-mind creation, a gear check, then trials,
 // a heroic climb, a spell, a level-up milestone and a verdict.
+// The optional waybill scene shows story flags and counters in choices.
 // The reader feedback comes from the notices; the scenes tagged
 // `# dice: overlay` open the dice overlay after a check.
 // Note: multi-branch "- condition:" blocks do not work with bladeink,
@@ -37,6 +38,8 @@ EXTERNAL unmark_spot(id)
 
 VAR outcome = ""
 VAR ready = false
+VAR warned = false
+VAR notes = 0
 
 Snow on the high pass. A courier run, alone.
 + [Take the veteran preset]
@@ -95,6 +98,30 @@ One talent to claim.
 You go through the pack before the climb: the cleaver is strapped to the side, the guild papers are dry, and the climbing rope is coiled on top.
 + [Shoulder the pack]
     -> pass1
++ [Read the guild waybill]
+    -> waybill
+
+=== waybill ===
+{ notes == 0:
+    The guild waybill holds three warnings. The first two are enough to walk the pass safely.
+- else:
+    { notes == 1:
+        One warning is copied down. One more will do.
+    - else:
+        Two warnings are copied down. The waybill is ready to fold.
+    }
+}
++ { notes < 1 } [Read the first warning]
+    ~ notes = notes + 1
+    The cairn hides a climber's cache, not a grave. -> waybill
++ { notes < 2 } [Read the second warning]
+    ~ notes = notes + 1
+    The bridge orc takes coin or steel, never both. -> waybill
++ { notes >= 2 } [Fold the waybill and mark it read]
+    ~ warned = true
+    The route is clear now. -> pass1
+* [Put the waybill away]
+    The warnings stay unread. -> pass1
 
 === pass1 ===
 # map: ravine
@@ -119,6 +146,8 @@ Darkness fills the ravine. Loose stones tick above you. A warning cairn stands b
     }
 * [Search the cairn]
     -> cache
++ { warned } [Take the waybill's safe path]
+    The margin route winds past the rockfall. -> shrine
 
 === cache ===
 # at: cache
