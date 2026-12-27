@@ -60,7 +60,7 @@ impl From<CheckError> for SpellError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CastResult {
     pub outcome: Outcome,
     pub check: CheckResult,

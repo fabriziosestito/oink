@@ -1419,9 +1419,9 @@ impl App {
             }
         }
         // Reader notices reach the page and the log in both modes, with the
-        // raw change beside each one for the debug hover. Environments and
-        // tags are internal rules details: they draw as diagnostics in
-        // debug mode only and never reach the log.
+        // raw change beside each one for the debug hover. Environments, tags,
+        // and story variables are internal rules details: they draw as
+        // diagnostics in debug mode only and never reach the log.
         for change in changes {
             if let Some(notice) = reader::notice(&change, rulebook) {
                 self.log.push(notice.text.clone());
@@ -2048,14 +2048,27 @@ Two ways down.
         let mut app = app_debug();
         app.update(Action::Pick(1)).unwrap();
         assert_eq!(app.screen, Screen::End);
-        assert_eq!(app.page.records.len(), 1);
+        assert_eq!(
+            app.page.records.len(),
+            2,
+            "the check and the story variable assignment draw as diagnostics"
+        );
         assert!(
-            matches!(
-                &app.page.records[0],
+            app.page.records.iter().any(|record| matches!(
+                record,
                 Record::Diagnostic(DiagnosticRecord::Check(check)) if check.dice.is_some()
-            ),
+            )),
             "the active check calculation draws as a diagnostic: {:?}",
-            app.page.records[0]
+            app.page.records
+        );
+        assert!(
+            app.page.records.iter().any(|record| matches!(
+                record,
+                Record::Diagnostic(DiagnosticRecord::Note(note))
+                    if note.text.starts_with("text outcome:")
+            )),
+            "the story variable change draws as a diagnostic: {:?}",
+            app.page.records
         );
     }
 

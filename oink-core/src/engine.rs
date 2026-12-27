@@ -9,6 +9,7 @@ use crate::tags::{
 };
 use bladeink::story::Story;
 use bladeink::story_error::StoryError;
+use bladeink::value_type::ValueType;
 use bladeink_compiler::Compiler;
 use oink_rulebook::{
     Breakdown, Character, CheckResult, Dice, DiceRoll, RollKind, Rulebook, SeededDice, StateChange,
@@ -16,7 +17,7 @@ use oink_rulebook::{
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Ref, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -218,6 +219,146 @@ impl MapMarks {
     }
 }
 
+/// The value of a story variable. Flags, counters, numbers, and text cover
+/// the Ink global variables that oink exposes. Ink lists and divert targets
+/// stay internal to Ink.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StoryValue {
+    Flag(bool),
+    Counter(i32),
+    Number(f32),
+    Text(String),
+}
+
+impl StoryValue {
+    /// The value of a boolean Ink variable.
+    pub fn as_flag(&self) -> Option<bool> {
+        match self {
+            Self::Flag(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The value of an integer Ink variable.
+    pub fn as_counter(&self) -> Option<i32> {
+        match self {
+            Self::Counter(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The value of a float Ink variable.
+    pub fn as_number(&self) -> Option<f32> {
+        match self {
+            Self::Number(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The value of a string Ink variable.
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Flag(_) => "boolean",
+            Self::Counter(_) => "integer",
+            Self::Number(_) => "number",
+            Self::Text(_) => "string",
+        }
+    }
+
+    fn from_ink(value: ValueType) -> Option<Self> {
+        match value {
+            ValueType::Bool(value) => Some(Self::Flag(value)),
+            ValueType::Int(value) => Some(Self::Counter(value)),
+            ValueType::Float(value) => Some(Self::Number(value)),
+            ValueType::String(value) => Some(Self::Text(value.string)),
+            _ => None,
+        }
+    }
+
+    fn to_ink(&self) -> ValueType {
+        match self {
+            Self::Flag(value) => ValueType::Bool(*value),
+            Self::Counter(value) => ValueType::Int(*value),
+            Self::Number(value) => ValueType::Float(*value),
+            Self::Text(value) => ValueType::from(value.as_str()),
+        }
+    }
+}
+
+impl From<bool> for StoryValue {
+    fn from(value: bool) -> Self {
+        Self::Flag(value)
+    }
+}
+
+impl From<i32> for StoryValue {
+    fn from(value: i32) -> Self {
+        Self::Counter(value)
+    }
+}
+
+impl From<f32> for StoryValue {
+    fn from(value: f32) -> Self {
+        Self::Number(value)
+    }
+}
+
+impl From<&str> for StoryValue {
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_string())
+    }
+}
+
+impl From<String> for StoryValue {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
+fn collect_story_variable_names(story_json: &str) -> Result<BTreeSet<String>, EngineError> {
+    fn walk(value: &serde_json::Value, names: &mut BTreeSet<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(name) = map.get("VAR=").and_then(serde_json::Value::as_str) {
+                    names.insert(name.to_string());
+                }
+                for child in map.values() {
+                    walk(child, names);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    walk(item, names);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let json: serde_json::Value = serde_json::from_str(story_json)
+        .map_err(|error| EngineError::Story(format!("invalid story JSON: {error}")))?;
+    let mut names = BTreeSet::new();
+    walk(&json, &mut names);
+    Ok(names)
+}
+
+fn read_story_variables(story: &Story, names: &BTreeSet<String>) -> BTreeMap<String, StoryValue> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let value = story.get_variable(name).and_then(StoryValue::from_ink)?;
+            Some((name.clone(), value))
+        })
+        .collect()
+}
+
 /// State shared with the bound external functions.
 pub(crate) struct RuleState {
     pub(crate) rulebook: Rc<Rulebook>,
@@ -297,6 +438,8 @@ pub struct Engine {
     pub data: GameData,
     state: Shared,
     last_event: Option<Event>,
+    story_variable_names: BTreeSet<String>,
+    story_snapshot: BTreeMap<String, StoryValue>,
 }
 
 impl Engine {
@@ -330,11 +473,15 @@ impl Engine {
             map_marks: MapMarks::default(),
         }));
         bind_external_functions(&mut story, &state)?;
+        let story_variable_names = collect_story_variable_names(story_json)?;
+        let story_snapshot = read_story_variables(&story, &story_variable_names);
         Ok(Self {
             story,
             data,
             state,
             last_event: None,
+            story_variable_names,
+            story_snapshot,
         })
     }
 
@@ -356,6 +503,113 @@ impl Engine {
     /// Read the map marks: where the character is and which spots are marked.
     pub fn map_marks(&self) -> Ref<'_, MapMarks> {
         Ref::map(self.state.borrow(), |state| &state.map_marks)
+    }
+
+    /// Read one story variable. Returns `None` for an absent variable or an
+    /// Ink value that oink does not expose, such as a list.
+    pub fn story_variable(&self, name: &str) -> Option<StoryValue> {
+        self.story.get_variable(name).and_then(StoryValue::from_ink)
+    }
+
+    /// List every exposed story variable with its current value, sorted by
+    /// name.
+    pub fn story_variables(&self) -> BTreeMap<String, StoryValue> {
+        read_story_variables(&self.story, &self.story_variable_names)
+    }
+
+    /// Read a boolean story flag.
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        self.story_variable(name)?.as_flag()
+    }
+
+    /// Read an integer story counter.
+    pub fn counter(&self, name: &str) -> Option<i32> {
+        self.story_variable(name)?.as_counter()
+    }
+
+    /// Write a story variable. The variable must be declared in the Ink
+    /// story with the same type. A changed value queues a `StateChange`.
+    pub fn set_story_variable(
+        &mut self,
+        name: &str,
+        value: impl Into<StoryValue>,
+    ) -> Result<(), EngineError> {
+        let value = value.into();
+        if self.story.get_variable(name).is_none() {
+            return Err(EngineError::Story(format!(
+                "unknown story variable `{name}`"
+            )));
+        }
+        let current = self.story_variable(name).ok_or_else(|| {
+            EngineError::Story(format!(
+                "story variable `{name}` has a type that oink does not expose"
+            ))
+        })?;
+        if current.kind() != value.kind() {
+            return Err(EngineError::Story(format!(
+                "story variable `{name}` is {}, not {}",
+                current.kind(),
+                value.kind()
+            )));
+        }
+        self.story.set_variable(name, &value.to_ink())?;
+        self.record_story_changes();
+        Ok(())
+    }
+
+    /// Write a boolean story flag.
+    pub fn set_flag(&mut self, name: &str, value: bool) -> Result<(), EngineError> {
+        self.set_story_variable(name, value)
+    }
+
+    /// Write an integer story counter.
+    pub fn set_counter(&mut self, name: &str, value: i32) -> Result<(), EngineError> {
+        self.set_story_variable(name, value)
+    }
+
+    /// Queue a change record for every story variable that changed since
+    /// the last call.
+    fn record_story_changes(&mut self) {
+        let current = read_story_variables(&self.story, &self.story_variable_names);
+        let previous = std::mem::replace(&mut self.story_snapshot, current.clone());
+        let mut changes = Vec::new();
+        for (name, to) in &current {
+            let Some(from) = previous.get(name) else {
+                continue;
+            };
+            if from == to {
+                continue;
+            }
+            let change = match (from, to) {
+                (StoryValue::Flag(from), StoryValue::Flag(to)) => StateChange::FlagChanged {
+                    id: name.clone(),
+                    from: *from,
+                    to: *to,
+                },
+                (StoryValue::Counter(from), StoryValue::Counter(to)) => {
+                    StateChange::CounterChanged {
+                        id: name.clone(),
+                        from: *from,
+                        to: *to,
+                    }
+                }
+                (StoryValue::Number(from), StoryValue::Number(to)) => StateChange::NumberChanged {
+                    id: name.clone(),
+                    from: *from,
+                    to: *to,
+                },
+                (StoryValue::Text(from), StoryValue::Text(to)) => StateChange::TextChanged {
+                    id: name.clone(),
+                    from: from.clone(),
+                    to: to.clone(),
+                },
+                _ => continue,
+            };
+            changes.push(change);
+        }
+        if !changes.is_empty() {
+            self.state.borrow_mut().changes.extend(changes);
+        }
     }
 
     /// Take the changes made since the last call.
@@ -428,6 +682,7 @@ impl Engine {
             map_marks,
         } = payload;
         self.story.load_state(&story)?;
+        self.story_snapshot = read_story_variables(&self.story, &self.story_variable_names);
         {
             let mut state = self.state.borrow_mut();
             state.character = character;
@@ -725,6 +980,7 @@ impl Engine {
                 text.push(line.to_string());
             }
         }
+        self.record_story_changes();
         if let Some(at) = at_from_tags(&tags) {
             self.state.borrow_mut().map_marks.at = Some(at);
         }
@@ -1471,6 +1727,224 @@ The seal waits.
     }
 
     #[test]
+    fn story_flags_and_counters_are_exposed_across_scenes() {
+        let mut engine = example_engine(
+            r#"
+VAR spoke_with_guard = false
+VAR visits = 0
+-> gate
+
+=== gate ===
+~ spoke_with_guard = true
+~ visits = visits + 1
+The guard nods.
++ [Go to camp]
+    -> camp
+
+=== camp ===
+~ visits = visits + 1
+Camp.
++ [Return]
+    -> gate_again
+
+=== gate_again ===
+{ spoke_with_guard:
+    The guard remembers you.
+- else:
+    The guard does not know you.
+}
+Visits {visits}.
+-> END
+"#,
+        );
+        assert_eq!(engine.flag("spoke_with_guard"), Some(false));
+        assert_eq!(engine.counter("visits"), Some(0));
+        let variables = engine.story_variables();
+        assert_eq!(
+            variables.get("spoke_with_guard"),
+            Some(&StoryValue::Flag(false))
+        );
+        assert_eq!(variables.get("visits"), Some(&StoryValue::Counter(0)));
+
+        assert!(matches!(engine.start().unwrap(), Event::Scene { .. }));
+        assert_eq!(engine.flag("spoke_with_guard"), Some(true));
+        assert_eq!(engine.counter("visits"), Some(1));
+        let changes = engine.take_changes();
+        assert_eq!(changes.len(), 2);
+        assert!(changes.contains(&StateChange::FlagChanged {
+            id: "spoke_with_guard".to_string(),
+            from: false,
+            to: true,
+        }));
+        assert!(changes.contains(&StateChange::CounterChanged {
+            id: "visits".to_string(),
+            from: 0,
+            to: 1,
+        }));
+
+        assert!(matches!(engine.choose(0).unwrap(), Event::Scene { .. }));
+        assert_eq!(engine.counter("visits"), Some(2));
+        assert_eq!(
+            engine.take_changes(),
+            vec![StateChange::CounterChanged {
+                id: "visits".to_string(),
+                from: 1,
+                to: 2,
+            }]
+        );
+
+        let Event::TheEnd { text, .. } = engine.choose(0).unwrap() else {
+            panic!("expected an ending")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("The guard remembers you."), "{joined}");
+        assert!(joined.contains("Visits 2."), "{joined}");
+        assert!(engine.take_changes().is_empty());
+    }
+
+    #[test]
+    fn story_variables_can_be_written_from_rust() {
+        let mut engine = example_engine(
+            r#"
+VAR spoke = false
+VAR visits = 0
+VAR ratio = 0.0
+VAR note = ""
+A sealed door.
++ [Knock]
+    { spoke:
+        The ward glows.
+    - else:
+        The ward is dark.
+    }
+    You knocked {visits} times.
+    Ratio {ratio}, note {note}.
+    -> END
+"#,
+        );
+        engine.start().unwrap();
+        engine.set_flag("spoke", true).unwrap();
+        engine.set_counter("visits", 3).unwrap();
+        engine.set_story_variable("ratio", 1.5_f32).unwrap();
+        engine.set_story_variable("note", "open").unwrap();
+        assert_eq!(
+            engine.take_changes(),
+            vec![
+                StateChange::FlagChanged {
+                    id: "spoke".to_string(),
+                    from: false,
+                    to: true,
+                },
+                StateChange::CounterChanged {
+                    id: "visits".to_string(),
+                    from: 0,
+                    to: 3,
+                },
+                StateChange::NumberChanged {
+                    id: "ratio".to_string(),
+                    from: 0.0,
+                    to: 1.5,
+                },
+                StateChange::TextChanged {
+                    id: "note".to_string(),
+                    from: String::new(),
+                    to: "open".to_string(),
+                },
+            ]
+        );
+        let ratio = engine.story_variable("ratio").expect("exposed ratio");
+        assert_eq!(ratio.as_number(), Some(1.5));
+        let note = engine.story_variable("note").expect("exposed note");
+        assert_eq!(note.as_text(), Some("open"));
+
+        let Event::TheEnd { text, .. } = engine.choose(0).unwrap() else {
+            panic!("expected an ending")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("The ward glows."), "{joined}");
+        assert!(joined.contains("You knocked 3 times."), "{joined}");
+        assert!(joined.contains("Ratio 1.5, note open."), "{joined}");
+
+        let error = engine.set_flag("visits", true).unwrap_err();
+        assert!(
+            error.to_string().contains("is integer, not boolean"),
+            "{error}"
+        );
+        let error = engine.set_counter("missing", 1).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown story variable `missing`"),
+            "{error}"
+        );
+        assert!(
+            engine.take_changes().is_empty(),
+            "a rejected write queues no change"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_restores_story_flags_and_counters() {
+        let mut engine = example_engine(
+            r#"
+VAR spoke = false
+VAR visits = 0
+A fork.
++ [Take]
+    ~ spoke = true
+    ~ visits = 3
+    -> vault
++ [Leave]
+    -> END
+
+=== vault ===
+{ spoke:
+    The vault opens.
+- else:
+    The vault stays shut.
+}
+Visits {visits}.
++ [Go]
+    -> END
+"#,
+        );
+        assert!(matches!(engine.start().unwrap(), Event::Scene { .. }));
+        let Event::Scene { text, .. } = engine.choose(0).unwrap() else {
+            panic!("expected the vault scene")
+        };
+        let vault = text.join(" ");
+        assert!(vault.contains("The vault opens."), "{vault}");
+        assert!(vault.contains("Visits 3."), "{vault}");
+        assert_eq!(engine.flag("spoke"), Some(true));
+        assert_eq!(engine.counter("visits"), Some(3));
+        let snapshot = engine.snapshot().unwrap();
+
+        let original_end = engine.choose(0).unwrap();
+        engine.set_flag("spoke", false).unwrap();
+        engine.set_counter("visits", 9).unwrap();
+
+        let event = engine.restore(&snapshot).unwrap();
+        let Event::Scene { text, .. } = event else {
+            panic!("expected the restored vault scene")
+        };
+        assert_eq!(text.join(" "), vault);
+        assert_eq!(engine.flag("spoke"), Some(true));
+        assert_eq!(engine.counter("visits"), Some(3));
+        assert!(
+            engine.take_changes().is_empty(),
+            "a restore clears the pending changes"
+        );
+
+        let restored_end = engine.choose(0).unwrap();
+        let (Event::TheEnd { text: original, .. }, Event::TheEnd { text: restored, .. }) =
+            (original_end, restored_end)
+        else {
+            panic!("expected both paths to end")
+        };
+        assert_eq!(original, restored);
+    }
+
+    #[test]
     fn a_snapshot_restores_the_story_and_the_sheet() {
         let mut engine = example_engine(
             r#"
@@ -1967,11 +2441,18 @@ Stamina is {resource("stamina")}.
         assert!(checks[0].dice.is_some());
         assert_eq!(
             engine.take_changes(),
-            vec![StateChange::ResourceChanged {
-                id: "stamina".to_string(),
-                from: 3,
-                to: 1,
-            }]
+            vec![
+                StateChange::ResourceChanged {
+                    id: "stamina".to_string(),
+                    from: 3,
+                    to: 1,
+                },
+                StateChange::TextChanged {
+                    id: "outcome".to_string(),
+                    from: String::new(),
+                    to: "success".to_string(),
+                },
+            ]
         );
     }
 
@@ -2121,6 +2602,95 @@ Outcome {combat_outcome()}, hp {enemy_hp()}.
         assert!(joined.contains("WON."), "{joined}");
         assert!(joined.contains("Outcome won, hp 0."), "{joined}");
         assert_eq!(choices.len(), 1);
+    }
+
+    #[test]
+    fn story_flags_and_counters_survive_a_fight() {
+        let mut engine = example_engine(
+            r#"
+EXTERNAL start_combat(enemy)
+EXTERNAL combat_outcome()
+EXTERNAL set_characteristic(id, value)
+EXTERNAL set_ability(id, level)
+VAR fought = false
+VAR rounds = 0
+~ set_characteristic("body", 9)
+~ set_ability("might", 5)
+~ rounds = rounds + 1
+-> fight
+
+=== fight ===
+# mode: combat
+An orc blocks the path.
+~ start_combat("orc")
+* [Fight]
+    { combat_outcome() == "won":
+        WON. -> report
+    - else:
+        LOST. -> report
+    }
+
+=== report ===
+{ combat_outcome() == "won":
+    ~ fought = true
+}
+~ rounds = rounds + 1
+Outcome {combat_outcome()}.
+Rounds {rounds}.
++ [Continue]
+    -> END
+"#,
+        );
+        engine.set_seed(11);
+        let opened = engine.start().unwrap();
+        assert_eq!(engine.counter("rounds"), Some(1));
+        assert_eq!(engine.flag("fought"), Some(false));
+        assert_eq!(
+            engine.take_changes(),
+            vec![StateChange::CounterChanged {
+                id: "rounds".to_string(),
+                from: 0,
+                to: 1,
+            }]
+        );
+        let snapshot = engine.snapshot().unwrap();
+
+        let (event, _) = fight_until_story(&mut engine, opened, 0);
+        let Event::Scene { text, .. } = event else {
+            panic!("the story resumes after the fight")
+        };
+        let joined = text.join(" ");
+        assert!(joined.contains("Outcome won."), "{joined}");
+        assert!(joined.contains("Rounds 2."), "{joined}");
+        assert_eq!(engine.flag("fought"), Some(true));
+        assert_eq!(engine.counter("rounds"), Some(2));
+        let changes = engine.take_changes();
+        assert!(changes.contains(&StateChange::FlagChanged {
+            id: "fought".to_string(),
+            from: false,
+            to: true,
+        }));
+        assert!(changes.contains(&StateChange::CounterChanged {
+            id: "rounds".to_string(),
+            from: 1,
+            to: 2,
+        }));
+
+        let restored = engine.restore(&snapshot).unwrap();
+        assert!(matches!(restored, Event::Combat { .. }));
+        assert_eq!(engine.flag("fought"), Some(false));
+        assert_eq!(engine.counter("rounds"), Some(1));
+        assert!(
+            engine.take_changes().is_empty(),
+            "a restore clears the pending changes"
+        );
+        let (event, _) = fight_until_story(&mut engine, restored, 0);
+        let Event::Scene { text, .. } = event else {
+            panic!("the restored fight resumes the story")
+        };
+        let rejoined = text.join(" ");
+        assert!(rejoined.contains("Outcome won."), "{rejoined}");
+        assert!(rejoined.contains("Rounds 2."), "{rejoined}");
     }
 
     #[test]

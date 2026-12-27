@@ -423,7 +423,8 @@ Use what the user's rulebook supports:
 - A permanent talent: a perk with `add_perk`.
 - A situational bonus (darkness, crowd): an environment with
   `enter_environment` and `clear_environment`.
-- A book flag or counter: an Ink `VAR`. The engine has no world-state API.
+- A book flag or counter: an Ink `VAR`. The engine exposes the same variable
+  to Rust and saves it; no extra binding is needed.
 - Luck spend: `spend_resource` on a luck-like resource, or a `roll_check`
   on the mapped ability. Report which one you chose.
 

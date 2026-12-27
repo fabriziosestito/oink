@@ -98,13 +98,17 @@ pub fn notice(change: &StateChange, rulebook: &Rulebook) -> Option<ReaderNotice>
             NoticeSubject::Resource,
             format!("{}: {from} → {to}", resource(rulebook, id)),
         ),
-        // Environments and tags are internal rules details. The story prose
-        // describes the fictional event; a diagnostic line must not replace
-        // it.
+        // Environments, tags, and story variables are internal rules details.
+        // The story prose describes the fictional event; a diagnostic line
+        // must not replace it.
         StateChange::EnvironmentEntered(_)
         | StateChange::EnvironmentCleared(_)
         | StateChange::TagAdded(_)
-        | StateChange::TagRemoved(_) => return None,
+        | StateChange::TagRemoved(_)
+        | StateChange::FlagChanged { .. }
+        | StateChange::CounterChanged { .. }
+        | StateChange::NumberChanged { .. }
+        | StateChange::TextChanged { .. } => return None,
     };
     Some(ReaderNotice {
         kind,
@@ -380,6 +384,36 @@ resources:
             diagnostic(&StateChange::TagRemoved("unknown".into()), &rulebook).text,
             "Tag removed: unknown"
         );
+    }
+
+    #[test]
+    fn story_state_changes_are_internal() {
+        let rulebook = rulebook();
+        for change in [
+            StateChange::FlagChanged {
+                id: "spoke".into(),
+                from: false,
+                to: true,
+            },
+            StateChange::CounterChanged {
+                id: "visits".into(),
+                from: 0,
+                to: 1,
+            },
+            StateChange::NumberChanged {
+                id: "ratio".into(),
+                from: 0.0,
+                to: 0.5,
+            },
+            StateChange::TextChanged {
+                id: "note".into(),
+                from: "old".into(),
+                to: "new".into(),
+            },
+        ] {
+            assert!(notice(&change, &rulebook).is_none(), "{change:?}");
+            assert_eq!(diagnostic(&change, &rulebook).text, change.to_string());
+        }
     }
 
     #[test]

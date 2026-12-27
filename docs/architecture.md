@@ -61,13 +61,15 @@ the download limit of the Kobo application shelf.
 2. bladeink, the Ink runtime, advances the story and calls the engine functions
    that the story uses.
 3. Each function checks its arguments and runs a rulebook operation.
-4. The operation changes the character. The engine queues a `StateChange` for each
-   change and a `CheckRecord` for each check.
+4. The operation changes the character, and the story can change Ink variables.
+   The engine queues a `StateChange` for each change and a `CheckRecord` for
+   each check.
 5. The engine returns a scene, a fight, or an ending.
 6. The player empties both queues and draws.
 
 The queues let each player decide what to show. They are not a history. A story
-that must remember something keeps it in an Ink variable.
+that must remember something keeps it in an Ink variable. The engine exposes
+those variables from Rust and queues a `StateChange` when one changes.
 
 ## Who owns the state
 
@@ -75,12 +77,15 @@ that must remember something keeps it in an Ink variable.
 | --- | --- | --- |
 | Title and rulebook | `GameData` | No |
 | Character, dice, queues, and fight | `RuleState`, inside the engine | Yes |
-| Ink variables, visit counts, and position | bladeink | Yes |
+| Ink variables, visit counts, and position | bladeink, exposed by the engine | Yes |
 | Open panel, page, and log | The player | Yes |
 
 Facts about the character belong in the rulebook, so every check can use them.
 Facts about the story belong in Ink variables, such as
-`VAR spoke_with_guard = false`. oink has no third store for world flags.
+`VAR spoke_with_guard = false`. The engine reads and writes the flags,
+counters, numbers, and text of those variables through `StoryValue`, and queues
+a `StateChange` when one changes. Ink lists and divert targets stay internal.
+oink has no third store for world flags.
 
 The Ink functions change the character while the story runs, so the engine and the
 functions share one `RuleState` through `Rc<RefCell<...>>`. For this reason, drop
@@ -97,9 +102,9 @@ writers can split a scene into many knots without using up a timed condition.
 ## Saves
 
 `Engine::snapshot()` returns one JSON text, and `Engine::restore()` reads it back
-and returns the saved scene. The text holds the story state, the character, the
-dice, the last event, and the state of any fight. A seeded game continues with the
-same rolls after a load.
+and returns the saved scene. The text holds the story state, including the Ink
+variables, the character, the dice, the last event, and the state of any fight.
+A seeded game continues with the same rolls after a load.
 
 A save holds only what changes during play. The compiled story and the rulebook
 stay in the engine, so a save works only with the game that made it. The save has

@@ -13,6 +13,35 @@ String arguments must be Ink strings. Numeric arguments must be integers.
 Wrong types or argument counts produce a story error instead of a default value.
 All IDs below refer to the loaded rulebook.
 
+## Story state
+
+Story flags and counters are ordinary Ink global variables. Declare them with
+`VAR` and read or write them with Ink expressions. No `EXTERNAL` function is
+needed. The engine exposes the same variables from Rust and keeps them in the
+save. See [Character state and scenes](state.md#story-state) and the
+[Rust API](rust-api.md#story-state).
+
+```ink
+VAR spoke_with_guard = false
+VAR visits = 0
+
+~ spoke_with_guard = true
+~ visits = visits + 1
+
+{ spoke_with_guard:
+    The guard remembers you.
+- else:
+    The guard does not know you.
+}
+Visits: {visits}.
+-> END
+```
+
+Booleans are flags, integers are counters, and floats and strings are also
+exposed to Rust. Ink lists and divert targets stay internal to Ink. Rulebook
+checks cannot read Ink variables directly; the story branches on them and
+passes any needed value to a check function.
+
 ## Checks
 
 | Function | Return value | Behavior |

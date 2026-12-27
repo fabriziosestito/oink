@@ -138,11 +138,12 @@ reachable. The skill fixes the bundle until every walk passes.
 ## Limits
 
 The skill makes no engine changes. It keeps your prose verbatim and your
-dice profiles unless you approve a change. Equipment slots, carrying
-limits, and world flags have no engine support. The skill approximates them
-with item tags and Ink variables, and reports each one. A book map becomes a
-map with a label. To show the reader's place on it, add the map picture and
-its spots yourself. See [Maps](reference/ui.md#maps).
+dice profiles unless you approve a change. Equipment slots and carrying
+limits have no engine support. The skill approximates them with item tags and
+reports each one. Story flags and counters become Ink variables, which the
+engine exposes and saves. A book map becomes a map with a label. To show the
+reader's place on it, add the map picture and its spots yourself. See
+[Maps](reference/ui.md#maps).
 
 ## Copyright
 

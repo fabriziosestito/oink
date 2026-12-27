@@ -132,7 +132,6 @@ onto a console.
 ## Roadmap
 
 - iOS and Android players.
-- Story and world state, such as flags and counters.
 - Scriptable minigames, proposed in
   [#7](https://github.com/fabriziosestito/oink/issues/7).
 
