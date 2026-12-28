@@ -2,7 +2,7 @@ import { call, listen } from './host.js';
 import { el, icons, marks, pieces } from './dom.js';
 import { forget, gamePicture, ownPicture } from './pictures.js';
 import { animated, change, choices, settings } from './settings.js';
-import { phosphors, themes } from './themes.js';
+import { phosphors, SEPIA, themes } from './themes.js';
 import { turn } from './turn.js';
 import { typeOut } from './typing.js';
 
@@ -33,16 +33,16 @@ const theme = () => themes[settings.look];
 
 const pictureTone = () => {
   if (settings.look === 'pencil') return settings.pencilPictures;
-  return theme().monochrome && settings.pictures === 'colour' ? 'grey' : settings.pictures;
+  return offered('pictures', choices.pictures.options).some(([value]) => value === settings.pictures) ? settings.pictures : 'grey';
 };
 
 const shownValue = (name) => (name === 'pictures' ? pictureTone() : settings[name]);
 
-const offered = (name, options) => Object.entries(options).filter(([value]) => !(theme().monochrome && name === 'pictures' && value === 'colour'));
+const offered = (name, options) => Object.entries(options).filter(([value]) => !(theme().monochrome && name === 'pictures' && ['colour', 'sepia'].includes(value)));
 
 const pictureStyle = () => ({
   tone: pictureTone(),
-  ink: theme().ink,
+  ink: pictureTone() === 'sepia' ? SEPIA : theme().ink,
   phosphor: theme().monochrome ? phosphors[settings.phosphor] : null,
 });
 
@@ -59,6 +59,7 @@ function layout() {
   const text = Math.max(15, Math.min(23, 9.5 + pageWidth / 52, 8 + pageHeight / 58)) * scale * theme().textScale;
   const root = document.documentElement;
   root.dataset.look = settings.look;
+  root.dataset.paper = settings.paper;
   root.style.setProperty('--phosphor', phosphors[settings.phosphor].join(' '));
   root.dataset.pages = state.spread ? 'two' : 'one';
   root.dataset.full = full;
@@ -676,7 +677,7 @@ async function start() {
   book.hidden = false;
   state.platform = await call('platform');
   document.documentElement.style.setProperty('--version', JSON.stringify(`oink ${await call('version')}`));
-  await Promise.all(['400 20px Garamond', 'italic 400 20px Garamond', '700 20px Garamond', '20px Pirata', '20px Terminus', '20px CGA', '20px Fell', 'italic 20px Fell', '20px Averia', 'italic 20px Averia', '700 20px Averia', '20px Fredericka'].map((font) => document.fonts.load(font)));
+  await Promise.all(['400 20px Literata', '600 20px Literata', 'italic 20px Literata', '400 20px Garamond', 'italic 400 20px Garamond', '700 20px Garamond', '20px Pirata', '20px Terminus', '20px CGA', '20px Fell', 'italic 20px Fell', '20px Averia', 'italic 20px Averia', '700 20px Averia', '20px Fredericka'].map((font) => document.fonts.load(font)));
   if ((await ask(readShelf)) === FAILED) state.shelf = { folder: '', games: [] };
   await loadTheme();
   paint();
