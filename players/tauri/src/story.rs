@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use oink_bundle::Archive;
@@ -16,7 +15,7 @@ const MOST_PIXELS: usize = 32_000_000;
 
 pub struct Story {
     title: String,
-    images: BTreeMap<String, Vec<u8>>,
+    archive: Archive,
     engine: Engine,
     rulebook: Rc<Rulebook>,
     ui: UiConfig,
@@ -191,8 +190,7 @@ impl Story {
             .map_err(|error| format!("The rulebook does not load: {error}"))?;
         let rulebook = Rc::clone(&data.rulebook);
         let title = title_of(&archive, &data.config.title);
-        let mut engine = Engine::from_json(&archive.story_json, data)
-            .map_err(|error| format!("The story does not load: {error}"))?;
+        let mut engine = engine_of(&archive, data)?;
         if let Some(seed) = seed {
             engine.set_seed(seed);
         }
@@ -202,7 +200,7 @@ impl Story {
             .map_err(|error| format!("The ui block is not valid: {error}"))?;
         let mut story = Self {
             title,
-            images: archive.images,
+            archive,
             engine,
             rulebook,
             ui,
@@ -267,17 +265,22 @@ impl Story {
         Ok(())
     }
 
-    pub fn rewind(&mut self, archive: Archive, before: &Save) -> Result<(), String> {
-        let mut story = Self::open(archive, None)?;
-        story.restore(before)?;
-        story.log = std::mem::take(&mut self.log);
-        story.notes = std::mem::take(&mut self.notes);
-        *self = story;
+    pub fn rewind(&mut self, before: &Save) -> Result<(), String> {
+        let data = GameData::from_yaml(&self.archive.config, &self.archive.rulebook)
+            .map_err(|error| error.to_string())?;
+        self.engine = engine_of(&self.archive, data)?;
+        let (log, notes) = (
+            std::mem::take(&mut self.log),
+            std::mem::take(&mut self.notes),
+        );
+        self.restore(before)?;
+        self.log = log;
+        self.notes = notes;
         Ok(())
     }
 
     pub fn image(&self, name: &str) -> Option<&[u8]> {
-        let bytes = self.images.get(name)?;
+        let bytes = self.archive.images.get(name)?;
         let huge = imagesize::blob_size(bytes)
             .is_ok_and(|size| size.width.saturating_mul(size.height) > MOST_PIXELS);
         (!huge).then_some(bytes)
@@ -409,7 +412,7 @@ impl Story {
             }
             _ => return None,
         };
-        self.images.contains_key(name).then(|| Picture {
+        self.archive.images.contains_key(name).then(|| Picture {
             name: name.to_owned(),
             alt,
             place,
@@ -565,7 +568,9 @@ impl Story {
                     text: line.text,
                 })
                 .collect(),
-            image: view.image.filter(|name| self.images.contains_key(name)),
+            image: view
+                .image
+                .filter(|name| self.archive.images.contains_key(name)),
             label: view.label,
         })
     }
@@ -601,13 +606,18 @@ impl Story {
                     image: item
                         .image
                         .clone()
-                        .filter(|name| self.images.contains_key(name)),
+                        .filter(|name| self.archive.images.contains_key(name)),
                 })
             })
             .collect();
         items.sort_by(|left, right| left.name.cmp(&right.name));
         items
     }
+}
+
+fn engine_of(archive: &Archive, data: GameData) -> Result<Engine, String> {
+    Engine::from_json(&archive.story_json, data)
+        .map_err(|error| format!("The story does not load: {error}"))
 }
 
 pub fn title_of(archive: &Archive, configured: &str) -> String {
