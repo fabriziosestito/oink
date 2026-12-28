@@ -62,7 +62,7 @@
 
   & .logo { height: calc(var(--vh) * .42); }
   & h1 { font-size: 3em; }
-  & h2, & .ribbon { font-size: 1.7em; }
+  & h2, & .ribbon { font-size: min(1.7em, calc(var(--pw) * .082)); }
   & h2::after, & .ribbon::after {
     content: "";
     display: block;

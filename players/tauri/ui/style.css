@@ -169,7 +169,11 @@ figure.scene { margin: 0 auto .8em; }
 figure.scene img { max-height: calc(var(--vh) * .42); width: auto; margin: 0 auto; }
 figure:is(.left, .right) { float: left; width: 42%; margin: .2em 1em .4em 0; }
 figure:is(.left, .right) img { max-height: calc(var(--vh) * .6); width: auto; margin: 0 auto; }
+@media (max-height: 520px) { figure:is(.left, .right) img { max-height: calc(var(--vh) * .5); } }
 figure.right { float: right; margin: .2em 0 .4em 1em; }
+
+.page.right .flow > :is(h2, .ribbon) { padding-inline: 1.3em; }
+.map { break-inside: avoid; }
 
 .group { break-inside: avoid; margin-bottom: .75em; }
 .group:last-child { margin-bottom: 0; }
