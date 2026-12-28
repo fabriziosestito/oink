@@ -20,9 +20,15 @@ use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The save file format version. A file with another version is rejected.
 pub const SAVE_VERSION: u32 = 4;
+
+#[cfg(not(test))]
+const LONGEST_TURN: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const LONGEST_TURN: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Choice {
@@ -900,8 +906,18 @@ impl Engine {
     fn resume(&mut self) -> Result<Event, EngineError> {
         let mut text = Vec::new();
         let mut tags = Vec::new();
+        let started = Instant::now();
         while self.story.can_continue() {
-            let line = self.story.cont()?;
+            let left = LONGEST_TURN.saturating_sub(started.elapsed());
+            self.story
+                .continue_async((left.as_secs_f32() * 1000.0).max(1.0))?;
+            if left.is_zero() || self.story.is_async_continue_active() {
+                return Err(EngineError::Story(format!(
+                    "the story ran for {} seconds without a choice or an ending",
+                    LONGEST_TURN.as_secs()
+                )));
+            }
+            let line = self.story.get_current_text()?;
             // The runtime keeps the tags of the line just read, so read them
             // before the next line clears them. Tags of a later knot come
             // last and win.
@@ -3940,5 +3956,16 @@ The shrine.
         assert_eq!(steps, 1, "the real action fires the trigger once");
         let joined = resumed_text(event);
         assert!(joined.contains("INTERRUPTED gate."), "{joined}");
+    }
+
+    #[test]
+    fn a_story_without_an_end_stops_with_an_error() {
+        for story in [
+            "-> spin\n=== spin ===\nAgain.\n-> spin\n",
+            "{again()}\n-> END\n=== function again() ===\n~ return again()\n",
+        ] {
+            let error = example_engine(story).start().unwrap_err();
+            assert!(error.to_string().contains("without a choice"), "{error}");
+        }
     }
 }
