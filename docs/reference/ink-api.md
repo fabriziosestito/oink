@@ -554,6 +554,9 @@ Queries without side effects can run during bladeink's lookahead, its evaluation
 of upcoming content. Dice rolls, mutations, `end_scene()`, recorded passive
 checks, and the map marks are bound as not lookahead-safe.
 
+A passage must reach a choice or an ending within 10 seconds. A story that loops
+for longer stops with `EngineError::Story`.
+
 An external-function error becomes `EngineError::Story`. The host decides how
 to display it. These functions do not provide a transaction over an entire
 passage. Mutations completed before a later error remain applied.

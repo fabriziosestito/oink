@@ -75,6 +75,10 @@ live character. The `Rc` shares one `Rulebook` allocation within a thread.
 
 Drop the `character()` and `map_marks()` borrows before you advance or mutate
 the engine.
+`start()`, `choose()`, and the fight calls fail with `EngineError::Story` when the
+story runs for 10 seconds without a choice or an ending. Load a save into a new
+engine to go on after that error.
+
 `set_seed()` affects the rulebook rolls, not the `RANDOM()` calls of Ink.
 The change and check queues grow until `take_changes()` and `take_checks()`
 drain them. `snapshot()` does not drain the queues. `restore()` clears them.
