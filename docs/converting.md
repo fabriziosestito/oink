@@ -21,9 +21,9 @@ The skill asks a few questions before it starts:
 3. The `config.yaml` path (title and ui) and the `rulebook.yaml` path
    (ruleset). One directory that holds both files is accepted.
 
-If you have no ruleset files, the skill generates them. It asks three more
-questions: the dice system (2d6 over, d20 over, or d% under), the stat
-names, and the health resource. It shows both files for approval before it
+If you have no ruleset files, the skill generates them. It asks for
+the dice system (2d6 over, d20 over, or d% under), the stat names, and the health
+resource. It shows both files for approval before it
 writes them.
 
 ## What it converts
@@ -40,8 +40,8 @@ writes them.
   [Ink API](reference/ink-api.md#scene-tags).
 - Fights and key checks get the `# dice: overlay` tag, which shows the dice
   of each roll.
-- Character creation uses what your rulebook supports: point pools,
-  presets, or direct stat values.
+- Character creation uses point pools, presets, or direct stat values, as
+  your rulebook supports.
 
 ## Combat
 

@@ -10,7 +10,7 @@ in GitHub issues. Use plain Markdown so the pages can move into a documentation 
 
 ## Requirements
 
-You need Rust stable. Nothing else: the terminal player has no system
+You need only Rust stable, because the terminal player has no system
 dependencies.
 
 ## Commands
@@ -42,18 +42,18 @@ make kobo-install VOLUME=/run/media/$USER/KOBOeReader
 ```
 
 `make kobo-sim` needs the `kobo` command from a Cobalt checkout beside this
-repository, and a Cobalt checkout is needed for the last two as well. The
-reader installs the player inside Cobalt, because the runtime only admits
-signed Store packages or its own built-in applications; `make kobo-install`
-builds that package and copies it to the mounted reader. It needs an ARM C
-cross-compiler: `gcc-arm-linux-gnueabihf`, or zig on the PATH. See
+repository. The last two commands need the checkout too. The player ships inside
+Cobalt, because the runtime accepts only signed Store packages and its own
+built-in applications. `make kobo-install` builds that package and copies it to
+the mounted reader. It needs `gcc-arm-linux-gnueabihf`, an ARM C cross-compiler,
+or zig on the PATH. See
 [Play on a Kobo](docs/kobo.md) for the full procedure.
 
 ## The 3DS player
 
 The 3DS player is its own crate and its own workspace, so the commands above
 do not reach it. It needs devkitPro with devkitARM, the Rust nightly toolchain,
-and cargo-3ds; the dev container in `.devcontainer/` bundles all of them. With
+and cargo-3ds. The dev container in `.devcontainer/` has all of them. With
 a local install instead, set `DEVKITPRO` and `DEVKITARM` and put the devkitPro
 tools on your `PATH` before you build:
 
@@ -124,7 +124,7 @@ The player uses a fixed set of terminal colors. If `NO_COLOR` is set to a
 non-empty value, the player keeps bold, italic, and dim text and drops the
 colors. Terminals that speak the Kitty,
 iTerm2, or Sixel graphics protocol show the cover and the scene pictures
-through it. Other terminals show alt text instead: the title stands in for
+through it. Other terminals show alt text instead. The title replaces
 the cover, and the `# alt:` tag names a scene picture. `--images text` forces
 the alt text on every terminal, and `--images halfblocks` draws every picture
 as Unicode half blocks.
@@ -151,7 +151,7 @@ oink run examples/high-pass --seed 7 --choices 1,1,1,1,1,1,1
 listed picks, numbered from 1, without waiting for input. The run stops when
 the picks run out, and a pick outside the current scene is an error.
 
-`--debug` shows the diagnostics that the reader never sees by default: the
+`--debug` shows the diagnostics that the reader never sees by default. These are the
 check calculations and the internal state changes. In the full-screen
 player, a hover over a compact passive line or a reader notice reveals its
 raw detail in a tooltip, and the environment and tag lines draw on the

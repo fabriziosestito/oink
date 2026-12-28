@@ -129,7 +129,7 @@ only. The map page hides the clock and the battery to give the map more room.
 ![The map of the demo on a Kobo, with a ringed dot on the shrine and a circle with the number 1 on the eyrie](../assets/player-kobo-map.png)
 
 Check results, inventory and sheet changes, and fight lines use a different
-style from the story text. A light grey wash marks three things: the outcome of
+style from the story text. A light grey wash marks the outcome of
 a roll, a gain or a loss, and a fighter close to defeat. A symbol in front of
 each line says what the line is about:
 

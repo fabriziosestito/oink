@@ -1,7 +1,7 @@
 # oink for Kobo
 
 oink plays gamebook bundles on a Kobo e-reader through Cobalt, a runtime for
-Kobo devices. The player is a Cobalt application: the runtime owns the panel,
+Kobo devices. The player is a Cobalt application. The runtime owns the panel,
 the input, and the files, and this crate describes screens.
 
 ## What it does
@@ -18,7 +18,7 @@ the input, and the files, and this crate describes screens.
   values of the bottom bar in a thin line at the bottom of the screen.
 - A dialog scene shows the portrait and names its speaker in a heading, with
   the mood's own picture when the story gives one.
-- A scene tagged `# dice: overlay` shows each active check as a real photo of
+- A scene tagged `# dice: overlay` shows each active check with a photo of
   every die rolled, the total, and the outcome. A large pool pages with the
   page arrows.
 - The inventory lists the carried items, and each row opens a page with the
@@ -52,11 +52,11 @@ cargo build
 kobo dev           # the browser simulator
 ```
 
-`kobo dev` serves the simulator at <http://127.0.0.1:8787>. The `kobo`
-command comes from the Cobalt checkout:
-`cargo install --path crates/kobo-cli`.
+`kobo dev` serves the simulator at <http://127.0.0.1:8787>. To
+get the `kobo` command, run `cargo install --path crates/kobo-cli` in the Cobalt
+checkout.
 
-The demo asset is generated, not committed by hand:
+To pack the demo again without `make`, run:
 
 ```sh
 cargo run -p oink-cli -- pack examples/high-pass -o players/kobo/assets/high-pass.oink
@@ -77,8 +77,8 @@ cargo build --release --target armv7-unknown-linux-musleabihf
 
 ## Install and play
 
-A Cobalt app cannot be side-loaded: the runtime only admits signed packages
-from the Store, or applications built into the runtime. The player therefore
+You cannot side-load a Cobalt app. The runtime accepts only signed packages from
+the Store and applications built into the runtime. The player therefore
 ships inside Cobalt, and installing it replaces the runtime on the reader.
 
 Plug the reader in, tap Connect on its screen, and run this from the
@@ -89,13 +89,11 @@ make kobo-install VOLUME=/run/media/$USER/KOBOeReader
 ```
 
 It copies the player into the Cobalt checkout as `apps/oink`, builds
-`target/kobo/KoboRoot.tgz`, and copies it to the reader's `.kobo` folder,
-checking the bytes. Eject, unplug, and hold the power button until the reader
+`target/kobo/KoboRoot.tgz`, and copies it to the reader's `.kobo` folder.
+Then it compares the bytes. Eject, unplug, and hold the power button until the reader
 restarts.
 
-The build needs a C cross-compiler for ARM, because the TLS stack and the
-bundled SQLite library contain C: `sudo apt-get install
-gcc-arm-linux-gnueabihf`, or zig on the PATH. It builds with Rust stable,
+The build needs the C cross-compiler from the section above, or zig on the PATH. It builds with Rust stable,
 because the Cobalt checkout pins 1.85.1 and the oink engine's Ink runtime
 needs a newer compiler.
 
@@ -126,7 +124,7 @@ See [docs/kobo.md](../../docs/kobo.md) for the user guide and
   `/oink` folder to copy into over USB. The push above is the supported way
   in, and it needs Wi-Fi.
 - A `dialog` scene shows its portrait above the prose, not in a column beside
-  it: the runtime lays prose out at the full width of the page.
+  it, because the runtime lays prose out at the full width of the page.
 - A callback has 250 ms. Loading a bundle parses YAML and the story inside
   one callback, which is measured at about 30 ms for the demo.
 
