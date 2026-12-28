@@ -1,15 +1,19 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{fs, io, iter};
 
+use oink_bundle::archive::MAX_ARCHIVE;
 use oink_bundle::Archive;
 use oink_core::data::GameData;
 use serde::Serialize;
 
-use crate::story::{title_of, Save, Story};
+use crate::story::{title_of, Page, Save, Story};
 
 pub const NUMBERED_SLOTS: usize = 3;
 const DEMO: &str = "demo";
 const EXTENSION: &str = "oink";
+const LONGEST_FILE_STEM: usize = 60;
+const WINDOWS_DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];
 
 pub struct Library {
     folder: PathBuf,
@@ -22,12 +26,22 @@ struct Open {
     story: Story,
     id: String,
     saves: PathBuf,
+    warning: Option<String>,
+}
+
+impl Open {
+    fn autosave(&mut self) {
+        self.warning = write_save(&Slot::Auto.path(&self.saves), &self.story)
+            .err()
+            .map(|error| format!("The autosave failed. {error}"));
+    }
 }
 
 #[derive(Debug, Serialize)]
 pub struct Shelf {
     pub folder: String,
     pub games: Vec<Game>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,15 +70,19 @@ impl Library {
         self.folder = folder;
     }
 
-    pub fn shelf(&self) -> Result<Shelf, String> {
+    pub fn shelf(&self) -> Shelf {
         let mut games = vec![self.game(DEMO.to_owned())];
-        let mut files = self.files()?;
+        let (mut files, error) = match self.files() {
+            Ok(files) => (files, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         files.sort();
         games.extend(files.into_iter().map(|id| self.game(id)));
-        Ok(Shelf {
+        Shelf {
             folder: self.folder.display().to_string(),
             games,
-        })
+            error,
+        }
     }
 
     fn files(&self) -> Result<Vec<String>, String> {
@@ -110,8 +128,10 @@ impl Library {
         let name = Path::new(id)
             .file_name()
             .ok_or_else(|| format!("{id} is not a game file."))?;
-        let text = fs::read_to_string(self.folder.join(name))
-            .map_err(|error| format!("{id} does not open: {error}"))?;
+        let path = self.folder.join(name);
+        refuse_huge(&path)?;
+        let text =
+            fs::read_to_string(path).map_err(|error| format!("{id} does not open: {error}"))?;
         decode(&text)
     }
 
@@ -124,10 +144,13 @@ impl Library {
         let archive = decode(&text)?;
         let same = |id: &String| {
             self.archive(id).is_ok_and(|other| {
-                other.fingerprint() == archive.fingerprint() && other.config == archive.config
+                other.fingerprint() == archive.fingerprint()
+                    && other.config == archive.config
+                    && other.images == archive.images
             })
         };
-        if let Some(id) = self.files()?.into_iter().find(same) {
+        let mut known = iter::once(DEMO.to_owned()).chain(self.files()?);
+        if let Some(id) = known.find(same) {
             return Ok(id);
         }
         let stem = slug(&archive_title(&archive));
@@ -147,13 +170,19 @@ impl Library {
         let saves = self.saves_of(&archive);
         let mut story = Story::open(archive, seed)?;
         let auto = Slot::Auto.path(&saves);
+        let mut warning = None;
         if auto.exists() {
-            story.restore(&read_save(&auto)?)?;
+            if let Err(error) = read_save(&auto).and_then(|save| story.restore(&save)) {
+                story = Story::open(self.archive(id)?, seed)?;
+                let _ = fs::rename(&auto, auto.with_extension("old.json"));
+                warning = Some(format!("The game starts from the beginning. {error}"));
+            }
         }
         let open = Open {
             story,
             id: id.to_owned(),
             saves,
+            warning,
         };
         Ok(&self.open.insert(open).story)
     }
@@ -161,11 +190,16 @@ impl Library {
     pub fn restart(&mut self, seed: Option<u64>) -> Result<&Story, String> {
         let open = self.open.as_ref().ok_or_else(no_game)?;
         let id = open.id.clone();
-        let story = Story::open(self.archive(&id)?, seed)?;
-        let open = self.open.as_mut().ok_or_else(no_game)?;
-        open.story = story;
-        write_save(&Slot::Auto.path(&open.saves), &open.story)?;
-        Ok(&open.story)
+        let archive = self.archive(&id)?;
+        let saves = self.saves_of(&archive);
+        let mut open = Open {
+            story: Story::open(archive, seed)?,
+            id,
+            saves,
+            warning: None,
+        };
+        open.autosave();
+        Ok(&self.open.insert(open).story)
     }
 
     pub fn play_and_autosave(
@@ -174,7 +208,7 @@ impl Library {
     ) -> Result<&Story, String> {
         let open = self.open.as_mut().ok_or_else(no_game)?;
         step(&mut open.story)?;
-        write_save(&Slot::Auto.path(&open.saves), &open.story)?;
+        open.autosave();
         Ok(&open.story)
     }
 
@@ -183,6 +217,18 @@ impl Library {
             .as_ref()
             .map(|open| &open.story)
             .ok_or_else(no_game)
+    }
+
+    pub fn page(&self) -> Result<Page, String> {
+        let open = self.open.as_ref().ok_or_else(no_game)?;
+        Ok(Page {
+            warning: open.warning.clone(),
+            ..open.story.page()
+        })
+    }
+
+    pub fn close(&mut self) {
+        self.open = None;
     }
 
     pub fn save(&self, slot: usize) -> Result<(), String> {
@@ -216,6 +262,15 @@ fn decode(text: &str) -> Result<Archive, String> {
     Archive::decode(text).map_err(|error| format!("This is not a valid oink game: {error}"))
 }
 
+pub fn refuse_huge(path: &Path) -> Result<(), String> {
+    match fs::metadata(path) {
+        Ok(file) if file.len() > MAX_ARCHIVE as u64 => {
+            Err(format!("{} is too large for a game.", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn archive_title(archive: &Archive) -> String {
     let configured = GameData::from_yaml(&archive.config, &archive.rulebook)
         .map(|data| data.config.title)
@@ -229,10 +284,14 @@ fn slug(title: &str) -> String {
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .collect();
-    if words.is_empty() {
+    let stem: String = words.join("-").chars().take(LONGEST_FILE_STEM).collect();
+    let device = stem.trim_end_matches(|letter: char| letter.is_ascii_digit());
+    if stem.is_empty() {
         "game".to_owned()
+    } else if WINDOWS_DEVICES.contains(&device) {
+        format!("game-{stem}")
     } else {
-        words.join("-")
+        stem
     }
 }
 
@@ -274,7 +333,11 @@ fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
     path.parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&temporary, text))
+        .and_then(|()| fs::File::create(&temporary))
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
         .and_then(|()| fs::rename(&temporary, path))
         .map_err(|error| format!("{} does not write: {error}", path.display()))
 }
@@ -331,20 +394,98 @@ mod tests {
     #[test]
     fn an_import_copies_once_and_refuses_other_files() {
         let library = library("import");
-        let id = library.import(fixture().into()).unwrap();
-        assert_eq!(library.import(fixture().into()).unwrap(), id);
-        assert_eq!(library.shelf().unwrap().games.len(), 2);
+        assert_eq!(library.import(fixture().into()).unwrap(), DEMO);
+        let other = repacked(|archive| archive.config.push_str("\n# other\n"));
+        let id = library.import(other.clone()).unwrap();
+        assert_eq!(library.import(other).unwrap(), id);
+        assert_eq!(library.shelf().games.len(), 2);
         assert!(library.import(b"hello".to_vec()).is_err());
         fs::write(library.folder().join("bad.oink"), "{}").unwrap();
-        let shelf = library.shelf().unwrap();
+        let shelf = library.shelf();
         assert_eq!(shelf.games.iter().filter(|g| g.error.is_some()).count(), 1);
     }
 
     #[test]
     fn an_id_cannot_leave_the_library_folder() {
         let library = library("escape");
-        library.shelf().unwrap();
+        library.shelf();
         fs::write(library.folder().join("../secret.oink"), fixture()).unwrap();
         assert!(library.archive("../secret.oink").is_err());
+    }
+
+    fn repacked(change: impl FnOnce(&mut Archive)) -> Vec<u8> {
+        let mut archive = decode(fixture()).unwrap();
+        change(&mut archive);
+        archive.encode().unwrap().into_bytes()
+    }
+
+    #[test]
+    fn a_damaged_autosave_does_not_lock_the_game() {
+        let mut library = library("damaged");
+        let first = seen(library.open(DEMO, Some(7)).unwrap());
+        library.play_and_autosave(|story| story.choose(0)).unwrap();
+        let auto = Slot::Auto.path(&library.open.as_ref().unwrap().saves);
+        fs::write(&auto, "{").unwrap();
+        assert_eq!(seen(library.open(DEMO, Some(7)).unwrap()), first);
+        assert!(library.page().unwrap().warning.is_some());
+        assert!(!auto.exists());
+        assert!(auto.with_extension("old.json").exists());
+    }
+
+    #[test]
+    fn a_failed_autosave_still_shows_the_new_scene() {
+        let mut library = library("full");
+        let first = seen(library.open(DEMO, Some(7)).unwrap());
+        fs::create_dir_all(library.saves.parent().unwrap()).unwrap();
+        fs::write(&library.saves, "not a folder").unwrap();
+        let second = seen(library.play_and_autosave(|story| story.choose(0)).unwrap());
+        assert_ne!(first, second);
+        assert!(library.page().unwrap().warning.is_some());
+    }
+
+    #[test]
+    fn a_missing_folder_keeps_the_demo_on_the_shelf() {
+        let library = library("missing");
+        fs::create_dir_all(library.folder().parent().unwrap()).unwrap();
+        fs::write(library.folder(), "not a folder").unwrap();
+        let shelf = library.shelf();
+        assert_eq!(shelf.games.len(), 1);
+        assert!(shelf.error.is_some());
+    }
+
+    #[test]
+    fn an_import_keeps_a_game_with_new_pictures() {
+        let library = library("pictures");
+        let old = repacked(|archive| {
+            archive.images.insert("a.png".to_owned(), vec![1]);
+        });
+        let new = repacked(|archive| {
+            archive.images.insert("a.png".to_owned(), vec![2]);
+        });
+        let id = library.import(old.clone()).unwrap();
+        assert_ne!(library.import(new).unwrap(), id);
+        assert_eq!(library.import(old).unwrap(), id);
+    }
+
+    #[test]
+    fn begin_again_follows_a_replaced_game_file() {
+        let mut library = library("replaced");
+        let new = |text: &'static str| repacked(|archive| archive.rulebook.push_str(text));
+        let id = library.import(new("\n# one\n")).unwrap();
+        library.open(&id, Some(7)).unwrap();
+        fs::write(library.folder().join(&id), new("\n# two\n")).unwrap();
+        library.restart(Some(7)).unwrap();
+        library.play_and_autosave(|story| story.choose(0)).unwrap();
+        let left = seen(library.story().unwrap());
+        assert_eq!(seen(library.open(&id, Some(7)).unwrap()), left);
+    }
+
+    #[test]
+    fn a_file_name_is_short_and_not_a_windows_device() {
+        assert_eq!(slug(&"a".repeat(300)).len(), LONGEST_FILE_STEM);
+        assert_eq!(slug("Con"), "game-con");
+        assert_eq!(slug("COM1"), "game-com1");
+        assert_eq!(slug("!"), "game");
+        assert_eq!(slug("The High Pass"), "the-high-pass");
     }
 }
