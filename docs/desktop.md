@@ -72,7 +72,7 @@ The player saves after every choice. To keep a scene, open the bookmarks and cli
 
 Each game has its own slots. If you change the story or the rulebook of a game, it
 gets new, empty slots. If the autosave does not load, the game starts from the
-beginning and the player keeps the old file as `auto.old.json`. The saves are JSON files in the application data folder:
+beginning, and the player keeps the old file as `auto.old.json`. The saves are JSON files in the application data folder:
 
 | System | Folder |
 | --- | --- |
