@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::{fs, io, iter};
 
@@ -168,11 +169,11 @@ impl Library {
     pub fn open(&mut self, id: &str, seed: Option<u64>) -> Result<&Story, String> {
         let archive = self.archive(id)?;
         let saves = self.saves_of(&archive);
-        let mut story = Story::open(archive, seed)?;
+        let mut story = guarded(|| Story::open(archive, seed))?;
         let auto = Slot::Auto.path(&saves);
         let mut warning = None;
         if auto.exists() {
-            if let Err(error) = read_save(&auto).and_then(|save| story.restore(&save)) {
+            if let Err(error) = read_save(&auto).and_then(|save| guarded(|| story.restore(&save))) {
                 story = Story::open(self.archive(id)?, seed)?;
                 let _ = fs::rename(&auto, auto.with_extension("old.json"));
                 warning = Some(format!("The game starts from the beginning. {error}"));
@@ -193,7 +194,7 @@ impl Library {
         let archive = self.archive(&id)?;
         let saves = self.saves_of(&archive);
         let mut open = Open {
-            story: Story::open(archive, seed)?,
+            story: guarded(|| Story::open(archive, seed))?,
             id,
             saves,
             warning: None,
@@ -207,9 +208,23 @@ impl Library {
         step: impl FnOnce(&mut Story) -> Result<(), String>,
     ) -> Result<&Story, String> {
         let open = self.open.as_mut().ok_or_else(no_game)?;
-        step(&mut open.story)?;
-        open.autosave();
-        Ok(&open.story)
+        let before = open.story.save()?;
+        let done = guarded(|| step(&mut open.story));
+        if let Err(error) = done {
+            if self.rewind(&before).is_err() {
+                self.close();
+            }
+            return Err(error);
+        }
+        self.open.as_mut().ok_or_else(no_game)?.autosave();
+        self.story()
+    }
+
+    fn rewind(&mut self, before: &Save) -> Result<(), String> {
+        let open = self.open.as_ref().ok_or_else(no_game)?;
+        let archive = self.archive(&open.id)?;
+        let open = self.open.as_mut().ok_or_else(no_game)?;
+        open.story.rewind(archive, before)
     }
 
     pub fn story(&self) -> Result<&Story, String> {
@@ -252,6 +267,11 @@ impl Library {
             })
             .collect())
     }
+}
+
+fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    panic::catch_unwind(AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err("The story has an error, so it cannot go on.".to_owned()))
 }
 
 fn no_game() -> String {
@@ -487,5 +507,49 @@ mod tests {
         assert_eq!(slug("COM1"), "game-com1");
         assert_eq!(slug("!"), "game");
         assert_eq!(slug("The High Pass"), "the-high-pass");
+    }
+
+    fn broken(ink: &str) -> Library {
+        let folder = std::env::temp_dir().join(format!(
+            "oink-tauri-ink-{}-{}",
+            ink.len(),
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let fixtures = Path::new("../../oink-core/tests/fixtures");
+        for name in ["config.yaml", "rulebook.yaml"] {
+            fs::copy(fixtures.join(name), folder.join(name)).unwrap();
+        }
+        fs::write(folder.join("story.ink"), ink).unwrap();
+        let demo = Archive::pack(&folder).unwrap().encode().unwrap();
+        Library::new(
+            folder.join("games"),
+            folder.join("saves"),
+            Box::leak(demo.into_boxed_str()),
+        )
+    }
+
+    #[test]
+    fn a_failed_turn_leaves_the_game_as_it_was() {
+        let ink = "VAR zero = 0\nStart.\n+ [Break]\n  Count {1 / zero}.\n  -> END\n+ [Go on]\n  Fine.\n  -> END\n";
+        let mut library = broken(ink);
+        let first = seen(library.open(DEMO, Some(7)).unwrap());
+        assert!(library.play_and_autosave(|story| story.choose(0)).is_err());
+        assert_eq!(seen(library.story().unwrap()), first);
+        library.save(1).unwrap();
+        library.load(1).unwrap();
+        let next = seen(library.play_and_autosave(|story| story.choose(1)).unwrap());
+        assert!(next.contains("Fine."), "{next}");
+    }
+
+    #[test]
+    fn a_story_that_cannot_open_keeps_the_open_game() {
+        let mut library = broken("VAR zero = 0\nCount {1 / zero}.\n-> END\n");
+        fs::create_dir_all(library.folder()).unwrap();
+        fs::write(library.folder().join("good.oink"), fixture()).unwrap();
+        let first = seen(library.open("good.oink", Some(7)).unwrap());
+        assert!(library.open(DEMO, Some(7)).is_err());
+        assert_eq!(seen(library.story().unwrap()), first);
     }
 }

@@ -464,8 +464,9 @@ function step(command, args) {
 
 async function loadPictures(page) {
   const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image)].filter(Boolean);
-  const loaded = await Promise.all([...new Set(names)].map(async (name) => [name, await gamePicture(name, pictureStyle()).catch(() => null)]));
-  return Object.fromEntries(loaded);
+  const pictures = {};
+  for (const name of new Set(names)) pictures[name] = await gamePicture(name, pictureStyle()).catch(() => null);
+  return pictures;
 }
 
 async function alone(work) {
@@ -571,7 +572,7 @@ async function openMenu() {
   if (state.busy) return;
   const refreshing = menu.open;
   const slots = state.page ? await ask('slots') : [];
-  if (slots === FAILED || state.busy || (refreshing && !menu.open)) return;
+  if (state.busy || (refreshing && !menu.open)) return;
   const use = (command, slot) => async () => {
     if (command === 'load') {
       menu.close();
@@ -582,7 +583,7 @@ async function openMenu() {
   };
   menu.replaceChildren(
     el('button', { class: 'close', 'aria-label': 'Close', onclick: () => menu.close() }, '×'),
-    ...(state.page
+    ...(state.page && slots !== FAILED
       ? [
           el('h2', {}, 'Bookmarks'),
           ...slots.map((label, index) =>
@@ -655,8 +656,9 @@ async function loadTheme() {
   const style = pictureStyle();
   const logo = style.phosphor ? (await ownPicture(theme().logo, style)).url : theme().logo;
   const pictures = page ? await loadPictures(page) : {};
-  if (asked !== wanted() || page !== state.page) return;
-  Object.assign(state, { logo, pictures });
+  if (asked !== wanted()) return;
+  state.logo = logo;
+  if (page === state.page) state.pictures = pictures;
 }
 
 let toasting;

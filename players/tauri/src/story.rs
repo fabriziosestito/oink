@@ -12,7 +12,7 @@ use oink_ui::map::{LegendMark, MapView};
 use oink_ui::reader::{self, NoticeKind, NoticeSubject};
 use serde::{Deserialize, Serialize};
 
-const MOST_PIXELS: usize = 64_000_000;
+const MOST_PIXELS: usize = 32_000_000;
 
 pub struct Story {
     title: String,
@@ -264,6 +264,15 @@ impl Story {
             .map_err(|error| format!("The save does not load: {error}"))?;
         self.read(&event);
         self.active_map.clone_from(&save.active_map);
+        Ok(())
+    }
+
+    pub fn rewind(&mut self, archive: Archive, before: &Save) -> Result<(), String> {
+        let mut story = Self::open(archive, None)?;
+        story.restore(before)?;
+        story.log = std::mem::take(&mut self.log);
+        story.notes = std::mem::take(&mut self.notes);
+        *self = story;
         Ok(())
     }
 
