@@ -211,20 +211,13 @@ impl Library {
         let before = open.story.save()?;
         let done = guarded(|| step(&mut open.story));
         if let Err(error) = done {
-            if self.rewind(&before).is_err() {
+            if open.story.rewind(&before).is_err() {
                 self.close();
             }
             return Err(error);
         }
         self.open.as_mut().ok_or_else(no_game)?.autosave();
         self.story()
-    }
-
-    fn rewind(&mut self, before: &Save) -> Result<(), String> {
-        let open = self.open.as_ref().ok_or_else(no_game)?;
-        let archive = self.archive(&open.id)?;
-        let open = self.open.as_mut().ok_or_else(no_game)?;
-        open.story.rewind(archive, before)
     }
 
     pub fn story(&self) -> Result<&Story, String> {
@@ -535,6 +528,7 @@ mod tests {
         let ink = "VAR zero = 0\nStart.\n+ [Break]\n  Count {1 / zero}.\n  -> END\n+ [Go on]\n  Fine.\n  -> END\n";
         let mut library = broken(ink);
         let first = seen(library.open(DEMO, Some(7)).unwrap());
+        library.demo = "";
         assert!(library.play_and_autosave(|story| story.choose(0)).is_err());
         assert_eq!(seen(library.story().unwrap()), first);
         library.save(1).unwrap();
