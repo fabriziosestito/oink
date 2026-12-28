@@ -666,8 +666,13 @@ function toast(text) {
   const box = $('#toast');
   box.textContent = text;
   box.hidden = false;
+  box.hidePopover?.();
+  box.showPopover?.();
   clearTimeout(toasting);
-  toasting = setTimeout(() => (box.hidden = true), 6000);
+  toasting = setTimeout(() => {
+    box.hidePopover?.();
+    box.hidden = true;
+  }, 6000);
 }
 
 function resize() {
