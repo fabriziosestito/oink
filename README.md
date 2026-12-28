@@ -21,12 +21,12 @@ e-reader, and on a Nintendo 3DS.
 | A scene with a portrait | A dice check |
 | --- | --- |
 | ![The shrine-keeper scene of the demo, with a portrait and two choices](assets/player-scene.png) | ![Two dice on the check screen, with the total and the outcome](assets/player-dice.png) |
-| ![The shrine-keeper scene in the desktop player, drawn as an open book in pencil](assets/player-desktop-pencil.jpg) | ![A two-dice check in the desktop player, on a torn sheet over the open book](assets/player-desktop-dice.jpg) |
+| ![The shrine-keeper scene in the desktop player, as an open book drawn in pencil](assets/player-desktop-oink.jpg) | ![A two-dice check in the desktop player, on a framed card over the open book](assets/player-desktop-dice.jpg) |
 | ![The shrine-keeper portrait on a Kobo, with her name as a heading and the sheet values at the bottom of the page](assets/player-kobo-scene.png) | ![A two-dice check on a Kobo, with the total and the outcome marked in grey](assets/player-kobo-dice.png) |
 | ![The same shrine-keeper portrait on a 3DS held like a book, with Back to text on the touch screen](assets/player-3ds-scene.png) | ![An endurance check on a 3DS, with two dice, the faces and the total, and the outcome marked in grey on the top screen, and Continue on the touch screen](assets/player-3ds-dice.png) |
 
 The pictures show the demo game, The High Pass. From top to bottom, it runs in the
-terminal player in Ghostty, in the desktop player with the Pencil theme, in the
+terminal player in Ghostty, in the desktop player with the Oink theme, in the
 Kobo player in the Cobalt simulator, and in the 3DS player in the Azahar emulator.
 
 oink is in early development, so the file formats and the Rust API can change.
@@ -111,8 +111,8 @@ can turn it into an oink game and playtest it. See
 
 ## Play on a computer
 
-The desktop player opens a game as a book, with pages that turn. It has five
-themes, from a flat e-ink page to a leather book and a pair of old computer
+The desktop player opens a game as a book, with pages that turn. It has six
+themes, which include a modern book, a flat e-ink page, and a pair of old computer
 screens. It keeps an autosave and three save slots for each game. To start it with
 the demo, run `make tauri`. It is tested on macOS.
 

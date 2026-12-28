@@ -7,7 +7,7 @@ title: Play on a computer
 The desktop player opens a game as a book in a window, with two pages side by
 side. It runs on macOS, Linux, and Windows, and includes the demo, The High Pass.
 
-![The shrine-keeper scene of the demo in the Pencil theme, with the text on the left page and the portrait on the right page](../assets/player-desktop-pencil.jpg)
+![The shrine-keeper scene of the demo in the Oink theme, with the text on the left page and the portrait on the right page](../assets/player-desktop-oink.jpg)
 
 oink has no published downloads yet, so you build the player.
 
@@ -82,27 +82,31 @@ slots. The saves are JSON files in the application data folder:
 
 ## Change the look
 
-The settings have five themes:
+The settings have six themes:
 
 | Theme | Look |
 | --- | --- |
-| E-ink | A flat grey page that flashes when it changes. This is the default. |
-| Pencil | A book drawn in pencil on a tavern table |
+| Oink | A modern book drawn in pencil on dotted paper. This is the default. |
+| Pencil | A rough pencil drawing of a book on a tavern table |
+| E-ink | A flat grey page that flashes when it changes |
 | Old book | A leather book with parchment pages |
-| Terminal | Two old computer screens that type the text, in amber or green |
 | Cosmic | A torn book on a carved stone table |
+| Terminal | Two old computer screens that type the text, in amber or green |
 
 | | |
 | --- | --- |
-| ![The shrine-keeper scene in the E-ink theme, on flat grey pages](../assets/player-desktop-eink.jpg) | ![The same scene in the Old book theme, on parchment in a leather cover](../assets/player-desktop-book.jpg) |
-| ![The same scene in the Terminal theme, in amber letters on two screens](../assets/player-desktop-terminal.jpg) | ![The same scene in the Cosmic theme, on torn pages beside a green crystal](../assets/player-desktop-cosmic.jpg) |
+| ![The shrine-keeper scene in the Pencil theme, on a rough wooden table](../assets/player-desktop-pencil.jpg) | ![The same scene in the E-ink theme, on flat grey pages](../assets/player-desktop-eink.jpg) |
+| ![The same scene in the Old book theme, on parchment in a leather cover](../assets/player-desktop-book.jpg) | ![The same scene in the Cosmic theme, on torn pages beside a green crystal](../assets/player-desktop-cosmic.jpg) |
+| ![The same scene in the Terminal theme, in amber letters on two screens](../assets/player-desktop-terminal.jpg) | |
 
 You can also set these:
 
 - **Pages.** Automatic shows two pages in a wide window and one in a narrow
   window.
-- **Pictures.** Show them in colour, in greys, or in black ink. Pencil starts with
-  greys and keeps its own choice. Terminal has no colour.
+- **Paper.** Choose white or sepia pages. Only Oink has this setting.
+- **Pictures.** Show them in colour, in greys, in sepia, or in black ink. Pencil
+  starts with greys and keeps its own choice. Terminal has only greys and black
+  ink.
 - **Animation.** Turn off the page turn, the typing, and the rolling dice. They
   also stop if your system asks for reduced motion.
 - **Text size.** Choose one of four sizes.
