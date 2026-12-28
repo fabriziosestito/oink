@@ -45,7 +45,7 @@
 
   & .logo { height: calc(var(--vh) * .4); }
   & h1 { font-size: 3em; }
-  & h2, & .ribbon { font-size: 1.65em; }
+  & h2, & .ribbon { font-size: min(1.65em, calc(var(--pw) * .082)); }
   & h2::after, & .ribbon::after { content: ""; display: block; height: 7px; width: 62%; margin: .12em auto 0; background: url(textures/pencil/rule.svg) center / 100% 100%; }
   & .prose.opening::first-letter { font-family: var(--title); font-size: 3em; line-height: .82; float: left; padding: .05em .1em 0 0; }
   & .choices button::before { font-size: 1.1em; }

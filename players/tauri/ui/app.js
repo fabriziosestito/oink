@@ -625,7 +625,10 @@ async function openMenu() {
         ]
       : []),
   );
-  if (!menu.open) menu.showModal();
+  if (!menu.open) {
+    menu.showModal();
+    raiseToast();
+  }
 }
 
 function beginAgain() {
@@ -661,13 +664,19 @@ async function loadTheme() {
   if (page === state.page) state.pictures = pictures;
 }
 
+function raiseToast() {
+  const box = $('#toast');
+  if (box.hidden) return;
+  box.hidePopover?.();
+  box.showPopover?.();
+}
+
 let toasting;
 function toast(text) {
   const box = $('#toast');
   box.textContent = text;
   box.hidden = false;
-  box.hidePopover?.();
-  box.showPopover?.();
+  raiseToast();
   clearTimeout(toasting);
   toasting = setTimeout(() => {
     box.hidePopover?.();
