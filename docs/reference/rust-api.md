@@ -481,7 +481,7 @@ structure. `from_config` rejects an unknown mood style and a map spot `x` or
 `y` over 100 while it parses the block. `validate` then checks the resource
 and characteristic IDs against the rulebook. `UiConfig::default()` is the same
 as a missing or empty block.
-Every player reads the same block: the two bars, the characters, and the maps.
+Every player reads the two bars, the characters, and the maps from this block.
 The bars hold typed stat values and fixed-page buttons. The sheet order and
 the palettes are fixed. The constant `ITEMS_PER_PAGE` is the number of
 inventory items on one page. The constant `LOG_ENTRIES` is the number of

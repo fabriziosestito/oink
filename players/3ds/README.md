@@ -1,38 +1,37 @@
 # oink for 3DS
 
 oink plays gamebook bundles on the Nintendo 3DS and 2DS family as homebrew.
-This crate is the device player. M2 is in: the book-mode UI runs on real
-hardware, and the player carries the engine, the panels, the saves, the
-library, and the dice overlay.
+This crate is the device player. It runs on real hardware, and it has the
+engine, the panels, the saves, the library, and the dice overlay.
 
 ## What it does
 
-The reader holds the console with the hinge on the right, like a book with
-the spine on the right: the reading page (top screen) sits on the right, the
-touch page on the left. The 3DS framebuffer is natively portrait, so the
+The reader holds the console sideways, with the hinge upright like the spine of a
+book. The reading page is the top screen, on the right. The touch page is on the
+left. The 3DS framebuffer is natively portrait, so the
 framebuffer coordinates are the book coordinates and the player applies no
 view rotation. On New models the player unlocks the 804 MHz CPU and the L2
 cache.
 
-- The startup shows the mascot with "powered by oink", then the library:
-  the built-in game first, then every `.oink` archive found in
+- The startup shows the mascot with "powered by oink", then the library.
+  The library lists the built-in game first, then every `.oink` archive in
   `sdmc:/3ds/oink/`.
 - A tap opens a title, behind the same splash, and the story starts.
   SELECT returns to the library at any point, and SELECT inside the
   library goes back to the open game.
 - The reading page shows the prose with its emphasis, the check records, the
-  state notices, and every description: the panels included.
+  state notices, and every description, including those in the panels.
 - The touch page shows only the story choices. A scene with a picture adds
-  one entry: Show picture, and Back to text while the picture shows. A long
+  one entry. It reads Show picture, or Back to text while the picture shows. A long
   choice wraps inside a taller button, and a long title shrinks in the top
   bar, so neither runs off the screen.
-- A fight shows its own page: both fighters with their damage, then the
-  lines of the last round. The touch page carries the action menu, and a
-  failed action writes its reason under the prose instead of vanishing.
+- A fight has its own page, with both fighters and their damage, then the
+  lines of the last round. The touch page shows the action menu, and a
+  failed action writes its reason under the prose.
   Use item and Special open their list, one row per consumable or spell,
   with Back to the menu. The last screen of a fight offers Continue, which
-  hands the story back; a fight a story trigger stops ends the same way and
-  branches on `interrupted` in the story.
+  returns to the story. A fight that a story trigger stops ends the same way, and
+  the story branches on `interrupted`.
 - The reading page shows the values of the bottom bar in a thin line at
   its foot, next to the page number, and the values of the top bar at the
   right of the title.
@@ -44,25 +43,25 @@ cache.
   and puts its legend on the touch page. These menus take no touch
   interaction.
 - The Inventory lists the carried items, and a tap on one opens its page
-  on the reading page: description, weight, tags, consumable flag, count,
-  and picture when the game has one.
+  on the reading page. The page shows the description, the weight, the tags, the
+  consumable flag, the count, and the picture when the game has one.
 - The Saves panel holds three save slots on the SD card, plus the autosave
   the player writes on every scene change. A tap saves into a slot, a
   filled slot offers Load, and the autosave offers Load autosave.
 - Each game keeps its own saves, keyed by its story or its file name.
-- A scene tagged `# dice: overlay` shows its checks as the dice overlay:
-  one real photo per rolled die, with the total and the outcome. The touch
-  page carries Continue to the next check.
-- Interactions stay on the touch everywhere. START exits to the Homebrew
+- A scene tagged `# dice: overlay` shows its checks as the dice overlay,
+  with one photo per rolled die, the total, and the outcome. The touch
+  page shows Continue to the next check.
+- Every other action uses the touch screen. START exits to the Homebrew
   Launcher.
 
 ## Build
 
 ### With the dev container
 
-The easiest way to get the toolchain is the dev container in `.devcontainer/`:
-it ships devkitARM, a pinned Rust nightly with rust-src, clang, cargo-3ds, and
-ImageMagick, so Docker is all you need on the host. Open the repository in any
+The easiest way to get the toolchain is the dev container in `.devcontainer/`.
+It has devkitARM, a pinned Rust nightly with rust-src, clang, cargo-3ds, and
+ImageMagick, so you need only Docker on the host. Open the repository in any
 editor with dev container support, or build straight from a shell:
 
 ```sh
@@ -70,8 +69,8 @@ docker build -t oink-3ds .devcontainer
 docker run --rm -v "$PWD":/workspaces/oink -w /workspaces/oink oink-3ds make 3ds
 ```
 
-On Linux, prefer the editor route: it maps your user ID into the container, so
-the build output stays owned by you.
+On Linux, open the repository in an editor. The editor maps your user ID into the
+container, so you own the build output.
 
 ### With a local install
 
@@ -84,8 +83,8 @@ clang with libclang for the ctru-sys bindings.
    [devkitPro getting started guide](https://devkitpro.org/wiki/Getting_Started).
 2. Install ImageMagick for the picture scripts.
 3. Set `DEVKITPRO` and `DEVKITARM`, and put the devkitPro tools and the
-   devkitARM linker on your `PATH` (the build calls `arm-none-eabi-gcc`,
-   `tex3ds`, `smdhtool`, and `3dsxtool` by name):
+   devkitARM linker on your `PATH`. The build calls `arm-none-eabi-gcc`,
+   `tex3ds`, `smdhtool`, and `3dsxtool` by name:
 
    ```sh
    export DEVKITPRO=/opt/devkitpro
@@ -134,9 +133,9 @@ make 3ds-art              # examples/high-pass art -> romfs textures
 ```
 
 The built-in game packs without its pictures, because the console loads
-them from the romfs textures. One build is one game: `make 3ds-game` packs
-the game of your choice into the romfs, story and art together, and the
-library lists it first:
+them from the romfs textures. Each build has one built-in game. `make 3ds-game`
+packs the story and the art of your game into the romfs, and the library lists it
+first:
 
 ```sh
 make 3ds-demo                     # the demo
@@ -151,9 +150,9 @@ the startup splash:
 make 3ds-logo             # assets/logo.png -> romfs texture
 ```
 
-Artifacts land in `players/3ds/target/armv6k-nintendo-3ds/debug/`: the
-`.elf` and the `.3dsx` (the file the Homebrew Launcher runs). The build
-ends with `3dsxtool` re-packing the `.3dsx` with the oink icon and the
+The build writes the `.elf` and the `.3dsx` to
+`players/3ds/target/armv6k-nintendo-3ds/debug/`. The Homebrew Launcher runs the
+`.3dsx`. The build ends with `3dsxtool` re-packing the `.3dsx` with the oink icon and the
 title from `smdhtool`, so the launcher shows the mascot and the name
 Oink.
 
@@ -201,10 +200,10 @@ sh players/3ds/scripts/art.sh path/to/bundle <card>/3ds/oink/my-story/art
 
 ## Limits
 
-- A `.cia` build needs makerom and bannertool, which the devkitPro repositories do not carry; they would come from their GitHub releases.
-- A panel longer than one page pages with the touch entries in the
-  Inventory and Saves; the Sheet, the Map, and the Log have no
-  touch interaction, so their overflows wait for physical paging.
+- A `.cia` build needs makerom and bannertool, which the devkitPro
+  repositories do not have. Both are on GitHub.
+- The Inventory and Saves panels have touch entries to turn their pages. The
+  Sheet, the Map, and the Log have none, so you cannot read past their first page.
 
 ## Licence
 

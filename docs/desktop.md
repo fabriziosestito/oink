@@ -29,8 +29,7 @@ From the root of the oink checkout, run:
 make tauri
 ```
 
-To build an application that you can install, add the Tauri command and package
-the player:
+To build an installer, add the Tauri CLI and package the player:
 
 ```sh
 cargo install tauri-cli --version "^2" --locked
@@ -54,7 +53,7 @@ The results are in `players/tauri/target/release/bundle/`.
    - Drop it on the window.
    - Open it from the file manager, after you install the application.
 
-The last three copy the game into the folder. To use a different folder, choose
+The last three ways copy the game into the folder. To use a different folder, choose
 **Choose another folder** on the first page.
 
 ## Play

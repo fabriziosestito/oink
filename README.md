@@ -132,8 +132,8 @@ send your own game to the reader.
 ## Play on a Nintendo 3DS
 
 The 3DS player runs as homebrew on the whole 3DS and 2DS family. You hold the
-console sideways like a book, hinge on the right: the story reads on the top
-screen and you tap your choices on the touch screen.
+console sideways like a book. You read the story on the top screen, on the right,
+and tap your choices on the touch screen.
 
 The player ships with the demo built in, picks up more games from the SD card,
 and keeps an autosave plus three save slots per game. The dev container in

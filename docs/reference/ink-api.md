@@ -204,7 +204,7 @@ The four layouts differ in what they draw:
   prose style.
 - `image` draws the scene picture above the prose. The prose is the
   description of the picture. The `alt` tag names the picture.
-- `combat` draws the fight: both fighters, the round log, and the engine
+- `combat` draws both fighters, the round log, and the engine
   action menu. The knot opens the fight with `start_combat`, and the engine
   runs the rounds through its own menu. See [Combat](#combat).
 

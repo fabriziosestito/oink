@@ -43,7 +43,8 @@ off.
 `oink-core` never reads the `ui` block.
 
 The Kobo, 3DS, and desktop players are outside the workspace, because each one
-needs its own toolchain or system libraries. The Kobo player is also under another license, AGPL-3.0-only, because
+needs its own toolchain or system libraries. The Kobo player is also under another
+license, AGPL-3.0-only, because
 `kobo-sdk` is.
 
 ## Games and archives
@@ -178,10 +179,10 @@ The engine shares its state through `Rc`, so it cannot move between threads. One
 thread owns the library and the open story. Each command from the page sends that
 thread a closure and waits for the answer.
 
-After each step, Rust sends the page one description of everything on screen: the
+After each step, Rust sends the page one description of the screen, with the
 text, the choices, the fight, the panels, and the rolls. The page keeps no game
 state. It splits the text into pages with CSS columns, and it converts the pictures
-to greys, black ink, or screen colours on a canvas.
+to greys, sepia, black ink, or screen colours on a canvas.
 
 A theme is an entry in `ui/themes.js` and a set of rules for its `data-look`
 value. `style.css` holds the shared layout with the Old book and E-ink themes, and

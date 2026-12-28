@@ -106,8 +106,8 @@ total, and the outcome. Press any key or click to close it. The story author
 chooses these scenes with the [`# dice: overlay` tag](reference/ink-api.md#scene-tags).
 In other scenes, the story text tells you the outcome.
 
-The player draws photos of the dice. Three dice have no photos yet and borrow
-others: the d2 uses the d4, the d8 uses the d10, and the d12 uses the d20. A d%
+The player draws photos of the dice. Three dice have no photos yet. The d2
+uses the photos of the d4, the d8 uses the d10, and the d12 uses the d20. A d%
 roll shows two d10 dice, one for the tens and one for the units. A terminal
 without a graphics protocol, or `--images text`, shows drawn dice instead. Dice
 that the roll drops look faded.
