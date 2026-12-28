@@ -1,7 +1,8 @@
-const PICTURE_TONES = { colour: 'Colour', grey: 'Greys', ink: 'Black ink' };
+const PICTURE_TONES = { colour: 'Colour', grey: 'Greys', sepia: 'Sepia', ink: 'Black ink' };
 
 export const choices = {
-  look: { label: 'Theme', options: { eink: 'E-ink', pencil: 'Pencil', book: 'Old book', terminal: 'Terminal', cosmic: 'Cosmic' } },
+  look: { label: 'Theme', options: { oink: 'Oink', pencil: 'Pencil', eink: 'E-ink', book: 'Old book', cosmic: 'Cosmic', terminal: 'Terminal' } },
+  paper: { label: 'Paper', options: { white: 'White', sepia: 'Sepia' }, onlyFor: 'oink' },
   phosphor: { label: 'Screen', options: { amber: 'Amber', green: 'Green' }, onlyFor: 'terminal' },
   pages: { label: 'Pages', options: { auto: 'Automatic', two: 'Two', one: 'One' } },
   pictures: { label: 'Pictures', options: PICTURE_TONES, notFor: 'pencil' },
@@ -12,7 +13,7 @@ export const choices = {
 
 const KEY = 'oink-settings';
 
-export const settings = { look: 'eink', phosphor: 'amber', pages: 'auto', pictures: 'colour', pencilPictures: 'grey', motion: 'on', size: '2', ...stored() };
+export const settings = { look: 'oink', paper: 'white', phosphor: 'amber', pages: 'auto', pictures: 'colour', pencilPictures: 'grey', motion: 'on', size: '2', ...stored() };
 
 function stored() {
   try {
