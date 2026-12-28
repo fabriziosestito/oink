@@ -2,12 +2,14 @@ mod library;
 mod story;
 
 use std::fs;
-use std::path::PathBuf;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use std::thread;
 
-use library::{Library, Shelf};
+use library::{refuse_huge, Library, Shelf};
+use serde::Serialize;
 use story::Page;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -25,7 +27,10 @@ impl LibraryThread {
             let demo = include_str!(concat!(env!("OUT_DIR"), "/demo.oink"));
             let mut library = Library::new(folder, saves, demo);
             for job in jobs {
-                job(&mut library);
+                let finished = panic::catch_unwind(AssertUnwindSafe(|| job(&mut library)));
+                if finished.is_err() {
+                    library.close();
+                }
             }
         });
         Self(Mutex::new(sender))
@@ -35,7 +40,7 @@ impl LibraryThread {
         &self,
         question: impl FnOnce(&mut Library) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
-        let stopped = || "The story stopped. Open oink again.".to_owned();
+        let stopped = || "The game stopped working. Return to the shelf.".to_owned();
         let (sender, answer) = channel();
         self.0
             .lock()
@@ -53,43 +58,46 @@ struct OpenedFiles(Mutex<Vec<FilePath>>);
 
 #[tauri::command]
 async fn shelf(library_thread: State<'_, LibraryThread>) -> Result<Shelf, String> {
-    library_thread.ask(|library| library.shelf())
+    library_thread.ask(|library| Ok(library.shelf()))
 }
 
 #[tauri::command]
 async fn open_game(library_thread: State<'_, LibraryThread>, id: String) -> Result<Page, String> {
-    library_thread.ask(move |library| Ok(library.open(&id, None)?.page()))
+    library_thread.ask(move |library| {
+        library.open(&id, None)?;
+        library.page()
+    })
 }
 
 #[tauri::command]
 async fn restart(library_thread: State<'_, LibraryThread>) -> Result<Page, String> {
-    library_thread.ask(|library| Ok(library.restart(None)?.page()))
+    library_thread.ask(|library| {
+        library.restart(None)?;
+        library.page()
+    })
 }
 
 #[tauri::command]
 async fn choose(library_thread: State<'_, LibraryThread>, index: usize) -> Result<Page, String> {
     library_thread.ask(move |library| {
-        Ok(library
-            .play_and_autosave(|story| story.choose(index))?
-            .page())
+        library.play_and_autosave(|story| story.choose(index))?;
+        library.page()
     })
 }
 
 #[tauri::command]
 async fn use_item(library_thread: State<'_, LibraryThread>, id: String) -> Result<Page, String> {
     library_thread.ask(move |library| {
-        Ok(library
-            .play_and_autosave(|story| story.use_item(&id))?
-            .page())
+        library.play_and_autosave(|story| story.use_item(&id))?;
+        library.page()
     })
 }
 
 #[tauri::command]
 async fn cast_spell(library_thread: State<'_, LibraryThread>, id: String) -> Result<Page, String> {
     library_thread.ask(move |library| {
-        Ok(library
-            .play_and_autosave(|story| story.cast_spell(&id))?
-            .page())
+        library.play_and_autosave(|story| story.cast_spell(&id))?;
+        library.page()
     })
 }
 
@@ -105,7 +113,10 @@ async fn save(library_thread: State<'_, LibraryThread>, slot: usize) -> Result<(
 
 #[tauri::command]
 async fn load(library_thread: State<'_, LibraryThread>, slot: usize) -> Result<Page, String> {
-    library_thread.ask(move |library| Ok(library.load(slot)?.page()))
+    library_thread.ask(move |library| {
+        library.load(slot)?;
+        library.page()
+    })
 }
 
 #[tauri::command]
@@ -130,17 +141,26 @@ async fn import_game(app: AppHandle) -> Result<Option<String>, String> {
     }
 }
 
+#[derive(Default, Serialize)]
+struct Imported {
+    last: Option<String>,
+    error: Option<String>,
+}
+
 #[tauri::command]
-async fn take_opened(app: AppHandle) -> Result<Option<String>, String> {
+async fn take_opened(app: AppHandle) -> Result<Imported, String> {
     let files = match app.state::<OpenedFiles>().0.lock() {
         Ok(mut files) => std::mem::take(&mut *files),
-        Err(_) => return Ok(None),
+        Err(_) => return Ok(Imported::default()),
     };
-    let mut last = None;
+    let mut imported = Imported::default();
     for file in files {
-        last = Some(import(&app, file)?);
+        match import(&app, file) {
+            Ok(id) => imported.last = Some(id),
+            Err(error) => imported.error = imported.error.or(Some(error)),
+        }
     }
-    Ok(last)
+    Ok(imported)
 }
 
 #[cfg(desktop)]
@@ -190,6 +210,9 @@ fn platform() -> &'static str {
 }
 
 fn import(app: &AppHandle, path: FilePath) -> Result<String, String> {
+    if let Ok(path) = path.clone().into_path() {
+        refuse_huge(&path)?;
+    }
     let bytes = app
         .fs()
         .read(path)
@@ -203,6 +226,20 @@ fn receive(app: &AppHandle, path: FilePath) {
         files.push(path);
     }
     let _ = app.emit("opened", ());
+}
+
+#[cfg(desktop)]
+fn receive_arguments(
+    app: &AppHandle,
+    arguments: impl Iterator<Item = impl AsRef<Path>>,
+    from: &Path,
+) {
+    for argument in arguments {
+        let path = from.join(argument);
+        if path.is_file() {
+            receive(app, path.into());
+        }
+    }
 }
 
 fn folder_setting(app: &AppHandle) -> Result<PathBuf, String> {
@@ -223,15 +260,30 @@ fn games_folder(app: &AppHandle) -> tauri::Result<PathBuf> {
     let chosen = folder_setting(app)
         .ok()
         .and_then(|setting| fs::read_to_string(setting).ok());
-    match chosen {
-        Some(folder) => Ok(folder.into()),
-        None => Ok(app.path().document_dir()?.join("Oink")),
+    if let Some(folder) = chosen.filter(|folder| !folder.trim().is_empty()) {
+        return Ok(folder.into());
     }
+    let documents = match app.path().document_dir() {
+        Ok(documents) => documents,
+        Err(_) => app.path().home_dir()?.join("Documents"),
+    };
+    Ok(documents.join("Oink"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(
+        |app, arguments, folder| {
+            receive_arguments(app, arguments.iter().skip(1), Path::new(&folder));
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        },
+    ));
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -242,12 +294,7 @@ pub fn run() {
                 app.path().app_data_dir()?.join("saves"),
             ));
             #[cfg(desktop)]
-            for argument in std::env::args_os().skip(1) {
-                let path = PathBuf::from(argument);
-                if path.is_file() {
-                    receive(app.handle(), path.into());
-                }
-            }
+            receive_arguments(app.handle(), std::env::args_os().skip(1), Path::new(""));
             Ok(())
         })
         .on_window_event(|window, event| {

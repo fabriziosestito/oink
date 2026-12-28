@@ -12,6 +12,8 @@ use oink_ui::map::{LegendMark, MapView};
 use oink_ui::reader::{self, NoticeKind, NoticeSubject};
 use serde::{Deserialize, Serialize};
 
+const MOST_PIXELS: usize = 64_000_000;
+
 pub struct Story {
     title: String,
     images: BTreeMap<String, Vec<u8>>,
@@ -27,6 +29,7 @@ pub struct Story {
 
 #[derive(Debug, Serialize)]
 pub struct Page {
+    pub warning: Option<String>,
     pub title: String,
     pub speaker: Option<String>,
     pub style: &'static str,
@@ -265,7 +268,10 @@ impl Story {
     }
 
     pub fn image(&self, name: &str) -> Option<&[u8]> {
-        self.images.get(name).map(Vec::as_slice)
+        let bytes = self.images.get(name)?;
+        let huge = imagesize::blob_size(bytes)
+            .is_ok_and(|size| size.width.saturating_mul(size.height) > MOST_PIXELS);
+        (!huge).then_some(bytes)
     }
 
     fn read(&mut self, event: &Event) {
@@ -309,6 +315,7 @@ impl Story {
             .then(|| self.scene.alt.clone())
             .flatten();
         Page {
+            warning: None,
             title: self.title.clone(),
             speaker: self.speaker(),
             style: self.style(),

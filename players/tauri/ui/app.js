@@ -1,6 +1,6 @@
 import { call, listen } from './host.js';
 import { el, icons, marks, pieces } from './dom.js';
-import { forget, gamePicture, ownPicture } from './pictures.js';
+import { forgetGame, gamePicture, ownPicture } from './pictures.js';
 import { animated, change, choices, settings } from './settings.js';
 import { phosphors, SEPIA, themes } from './themes.js';
 import { turn } from './turn.js';
@@ -27,6 +27,8 @@ const state = {
   count: { left: 1, right: 1 },
   spread: true,
   busy: false,
+  waitingGame: null,
+  themeLoad: null,
 };
 
 const theme = () => themes[settings.look];
@@ -348,7 +350,7 @@ function mapBody() {
 function paintShelf() {
   const { shelf, platform } = state;
   const where = {
-    desktop: `Put .oink files in ${shelf.folder}, or drop one on this window.`,
+    desktop: shelf.error ?? `Put .oink files in ${shelf.folder}, or drop one on this window.`,
     ios: 'Put .oink files in the oink folder of the Files app, or add one here.',
     android: 'Add a .oink file here, or open one from another app.',
   }[platform];
@@ -401,25 +403,30 @@ async function changeFolder() {
 }
 
 async function takeOpened() {
-  const id = await ask('take_opened');
-  if (!id || id === FAILED) return;
-  await openGame(id);
+  const opened = await ask('take_opened');
+  if (opened === FAILED) return;
+  if (opened.error) toast(opened.error);
+  if (opened.last) await openGame(opened.last);
 }
 
 async function openGame(id) {
-  forget();
-  await loadTheme();
-  state.chosenPanel = null;
+  menu.close();
+  await state.themeLoad;
+  if (state.busy) {
+    state.waitingGame = id;
+    return;
+  }
   await step('open_game', { id });
 }
 
 async function closeGame() {
   menu.close();
-  if (state.busy) return;
-  if ((await ask(readShelf)) === FAILED) return;
-  await move(false, () => {
-    state.page = null;
-    state.at = { left: 0, right: 0 };
+  await alone(async () => {
+    await ask(readShelf);
+    await move(false, () => {
+      state.page = null;
+      state.at = { left: 0, right: 0 };
+    });
   });
 }
 
@@ -434,25 +441,25 @@ async function ask(command, args) {
   }
 }
 
-async function step(command, args) {
-  if (state.busy) return;
-  state.busy = true;
-  try {
+const RELOADS_THE_GAME = ['open_game', 'restart'];
+
+function step(command, args) {
+  return alone(async () => {
     const page = await ask(command, args);
     if (page === FAILED) return;
+    if (page.warning) toast(page.warning);
+    const release = RELOADS_THE_GAME.includes(command) ? forgetGame() : () => {};
     const pictures = await loadPictures(page);
     for (const roll of page.rolls) await showRoll(roll);
-    state.busy = false;
     await move(true, () => {
       state.page = page;
       state.pictures = pictures;
       state.pickingChoiceIndex = null;
       state.at = { left: 0, right: 0 };
-      if (!state.spread || page.picture) state.chosenPanel = null;
+      if (command === 'open_game' || !state.spread || page.picture) state.chosenPanel = null;
     });
-  } finally {
-    state.busy = false;
-  }
+    release();
+  });
 }
 
 async function loadPictures(page) {
@@ -461,19 +468,29 @@ async function loadPictures(page) {
   return Object.fromEntries(loaded);
 }
 
-async function move(forward, update, { fresh = true } = {}) {
+async function alone(work) {
   if (state.busy) return;
+  state.busy = true;
+  try {
+    await work();
+  } finally {
+    state.busy = false;
+  }
+  const id = state.waitingGame;
+  state.waitingGame = null;
+  if (id) await openGame(id);
+}
+
+async function move(forward, update, { fresh = true } = {}) {
   const redraw = () => {
     update();
     paint();
   };
   if (!animated()) return redraw();
-  state.busy = true;
   try {
     await motions[theme().motion]({ redraw, forward, fresh });
   } finally {
     book.classList.remove('refresh');
-    state.busy = false;
   }
 }
 
@@ -500,9 +517,9 @@ function typePages() {
 function flip(side, by) {
   const to = state.at[side] + by;
   if (to < 0 || to >= state.count[side]) return undefined;
-  return move(by > 0, () => {
+  return alone(() => move(by > 0, () => {
     state.at[side] = to;
-  }, { fresh: false });
+  }, { fresh: false }));
 }
 
 function showPanel(name) {
@@ -552,8 +569,9 @@ function showRoll(roll) {
 
 async function openMenu() {
   if (state.busy) return;
+  const refreshing = menu.open;
   const slots = state.page ? await ask('slots') : [];
-  if (slots === FAILED) return;
+  if (slots === FAILED || state.busy || (refreshing && !menu.open)) return;
   const use = (command, slot) => async () => {
     if (command === 'load') {
       menu.close();
@@ -600,7 +618,7 @@ async function openMenu() {
           el(
             'div',
             { class: 'leave' },
-            el('button', { onclick: () => { menu.close(); step('restart'); } }, 'Begin again'),
+            beginAgain(),
             el('button', { onclick: closeGame }, 'Return to the shelf'),
           ),
         ]
@@ -609,17 +627,36 @@ async function openMenu() {
   if (!menu.open) menu.showModal();
 }
 
+function beginAgain() {
+  const button = el('button', { onclick: () => {
+    if (!button.dataset.asked) {
+      button.dataset.asked = 'yes';
+      button.textContent = 'Click again to start over';
+      return;
+    }
+    menu.close();
+    step('restart');
+  } }, 'Begin again');
+  return button;
+}
+
 async function choose(name, value) {
   change(name, value);
-  await loadTheme();
+  state.themeLoad = loadTheme();
+  await state.themeLoad;
   resize();
-  if (name === 'look') openMenu();
+  if (name === 'look' && menu.open) openMenu();
 }
 
 async function loadTheme() {
+  const wanted = () => JSON.stringify([settings.look, pictureStyle()]);
+  const asked = wanted();
+  const { page } = state;
   const style = pictureStyle();
-  state.logo = style.phosphor ? (await ownPicture(theme().logo, style)).url : theme().logo;
-  if (state.page) state.pictures = await loadPictures(state.page);
+  const logo = style.phosphor ? (await ownPicture(theme().logo, style)).url : theme().logo;
+  const pictures = page ? await loadPictures(page) : {};
+  if (asked !== wanted() || page !== state.page) return;
+  Object.assign(state, { logo, pictures });
 }
 
 let toasting;
@@ -656,7 +693,7 @@ addEventListener('keydown', (event) => {
   if (event.key === 'ArrowRight' || event.key === 'PageDown') flip('left', 1);
   else if (event.key === 'ArrowLeft' || event.key === 'PageUp') flip('left', -1);
   else if (event.key === 'Escape') openMenu();
-  else if (/^[1-9]$/.test(event.key)) left.querySelectorAll('.choices button')[event.key - 1]?.click();
+  else if (/^[1-9]$/.test(event.key) && !event.repeat) left.querySelectorAll('.choices button')[event.key - 1]?.click();
   else return;
   event.preventDefault();
 });

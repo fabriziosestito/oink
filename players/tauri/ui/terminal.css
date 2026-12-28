@@ -68,6 +68,7 @@
     border-radius: 2px;
     box-shadow: inset 0 1px 4px #000, 0 0 0 1px #060708, 0 1px 0 1px rgb(200 205 200 / .18);
   }
+  & .page.left header:has(.values)::after { display: none; }
   & .page header .title { font-style: normal; }
   & .page header .gear { order: 2; margin-left: .3em; }
   & .page.right header .gear { margin-left: auto; }
@@ -99,6 +100,9 @@
     font-size: min(1em, calc(var(--pw) * .036));
   }
   & .values {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
     flex-wrap: nowrap;
     white-space: nowrap;
     padding: .5em .7em;
@@ -140,7 +144,7 @@
   & h2::after { content: " *"; }
   & h3 { font-weight: 400; }
   & em, & .missing, & .none, & .where, & .round, & .notes li, & .contents small, & .hint, & .prose.italic, & .result .failed { font-style: normal; }
-  & em { text-decoration: underline; text-underline-offset: .2em; }
+  & em, & .prose.italic { text-decoration: underline; text-underline-offset: .2em; }
   & strong, & .prose.bold { font-weight: 400; color: #0a0f0b; background: rgb(var(--phosphor)); padding: 0 .25em; text-shadow: none; }
   & .prose { hyphens: manual; }
   & .the-end { font-size: 1.4em; text-transform: uppercase; }
@@ -186,9 +190,11 @@
 
 [data-look="terminal"][data-pages="one"] {
   & .page header .gear { margin-left: auto; }
-  & .page:has(.values) .view { padding-bottom: calc(var(--k) * 44 + 2.4em); }
-  & .values {
+  & .page:has(footer .values) .view { padding-bottom: calc(var(--k) * 44 + 2.4em); }
+  & .page footer .values {
     position: absolute;
+    max-width: 100%;
+    justify-content: flex-start;
     left: 0;
     bottom: calc(var(--k) * 232);
     padding: 0;

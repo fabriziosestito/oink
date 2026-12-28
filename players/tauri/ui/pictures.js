@@ -3,15 +3,19 @@ import { call } from './host.js';
 const LARGEST = 1600;
 const SCREEN_LARGEST = 400;
 const SCREEN_BRIGHTNESS = 0.82;
+const GAME = 'game ';
 const cache = new Map();
 
-export function forget() {
-  for (const picture of cache.values()) picture.then(({ url }) => URL.revokeObjectURL(url)).catch(() => {});
-  cache.clear();
+export function forgetGame() {
+  const old = [...cache].filter(([key]) => key.startsWith(GAME));
+  for (const [key] of old) cache.delete(key);
+  return () => {
+    for (const [, picture] of old) picture.then(({ url }) => URL.revokeObjectURL(url)).catch(() => {});
+  };
 }
 
 export function gamePicture(name, style) {
-  return cached(`game ${name}`, style, async () => decode(new Blob([await call('picture', { name })])));
+  return cached(`${GAME}${name}`, style, async () => decode(new Blob([await call('picture', { name })])));
 }
 
 export function ownPicture(url, style) {
