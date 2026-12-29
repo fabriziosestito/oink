@@ -28,8 +28,9 @@ cache.
   number. A paper texture and the shade of the spine near the hinge sit
   behind both pages. A dialog scene shows the speaker's portrait beside the
   first lines of the prose, on the side the scene names, and applies the mood
-  style to the prose. An image scene shows its picture above the prose, or
-  its alt text in place of a picture that does not load.
+  style to the prose. An image scene shows its prose and offers Show picture
+  on the last reading page; the picture shows full page on the top screen, or
+  the alt text when it does not load.
 - The touch page shows the story choices as a numbered book list, with
   underlines on the choices and a wash on the pressed row. Before the last
   reading page of a scene the list is empty. A scene with a picture adds one
@@ -60,9 +61,9 @@ cache.
   picture shows its label and legend as text.
 - The Inventory lists the carried items with their description and weight,
   and a small thumbnail beside each entry when the game has one. A tap on an
-  entry opens its page on the reading page. The page shows the picture, the
-  description, the weight, the tags, the consumable flag, and the count;
-  Show picture opens the picture full page.
+  entry opens its page on the reading page. The page shows the description,
+  the weight, the tags, the consumable flag, and the count; Show picture
+  opens its picture full page when the game has one.
 - The Saves view is a framed dialog with Bookmarks and Settings. Bookmarks
   holds three save slots on the SD card, plus the autosave the player writes
   on every scene change. A tap saves into a slot, a filled slot offers Load,
