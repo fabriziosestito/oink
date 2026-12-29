@@ -653,7 +653,12 @@ unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
     };
     wrap_pieces(rig, &[piece], scale, max_w)
         .into_iter()
-        .map(|line| line.into_iter().map(|span| span.text).collect())
+        .map(|line| {
+            line.into_iter()
+                .map(|span| span.text)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .collect()
 }
 
