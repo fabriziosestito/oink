@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package docs docs-build docs-serve pr-check
+.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-paper 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package docs docs-build docs-serve pr-check
 
 all: build
 
@@ -85,6 +85,7 @@ kobo-install: kobo-demo
 #   make 3ds-logo             convert the mascot logo to a romfs texture
 #   make 3ds-dice             convert the dice photos to tex3ds textures
 #   make 3ds-marks            convert the line marks to tex3ds textures
+#   make 3ds-paper            convert the paper photo to a page texture
 #   make 3ds-fetch            download the crate dependencies
 #   make 3ds-lint             formatting and clippy
 #   make 3ds-test             compile the tests (run needs 3dslink)
@@ -102,7 +103,7 @@ PROFILE ?= release
 # The textures that a fresh checkout does not have. Existing art stays, so a
 # game packed with `3ds-game` is not replaced.
 ROMFS_3DS := players/3ds/romfs
-ASSETS_3DS := $(ROMFS_3DS)/art/index.txt $(ROMFS_3DS)/logo.t3x $(ROMFS_3DS)/dice/d6_6.t3x $(ROMFS_3DS)/marks/die.t3x
+ASSETS_3DS := $(ROMFS_3DS)/art/index.txt $(ROMFS_3DS)/logo.t3x $(ROMFS_3DS)/dice/d6_6.t3x $(ROMFS_3DS)/marks/die.t3x $(ROMFS_3DS)/page.t3x
 
 $(ROMFS_3DS)/art/index.txt:
 	$(MAKE) 3ds-game
@@ -115,6 +116,9 @@ $(ROMFS_3DS)/dice/d6_6.t3x:
 
 $(ROMFS_3DS)/marks/die.t3x:
 	$(MAKE) 3ds-marks
+
+$(ROMFS_3DS)/page.t3x:
+	$(MAKE) 3ds-paper
 
 3ds: $(ASSETS_3DS)
 	cd players/3ds && cargo 3ds build $(ARGS)
@@ -152,6 +156,11 @@ $(ROMFS_3DS)/marks/die.t3x:
 # textures, which the reading page loads from the romfs.
 3ds-marks:
 	sh players/3ds/scripts/marks.sh
+
+# Converts the shared paper photo to the page background texture, which the
+# reading and touch pages draw under the text.
+3ds-paper:
+	sh players/3ds/scripts/paper.sh
 
 3ds-fetch:
 	cd players/3ds && cargo fetch

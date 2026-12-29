@@ -20,11 +20,22 @@ cache.
   SELECT returns to the library at any point, and SELECT inside the
   library goes back to the open game.
 - The reading page shows the prose with its emphasis, the check records, the
-  state notices, and every description, including those in the panels.
-- The touch page shows only the story choices. A scene with a picture adds
-  one entry. It reads Show picture, or Back to text while the picture shows. A long
-  choice wraps inside a taller button, and a long title shrinks in the top
-  bar, so neither runs off the screen.
+  state notices, and every description, including those in the panels. A
+  header band carries the running title on the left and the top bar values
+  on the right, over a thin rule; the foot line carries the bottom bar values
+  and the page number. A paper texture and the shade of the spine near the
+  hinge sit behind both pages.
+- The touch page shows the story choices as a numbered book list, with
+  underlines on the choices and a wash on the pressed row. Before the last
+  reading page of a scene the list is empty. A scene with a picture adds one
+  entry. It reads Show picture, or Back to text while the picture shows. A
+  long choice wraps to more lines, and a long title shrinks in the header, so
+  neither runs off the screen.
+- Along the bottom of the touch page a bar holds the page arrows and, while
+  a game is open, the view tabs: Text, Sheet, Map, Items, Log, and Saves. The
+  arrows turn the page of the reading page whenever it shows text, and turn
+  the library list while the library is shown. The tabs switch the view at a
+  tap, like the shoulder buttons.
 - A fight has its own page, with both fighters and their damage, then the
   lines of the last round. The touch page shows the action menu, and a
   failed action writes its reason under the prose.
@@ -32,16 +43,12 @@ cache.
   with Back to the menu. The last screen of a fight offers Continue, which
   returns to the story. A fight that a story trigger stops ends the same way, and
   the story branches on `interrupted`.
-- The reading page shows the values of the bottom bar in a thin line at
-  its foot, next to the page number, and the values of the top bar at the
-  right of the title.
 - The shoulder buttons (L and R, plus ZL and ZR on New models) cycle the
   views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
   out of the rotation.
-- The Sheet, the Map, and the Log show their panels. The Map draws the
-  picture of the active map with the reader's place and the marked spots,
-  and puts its legend on the touch page. These menus take no touch
-  interaction.
+- The Sheet, the Map, and the Log show their panels, turned with the page
+  arrows. The Map draws the picture of the active map with the reader's
+  place and the marked spots, and puts its legend on the touch page.
 - The Inventory lists the carried items, and a tap on one opens its page
   on the reading page. The page shows the description, the weight, the tags, the
   consumable flag, the count, and the picture when the game has one.
@@ -197,13 +204,12 @@ sh players/3ds/scripts/art.sh path/to/bundle <card>/3ds/oink/my-story/art
 - `make 3ds-logo` converts the mascot logo to a romfs texture
 - `make 3ds-dice` converts the dice photos to textures
 - `make 3ds-marks` converts the line marks to textures
+- `make 3ds-paper` converts the paper photo to the page background texture
 
 ## Limits
 
 - A `.cia` build needs makerom and bannertool, which the devkitPro
   repositories do not have. Both are on GitHub.
-- The Inventory and Saves panels have touch entries to turn their pages. The
-  Sheet, the Map, and the Log have none, so you cannot read past their first page.
 
 ## Licence
 

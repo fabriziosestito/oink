@@ -7,8 +7,9 @@
 //!
 //! An archive builds the engine through `oink-bundle`. The reading page
 //! shows the prose and the descriptions; the touch page shows the story
-//! choices, the paging entries, and the picture entry. The shoulder
-//! buttons cycle the reading views: the scene, then the menus.
+//! choices as a book list and, along its bottom edge, the view tabs and
+//! the page arrows. The shoulder buttons cycle the reading views too: the
+//! scene, then the menus.
 //!
 //! The console reads correctly held with the hinge on the right, like a book
 //! with the spine on the right: the reading page (top screen) sits on the
@@ -76,53 +77,66 @@ const BOOT_SPLASH_MS: u64 = 3000;
 /// flashing.
 const LOAD_SPLASH_MS: u64 = 1000;
 
-// The Gray4 paper of the other players, as 32-bit RGBA.
-const PAPER: u32 = color32(0xEA, 0xE8, 0xE1, 0xFF);
-const INK: u32 = color32(0x2E, 0x2B, 0x27, 0xFF);
-const BODY: u32 = color32(0x4A, 0x46, 0x41, 0xFF);
-const BAR: u32 = color32(0xB7, 0xB4, 0xAD, 0xFF);
-const BUTTON: u32 = color32(0xD6, 0xD3, 0xCD, 0xFF);
-const BUTTON_TAP: u32 = color32(0x8F, 0x8C, 0x85, 0xFF);
-/// The grey of the reader's lines: check results and the fight round.
-const MUTED_INK: u32 = color32(0x7A, 0x76, 0x70, 0xFF);
-/// The light grey wash behind a roll outcome, a gain or a loss, and a
-/// fighter close to defeat.
-const WASH: u32 = color32(0xD8, 0xD5, 0xCE, 0xFF);
+// The warm paper and ink of the desktop player's default Oink look.
+const PAPER: u32 = color32(0xFD, 0xF9, 0xF0, 0xFF);
+const INK: u32 = color32(0x24, 0x24, 0x26, 0xFF);
+const BODY: u32 = color32(0x3B, 0x3B, 0x40, 0xFF);
+/// The faint lines: the running title, the bar values, the rules, and the
+/// choice numbers.
+const MUTED_INK: u32 = color32(0x62, 0x62, 0x66, 0xFF);
+/// The thin rules under the header and above the foot, and the dotted
+/// separators of the touch list.
+const RULE: u32 = color32(0xC9, 0xC4, 0xBA, 0xFF);
+/// The light wash behind a roll outcome, a gain or a loss, and a touched
+/// row or tab.
+const WASH: u32 = color32(0xE9, 0xE5, 0xDE, 0xFF);
 
 // The page metrics, in framebuffer (book) coordinates. The system font at
-// scale 0.5 draws 15 px lines, so the prose area holds 22 lines under the
-// bar.
+// scale 0.5 draws 15 px lines. The header is a thin band with the title and
+// the top bar values, and the foot carries the bottom bar values and the
+// page number, so the prose area holds 23 lines.
 const SCALE: f32 = 0.5;
-const SCALE_TITLE: f32 = 0.6;
+const SCALE_TITLE: f32 = 0.5;
 const SCALE_HINT: f32 = 0.4;
 const LINE_H: f32 = 15.0;
-const BAR_H: f32 = 28.0;
-const PROSE_TOP: f32 = 40.0;
-const PROSE_MAX_W: f32 = 216.0;
+/// The height of the header band: the running title and the top bar values
+/// sit inside it, with a thin rule at its foot.
+const HEADER_H: f32 = 22.0;
+/// The prose column of the right page: the spine shade sits at the left
+/// edge, and the outer margin stays narrow.
+const TEXT_X: f32 = 18.0;
+const TEXT_RIGHT: f32 = 226.0;
+const PROSE_MAX_W: f32 = 208.0;
+const PROSE_TOP: f32 = 27.0;
 /// The top of the foot line of the reading page: the bottom bar values and
 /// the page number, under the last prose line.
 const FOOT_Y: f32 = 380.0;
 /// The room of the mark in front of a check, fight, or notice line.
 const MARK_W: f32 = 17.0;
-const LINES_PER_PAGE: usize = 22;
+const LINES_PER_PAGE: usize = 23;
 
-// The touch page rows. A row wraps its label to more lines, because a
-// choice in Italian or in French runs longer than the same choice in
-// English, and the box is a little taller to hold it. The text keeps a
-// 208 px column inside the box.
-const ROW_X0: f32 = 8.0;
-const ROW_X1: f32 = 232.0;
-const ROW_TEXT_W: f32 = 208.0;
-const ROW_TOP: f32 = 30.0;
-const ROW_BOTTOM: f32 = 306.0;
-const ROW_PAD: f32 = 6.0;
+// The touch page: the choices as a book list, then a bottom bar with the
+// page arrows and the view tabs. A row wraps its label to more lines,
+// because a choice in Italian or in French runs longer than the same
+// choice in English. The text keeps a 198 px column beside the spine
+// shade.
+const ROW_X0: f32 = 10.0;
+const ROW_X1: f32 = 228.0;
+const ROW_TEXT_X: f32 = 16.0;
+const ROW_TEXT_W: f32 = 198.0;
+const ROW_TOP: f32 = 10.0;
+const ROW_BOTTOM: f32 = 276.0;
+const ROW_PAD: f32 = 8.0;
 const ROW_GAP: f32 = 6.0;
 const ROW_MAX_LINES: usize = 3;
 const CHOICES_PER_PAGE: usize = 4;
-
-// The title bar: the label fits this width at the title scale, and never
-// draws past the bar.
-const TITLE_MAX_W: f32 = 222.0;
+/// The bottom bar of the touch page: the page arrows at the two ends and
+/// six view tabs between them.
+const STRIP_Y: f32 = 284.0;
+const STRIP_H: f32 = 36.0;
+const STRIP_ARROW_W: f32 = 24.0;
+/// The width of the spine shade on the hinge edge of each page.
+const SPINE_W: f32 = 12.0;
 
 // The touch debounce. The resistive panel drops samples while the stylus
 // stays down and bounces at the lift, and without this pair every dropout
@@ -148,12 +162,15 @@ const VIEW_LIBRARY: usize = 6;
 /// The views the shoulder buttons cycle.
 const STORY_VIEWS: usize = 6;
 const VIEW_TITLES: [&str; STORY_VIEWS] = ["Text", "Sheet", "Map", "Inventory", "Log", "Saves"];
+/// The short labels of the view tabs, fitting their narrow columns.
+const STRIP_TITLES: [&str; STORY_VIEWS] = ["Text", "Sheet", "Map", "Items", "Log", "Saves"];
 
 /// The touch entries, by action.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     PageForward,
     PageBack,
+    ShowView(usize),
     Choose(usize),
     ShowImage,
     BackToText,
@@ -177,6 +194,48 @@ enum Action {
     SaveSlot(usize),
     LoadSlot(usize),
     LoadAutosave,
+}
+
+impl Action {
+    /// The choice-like rows that wear the underline of a book link.
+    fn underlined(self) -> bool {
+        matches!(
+            self,
+            Action::Choose(_)
+                | Action::CombatItem(_)
+                | Action::CombatSpell(_)
+                | Action::OpenItem(_)
+                | Action::OpenGame(_)
+                | Action::ShowImage
+                | Action::ShowItemImage
+                | Action::BackToText
+                | Action::BackToItemDetail
+                | Action::ItemBack
+                | Action::CloseMenu
+                | Action::Restart
+        )
+    }
+}
+
+/// One entry of the touch page's bottom bar: a page arrow at each end and
+/// a view tab between them.
+#[derive(Clone)]
+struct StripItem {
+    x0: f32,
+    x1: f32,
+    kind: StripKind,
+    /// The view of a tab, or zero for an arrow.
+    tab: usize,
+    /// `None` when the arrow is at the end of its range or the tab is the
+    /// view already shown.
+    action: Option<Action>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StripKind {
+    Back,
+    Forward,
+    Tab,
 }
 
 /// The pick list a fight action opens: the consumables behind "use item",
@@ -398,6 +457,72 @@ unsafe fn draw_span(rig: &Rig, span: &Span, x: f32, y: f32, color: u32) {
     C2D_ViewReset();
 }
 
+/// Draws a single line tilted like an italic, for the running title. The
+/// shear pivots at the foot of the line, the same as `draw_span`.
+unsafe fn draw_italic(rig: &Rig, text: &str, x: f32, y: f32, scale: f32, color: u32) {
+    let parsed = rig.parse(text);
+    let line_h = LINE_H * scale / SCALE;
+    C2D_ViewTranslate(x, y + line_h);
+    C2D_ViewShear(-0.2, 0.0);
+    C2D_DrawText(
+        &parsed,
+        C2D_WITH_COLOR,
+        0.0,
+        -line_h,
+        0.6,
+        scale,
+        scale,
+        color,
+    );
+    C2D_ViewReset();
+}
+
+/// Paints the page texture over the screen, stretched to the screen size,
+/// when the romfs carries it. Without it the flat paper clear stays.
+unsafe fn draw_paper(paper: Option<&images::Image>, width: f32, height: f32) {
+    if let Some(image) = paper {
+        let w = image.subtex.width as f32;
+        let h = image.subtex.height as f32;
+        draw_image_at(
+            C2D_Image {
+                tex: image.tex,
+                subtex: &image.subtex,
+            },
+            0.0,
+            0.0,
+            0.4,
+            width / w,
+            height / h,
+        );
+    }
+}
+
+/// The spine shade on the hinge edge of a page: the gutter darkens toward
+/// the spine, a soft band of `SPINE_W` pixels. `left` is the reading page,
+/// whose spine is at its left edge; the touch page keeps it on the right.
+unsafe fn draw_spine(left: bool, height: f32) {
+    let steps = SPINE_W as usize;
+    for i in 0..steps {
+        let alpha = ((1.0 - i as f32 / steps as f32) * 72.0) as u8;
+        let x = if left {
+            i as f32
+        } else {
+            240.0 - 1.0 - i as f32
+        };
+        rect_solid(x, 0.0, 0.45, 1.0, height, color32(0x2B, 0x22, 0x18, alpha));
+    }
+}
+
+/// A dotted rule across the touch list, like the desktop theme's dotted
+/// list separators.
+unsafe fn dotted_line(x0: f32, x1: f32, y: f32, color: u32) {
+    let mut x = x0;
+    while x < x1 {
+        rect_solid(x, y, 0.52, 2.0, 1.0, color);
+        x += 5.0;
+    }
+}
+
 /// The lines of one touch row: the label wrapped to the row width at the
 /// row scale, at most `max_lines` lines. A word wider than the box breaks
 /// by character, and a label that still needs more lines loses its tail to
@@ -602,6 +727,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
 
     let _romfs = ctru::services::romfs::RomFS::new().expect("the romfs does not mount");
     let rig = Rig::new();
+    // The paper grain of the pages, converted from the desktop theme by
+    // `make 3ds-paper`. Kept alive for the whole session, like the logo and
+    // the dice faces: the GPU reads the pixels after the frame ends.
+    let paper_tex = images::load_t3x_art("romfs:/page.t3x");
 
     // The splash goes up before the library scan, and the scan happens
     // behind it: the LCD keeps the frame until the first page replaces
@@ -1041,9 +1170,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             .unwrap_or_default();
                         let last_page = page + 1 >= pages;
                         if last_page {
-                            if page > 0 {
-                                rows.push(("← Previous page".to_owned(), Action::PageBack));
-                            }
                             if story.as_ref().is_some_and(|story| story.ended()) {
                                 rows.push(("Restart".to_owned(), Action::Restart));
                             }
@@ -1071,11 +1197,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             {
                                 rows.push(("Show picture".to_owned(), Action::ShowImage));
                             }
-                        } else {
-                            rows.push(("Next page →".to_owned(), Action::PageForward));
-                            if page > 0 {
-                                rows.push(("← Previous page".to_owned(), Action::PageBack));
-                            }
                         }
                     }
                     VIEW_INVENTORY => {
@@ -1084,13 +1205,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             // item carries one.
                             if item_image {
                                 rows.push(("Back to details".to_owned(), Action::BackToItemDetail));
-                            } else {
-                                if page > 0 {
-                                    rows.push(("← Previous page".to_owned(), Action::PageBack));
-                                }
-                                if page + 1 < pages {
-                                    rows.push(("Next page →".to_owned(), Action::PageForward));
-                                }
                             }
                             if !item_image
                                 && story
@@ -1104,12 +1218,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         } else if let Some(story) = story.as_ref() {
                             // The list: the item names, chunked, each one opens its
                             // page.
-                            if page > 0 {
-                                rows.push(("← Previous page".to_owned(), Action::PageBack));
-                            }
-                            if page + 1 < pages {
-                                rows.push(("Next page →".to_owned(), Action::PageForward));
-                            }
                             let ids = story.item_ids();
                             let start = item_page * CHOICES_PER_PAGE;
                             for (i, id) in ids.iter().skip(start).take(CHOICES_PER_PAGE).enumerate()
@@ -1154,14 +1262,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             }
                         }
                     }
-                    // The library: the titles of this touch page, a way
-                    // back to the open game, and the paging entries.
+                    // The library: the titles of this touch page and a way
+                    // back to the open game. The strip arrows turn the pages.
                     VIEW_LIBRARY => {
                         if story.is_some() {
                             rows.push(("Back to game".to_owned(), Action::CloseMenu));
-                        }
-                        if library_page > 0 {
-                            rows.push(("← Previous games".to_owned(), Action::PreviousGames));
                         }
                         let start = library_page * CHOICES_PER_PAGE;
                         for (i, entry) in library
@@ -1175,13 +1280,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                 Action::OpenGame(start + i),
                             ));
                         }
-                        if start + CHOICES_PER_PAGE < library.len() {
-                            rows.push(("More games →".to_owned(), Action::NextGames));
-                        }
                     }
-                    // The other menus take no touch interaction: the shoulder
-                    // buttons cycle the views, and the descriptions show on the
-                    // reading page.
+                    // The other menus have no rows of their own: the strip
+                    // tabs and arrows drive them, and the descriptions show on
+                    // the reading page.
                     _ => {}
                 }
                 if dice_shown {
@@ -1194,11 +1296,75 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 rows
             }};
         }
+        // The bottom bar of the touch page: one arrow at each end, and the
+        // view tabs between them when a story is open. The arrows page the
+        // reading page, or the library list while the library is shown.
+        macro_rules! build_strip {
+            () => {{
+                let mut items = Vec::new();
+                let (back_action, forward_action, back_on, forward_on) = if view == VIEW_LIBRARY {
+                    (
+                        Action::PreviousGames,
+                        Action::NextGames,
+                        library_page > 0,
+                        (library_page + 1) * CHOICES_PER_PAGE < library.len(),
+                    )
+                } else {
+                    let map_picture = view == VIEW_MAP
+                        && story.as_ref().is_some_and(|story| {
+                            story.map_view().is_some_and(|map| {
+                                map.image
+                                    .as_ref()
+                                    .is_some_and(|name| story.has_picture(name))
+                            })
+                        });
+                    let picture = dice_shown
+                        || (view == VIEW_SCENE && scene_image)
+                        || (view == VIEW_INVENTORY && item_image)
+                        || map_picture;
+                    (
+                        Action::PageBack,
+                        Action::PageForward,
+                        !picture && page > 0,
+                        !picture && page + 1 < pages,
+                    )
+                };
+                items.push(StripItem {
+                    x0: 0.0,
+                    x1: STRIP_ARROW_W,
+                    kind: StripKind::Back,
+                    tab: 0,
+                    action: back_on.then_some(back_action),
+                });
+                if story.is_some() {
+                    let tab_w = (240.0 - 2.0 * STRIP_ARROW_W) / STORY_VIEWS as f32;
+                    for tab in 0..STORY_VIEWS {
+                        let x0 = STRIP_ARROW_W + tab_w * tab as f32;
+                        items.push(StripItem {
+                            x0,
+                            x1: x0 + tab_w,
+                            kind: StripKind::Tab,
+                            tab,
+                            action: (view != tab).then_some(Action::ShowView(tab)),
+                        });
+                    }
+                }
+                items.push(StripItem {
+                    x0: 240.0 - STRIP_ARROW_W,
+                    x1: 240.0,
+                    kind: StripKind::Forward,
+                    tab: 0,
+                    action: forward_on.then_some(forward_action),
+                });
+                items
+            }};
+        }
         let mut rows = build_rows!();
+        let mut strip_items = build_strip!();
 
-        // The tap: the row hit by the stylus at the press edge, and the
-        // action it runs. The boxes come from the same layout the render
-        // uses, so a wrapped row and its tap agree.
+        // The tap: the row or bottom-bar entry hit by the stylus at the
+        // press edge, and the action it runs. The boxes come from the same
+        // layout the render uses, so a wrapped row and its tap agree.
         let tap_boxes = layout_rows(&rig, &rows);
         let hit_row = |bx: f32, by: f32, row: usize| {
             tap_boxes.get(row).is_some_and(|row_box| {
@@ -1211,6 +1377,15 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             for (row, (_, action)) in rows.iter().enumerate() {
                 if touch.is_some_and(|(bx, by)| hit_row(bx, by, row)) {
                     tapped = Some(*action);
+                }
+            }
+            for item in &strip_items {
+                if let Some(action) = item.action {
+                    if touch
+                        .is_some_and(|(bx, by)| (item.x0..=item.x1).contains(&bx) && by >= STRIP_Y)
+                    {
+                        tapped = Some(action);
+                    }
                 }
             }
             // One action per press: close the edge while the panel
@@ -1303,6 +1478,24 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             Some(Action::PageBack) => {
                 page = page.saturating_sub(1);
                 dirty = true;
+            }
+            Some(Action::ShowView(target)) => {
+                if story.is_some() && target < STORY_VIEWS && view != target {
+                    view = target;
+                    if view != VIEW_SCENE {
+                        scene_image = false;
+                    }
+                    if view != VIEW_INVENTORY {
+                        selected_item = None;
+                        item_image = false;
+                        item_page = 0;
+                    }
+                    combat_menu = None;
+                    scene_error = None;
+                    page = 0;
+                    dirty = true;
+                    relayout!();
+                }
             }
             Some(Action::Choose(index)) => {
                 // "use item" and "special" pick a target before a round
@@ -1586,6 +1779,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     .as_ref()
                     .is_some_and(|story| story.dice_check().is_some());
             rows = build_rows!();
+            strip_items = build_strip!();
             dirty = false;
         }
 
@@ -1599,7 +1793,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
 
         scene_begin(top, 240, 400);
         C2D_ViewReset();
-        rect_solid(0.0, 0.0, 0.5, 240.0, BAR_H, BAR);
+        draw_paper(paper_tex.as_ref(), 240.0, 400.0);
+        draw_spine(true, 400.0);
         let map_view = if view == VIEW_MAP {
             story.as_ref().and_then(Story::map_view)
         } else {
@@ -1628,10 +1823,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
         };
         // A long title shrinks a little, and one still too wide loses its
-        // tail, so it never draws past the bar.
+        // tail, so it never draws past the header.
         // The reading page shows the values of the game's bars: the top bar
-        // at the right of the title, the bottom bar in a thin line at the
-        // foot of the page.
+        // at the right of the running title, the bottom bar in a thin line at
+        // the foot of the page.
         let (top_values, bottom_values) = match story.as_ref().filter(|_| view == VIEW_SCENE) {
             Some(story) => (
                 values_texts(&story.top_values()),
@@ -1644,30 +1839,28 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             draw_values(
                 &rig,
                 &top_values,
-                230.0 - top_values_w,
-                (BAR_H - 30.0 * SCALE_HINT) / 2.0,
+                TEXT_RIGHT - top_values_w,
+                (HEADER_H - 30.0 * SCALE_HINT) / 2.0,
                 SCALE_HINT,
-                INK,
+                MUTED_INK,
             );
         }
         let title_max_w = if top_values.is_empty() {
-            TITLE_MAX_W
+            PROSE_MAX_W
         } else {
-            TITLE_MAX_W - top_values_w - 12.0
+            PROSE_MAX_W - top_values_w - 10.0
         };
         let (title_text, title_scale) =
             fit_text(&rig, &title_source, SCALE_TITLE, SCALE_HINT, title_max_w);
-        let title = rig.parse(&title_text);
-        C2D_DrawText(
-            &title,
-            C2D_WITH_COLOR,
-            10.0,
-            (BAR_H - 30.0 * title_scale) / 2.0,
-            0.6,
+        draw_italic(
+            &rig,
+            &title_text,
+            TEXT_X,
+            (HEADER_H - 30.0 * title_scale) / 2.0,
             title_scale,
-            title_scale,
-            INK,
+            MUTED_INK,
         );
+        rect_solid(TEXT_X, HEADER_H, 0.5, PROSE_MAX_W, 1.0, RULE);
 
         if dice_shown {
             // The dice overlay: one photo per rolled die, with the total and
@@ -1772,18 +1965,18 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 if let Some(image) = picture_cache.peek(name) {
                     let w = image.subtex.width as f32;
                     let h = image.subtex.height as f32;
-                    // The picture sits under the title bar, in the prose
-                    // area: it starts at PROSE_TOP and keeps the bottom
-                    // margin, so it never covers the bar.
+                    // The picture sits under the header, in the prose area:
+                    // it starts at PROSE_TOP and keeps the bottom margin, so
+                    // it never covers the header or the foot.
                     // A map fills the page from the top. Its legend is on the
                     // touch screen, beside it in the book hold.
-                    let room = 350.0;
-                    let scale = (216.0 / w).min(room / h).min(1.0);
+                    let room = 344.0;
+                    let scale = (PROSE_MAX_W / w).min(room / h).min(1.0);
                     let x = (240.0 - w * scale) / 2.0;
                     let y = if map_view.is_some() {
                         PROSE_TOP
                     } else {
-                        40.0 + (330.0 - h * scale) / 2.0
+                        PROSE_TOP + (room - h * scale) / 2.0
                     };
                     draw_image_at(
                         C2D_Image {
@@ -1823,7 +2016,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
             }
             if !drawn {
-                rect_solid(12.0, PROSE_TOP, 0.5, 216.0, 330.0, BUTTON);
+                rect_solid(TEXT_X, PROSE_TOP, 0.5, PROSE_MAX_W, 344.0, WASH);
                 let loading = pending
                     .as_ref()
                     .is_some_and(|(queued, _)| name.as_deref() == Some(queued.as_str()));
@@ -1836,7 +2029,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     &caption,
                     C2D_WITH_COLOR | C2D_ALIGN_CENTER,
                     120.0,
-                    PROSE_TOP + 157.0,
+                    PROSE_TOP + 165.0,
                     0.6,
                     SCALE,
                     SCALE,
@@ -1853,10 +2046,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             {
                 let y = PROSE_TOP + LINE_H * i as f32;
                 if let Some(mark) = line.mark.and_then(|mark| marks.get(mark.stem())) {
-                    draw_image_at(mark.image, 12.0, y + 1.0, 0.6, 1.0, 1.0);
+                    draw_image_at(mark.image, TEXT_X, y + 1.0, 0.6, 1.0, 1.0);
                 }
                 for span in &line.spans {
-                    let x = 12.0 + line.indent + span.x;
+                    let x = TEXT_X + line.indent + span.x;
                     if span.look.washed {
                         let w = rig.width(&span.text, SCALE);
                         rect_solid(x - 2.0, y, 0.55, w + 4.0, LINE_H - 1.0, WASH);
@@ -1872,7 +2065,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
             }
             if pages > 1 {
-                page_label = Some(format!("{} of {}", page + 1, pages));
+                page_label = Some(format!("{} / {}", page + 1, pages));
             }
         }
 
@@ -1886,57 +2079,129 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             C2D_DrawText(
                 &text,
                 C2D_WITH_COLOR,
-                228.0 - rig.width(label, SCALE_HINT),
+                TEXT_RIGHT - rig.width(label, SCALE_HINT),
                 FOOT_Y,
                 0.6,
                 SCALE_HINT,
                 SCALE_HINT,
-                INK,
+                MUTED_INK,
             );
         }
         if !bottom_values.is_empty() {
-            rect_solid(12.0, FOOT_Y - 5.0, 0.5, 216.0, 1.0, BAR);
-            let room = 216.0 - page_w;
+            rect_solid(TEXT_X, FOOT_Y - 5.0, 0.5, PROSE_MAX_W, 1.0, RULE);
+            let room = PROSE_MAX_W - page_w;
             let full = values_width(&rig, &bottom_values, SCALE_HINT);
             let scale = if full > room {
                 SCALE_HINT * room / full
             } else {
                 SCALE_HINT
             };
-            draw_values(&rig, &bottom_values, 12.0, FOOT_Y, scale, MUTED_INK);
+            draw_values(&rig, &bottom_values, TEXT_X, FOOT_Y, scale, MUTED_INK);
         }
 
         scene_begin(bottom, 240, 320);
         C2D_ViewReset();
+        draw_paper(paper_tex.as_ref(), 240.0, 320.0);
+        draw_spine(false, 320.0);
         let row_boxes = layout_rows(&rig, &rows);
-        for row_box in &row_boxes {
+        for (index, row_box) in row_boxes.iter().enumerate() {
+            let action = rows.get(index).map(|(_, action)| *action);
+            let underline = action.is_some_and(Action::underlined);
             let hit = touch.is_some_and(|(bx, by)| {
                 (ROW_X0..=ROW_X1).contains(&bx)
                     && (row_box.y..=(row_box.y + row_box.h)).contains(&by)
             });
-            let fill = if hit { BUTTON_TAP } else { BUTTON };
-            rect_solid(ROW_X0, row_box.y, 0.5, ROW_X1 - ROW_X0, row_box.h, fill);
+            if hit {
+                rect_solid(ROW_X0, row_box.y, 0.5, ROW_X1 - ROW_X0, row_box.h, WASH);
+            }
             let text_h = row_box.lines.len() as f32 * LINE_H;
             let mut y = row_box.y + (row_box.h - text_h) / 2.0;
             for line in &row_box.lines {
                 let text = rig.parse(line);
-                C2D_DrawText(
-                    &text,
-                    C2D_WITH_COLOR | C2D_ALIGN_CENTER,
-                    120.0,
-                    y,
-                    0.6,
-                    SCALE,
-                    SCALE,
-                    INK,
-                );
+                C2D_DrawText(&text, C2D_WITH_COLOR, ROW_TEXT_X, y, 0.6, SCALE, SCALE, INK);
+                if underline {
+                    let w = rig.width(line, SCALE);
+                    rect_solid(ROW_TEXT_X, y + LINE_H - 1.0, 0.55, w, 1.0, RULE);
+                }
                 y += LINE_H;
+            }
+            if let Some(next) = row_boxes.get(index + 1) {
+                dotted_line(ROW_X0, ROW_X1, (row_box.y + row_box.h + next.y) / 2.0, RULE);
             }
         }
         if let Some(map) = map_view.as_ref().filter(|_| map_picture.is_some()) {
             draw_legend(&rig, &map.legend(), ROW_TOP + 4.0);
         }
-        rect_solid(0.0, 308.0, 0.5, 240.0, 12.0, BAR);
+        rect_solid(TEXT_X, STRIP_Y, 0.5, PROSE_MAX_W, 1.0, RULE);
+        for item in &strip_items {
+            let hit =
+                touch.is_some_and(|(bx, by)| (item.x0..=item.x1).contains(&bx) && by >= STRIP_Y);
+            if hit && item.action.is_some() {
+                rect_solid(
+                    item.x0 + 2.0,
+                    STRIP_Y + 1.0,
+                    0.5,
+                    item.x1 - item.x0 - 4.0,
+                    STRIP_H - 2.0,
+                    WASH,
+                );
+            }
+            match item.kind {
+                StripKind::Back | StripKind::Forward => {
+                    let glyph = match item.kind {
+                        StripKind::Back => "←",
+                        _ => "→",
+                    };
+                    let color = if item.action.is_some() { INK } else { RULE };
+                    let w = rig.width(glyph, SCALE);
+                    let text = rig.parse(glyph);
+                    C2D_DrawText(
+                        &text,
+                        C2D_WITH_COLOR,
+                        (item.x0 + item.x1) / 2.0 - w / 2.0,
+                        STRIP_Y + (STRIP_H - 30.0 * SCALE) / 2.0,
+                        0.6,
+                        SCALE,
+                        SCALE,
+                        color,
+                    );
+                }
+                StripKind::Tab => {
+                    let active = view == item.tab && view != VIEW_LIBRARY;
+                    let color = if active { INK } else { MUTED_INK };
+                    let (label, scale) = fit_text(
+                        &rig,
+                        STRIP_TITLES[item.tab],
+                        SCALE_HINT,
+                        0.3,
+                        item.x1 - item.x0 - 4.0,
+                    );
+                    let w = rig.width(&label, scale);
+                    let text = rig.parse(&label);
+                    C2D_DrawText(
+                        &text,
+                        C2D_WITH_COLOR,
+                        (item.x0 + item.x1) / 2.0 - w / 2.0,
+                        STRIP_Y + (STRIP_H - 30.0 * scale) / 2.0,
+                        0.6,
+                        scale,
+                        scale,
+                        color,
+                    );
+                    if active {
+                        let mark_w = (item.x1 - item.x0 - 12.0).max(8.0);
+                        rect_solid(
+                            (item.x0 + item.x1) / 2.0 - mark_w / 2.0,
+                            STRIP_Y + 26.0,
+                            0.55,
+                            mark_w,
+                            2.0,
+                            INK,
+                        );
+                    }
+                }
+            }
+        }
 
         // SYNCDRAW blocks inside FrameBegin until the vblank, so the drawn
         // frame already paces itself there. A second wait after FrameEnd
@@ -1960,6 +2225,9 @@ const BLACK: u32 = color32(0x00, 0x00, 0x00, 0xFF);
 unsafe fn draw_legend(rig: &Rig, legend: &[oink_ui::map::LegendLine], top: f32) {
     let mut line_y = top;
     for (index, line) in legend.iter().enumerate() {
+        if line_y + LEGEND_LINE_H > ROW_BOTTOM {
+            break;
+        }
         let kind = match line.mark {
             oink_ui::map::LegendMark::Here => Some(oink_ui::map::MarkerKind::Here),
             oink_ui::map::LegendMark::Number(number) => {
