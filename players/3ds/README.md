@@ -58,11 +58,11 @@ cache.
   picture of the active map, with the reader's place and the marked spots
   on the picture, and puts its legend on the touch page. A map without a
   picture shows its label and legend as text.
-- The Inventory lists the carried items with a small thumbnail beside each
-  entry when the game has one, and a tap on an entry opens its page on the
-  reading page. The page shows the picture, the description, the weight, the
-  tags, the consumable flag, and the count; Show picture opens the picture
-  full page.
+- The Inventory lists the carried items with their description and weight,
+  and a small thumbnail beside each entry when the game has one. A tap on an
+  entry opens its page on the reading page. The page shows the picture, the
+  description, the weight, the tags, the consumable flag, and the count;
+  Show picture opens the picture full page.
 - The Saves view is a framed dialog with Bookmarks and Settings. Bookmarks
   holds three save slots on the SD card, plus the autosave the player writes
   on every scene change. A tap saves into a slot, a filled slot offers Load,

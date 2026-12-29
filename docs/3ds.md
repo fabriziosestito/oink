@@ -161,9 +161,10 @@ its label and legend as text on the top screen.
 ![The map of the demo on a 3DS, with a ringed dot on the shrine and a circle with the number 1 on the eyrie, and the legend on the touch screen](../assets/player-3ds-map.png)
 
 - Long scenes and lists have buttons for the next and the previous page.
-- In the Inventory, each entry shows a small picture beside it when the game has
-  one. Tap an item to see its picture and details; **Show picture** opens the
-  picture full page and **Back to details** returns.
+- In the Inventory, each entry shows its description and weight, with a small
+  picture beside it when the game has one. Tap an item to see its picture and
+  details; **Show picture** opens the picture full page and **Back to details**
+  returns.
 - If a scene has a picture, tap **Show picture** to see it full page and **Back
   to text** to return.
 - Some scenes show the dice after a roll, with the name of the check, each die

@@ -402,7 +402,7 @@ pub struct Look {
     pub washed: bool,
 }
 
-const BOLD: Look = Look {
+pub const BOLD: Look = Look {
     emphasis: Emphasis {
         bold: true,
         italic: false,
@@ -411,7 +411,7 @@ const BOLD: Look = Look {
     washed: false,
 };
 
-const MUTED: Look = Look {
+pub const MUTED: Look = Look {
     emphasis: Emphasis {
         bold: false,
         italic: false,
@@ -780,6 +780,7 @@ impl Story {
                     InventoryEntry {
                         id: id.to_string(),
                         name: definition.name.clone(),
+                        description: definition.description.clone(),
                         count,
                         weight: definition.weight,
                         image,
@@ -840,6 +841,7 @@ struct StoryState {
 pub struct InventoryEntry {
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
     pub count: u32,
     pub weight: u32,
     /// The item picture, when the rulebook names one the game carries.
