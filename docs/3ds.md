@@ -139,10 +139,16 @@ The values of the game's bottom bar show in a thin line at the foot of the
 text, with the page number of a long scene at the right. The values of its
 top bar show at the right of the title.
 
-Check results, fight lines, and notices have a small mark in front, the same
-marks as on the Kobo: ⚄ for a check, ⚔ for a fight, and a mark for the kind
-of notice, such as ▣ for an item. A light grey wash marks the outcome of a
-roll, a gain or a loss, and a fighter close to defeat.
+Check results and notices have a small mark in front, the same marks as on
+the Kobo: ⚄ for a check, ⚔ between the fighters of a fight card, and a mark
+for the kind of notice, such as ▣ for an item. A light grey wash marks the
+outcome of a roll, a gain or a loss, and a fighter close to defeat.
+
+A fight card shows both fighters in two columns, with a life bar, hit points,
+and attack, then the lines of the last round in muted grey. A dialog scene
+shows the speaker's portrait beside the prose, on the side the scene names,
+with the mood style on the prose. An image scene shows its picture above the
+prose, or the alt text in brackets when the picture does not load.
 
 ![A scene on a 3DS, with two inventory notices marked and washed, and the bottom bar values at the foot of the page](../assets/player-3ds-notices.png)
 
@@ -155,8 +161,8 @@ without a picture shows the legend as text on the top screen.
 
 - Long scenes and lists have buttons for the next and the previous page.
 - In the Inventory, tap an item to see its details.
-- If a scene has a picture, tap **Show picture** to see it and **Back to text** to
-  return.
+- If a scene has a picture, tap **Show picture** to see it full page and **Back
+  to text** to return.
 - Some scenes show the dice after a roll, with the name of the check, each die
   and the total, and the score against the target with the outcome. Tap
   **Continue** to go on.
@@ -199,8 +205,8 @@ builds reuse them. If you change one, convert it again before you build:
 
 ## Know the limits
 
-- The Sheet, Map, and Log views show one page. Text past the end of the page does
-  not show.
+- The Sheet, Map, and Log views turn their pages with the page arrows in the
+  bottom bar.
 - A picture that the console cannot read does not show.
 - There is no `.cia` file to install on the home menu. That build needs makerom
   and bannertool, which the devkitPro repositories do not have.
