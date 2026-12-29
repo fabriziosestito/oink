@@ -24,7 +24,7 @@ use oink_core::data::GameData;
 use oink_core::markup::{Emphasis, Run};
 use oink_core::oink_rulebook::Rulebook;
 use oink_core::{CombatAction, Engine};
-use oink_ui::config::UiConfig;
+use oink_ui::config::{TextStyle, UiConfig};
 use oink_ui::content;
 use oink_ui::content::{Log, Scene};
 use oink_ui::map::MapView;
@@ -214,6 +214,32 @@ impl Story {
         }
     }
 
+    /// The scene picture of an image-layout scene, with its alt text, for
+    /// the inline figure above the prose. `None` for the other layouts or
+    /// when the game does not carry the picture.
+    pub fn inline_picture(&self) -> Option<(&str, Option<&str>)> {
+        if self.scene.mode != "image" {
+            return None;
+        }
+        Some((self.scene_image()?, self.scene.alt.as_deref()))
+    }
+
+    /// The portrait of a dialog-layout scene and whether it sits on the
+    /// right of the prose. `None` for the other layouts or when the game
+    /// carries no portrait for the speaker.
+    pub fn dialog_portrait(&self) -> Option<(&str, bool)> {
+        if self.scene.mode != "dialog" {
+            return None;
+        }
+        let name = self.portrait_image()?;
+        Some((name, self.scene.side.as_deref() == Some("right")))
+    }
+
+    /// The running fight, when the scene shows one.
+    pub fn combat(&self) -> Option<&content::CombatScene> {
+        self.scene.combat.as_ref()
+    }
+
     /// The check whose dice the overlay is showing.
     pub fn dice_check(&self) -> Option<&oink_core::CheckRecord> {
         self.dice_queue.front()
@@ -270,6 +296,23 @@ impl Story {
         self.images.contains_key(name) || self.art_names.contains(name)
     }
 
+    /// The prose style of the speaker's mood, or normal when the scene has
+    /// no mood variant with a style.
+    fn mood_style(&self) -> TextStyle {
+        self.scene
+            .speaker
+            .as_deref()
+            .and_then(|id| self.ui.characters.get(id))
+            .and_then(|character| {
+                self.scene
+                    .mood
+                    .as_deref()
+                    .and_then(|mood| character.moods.get(mood))
+            })
+            .and_then(|mood| mood.style)
+            .unwrap_or_default()
+    }
+
     /// The scene picture, when the mode names one the game carries.
     fn scene_image(&self) -> Option<&str> {
         let name = self.scene.image.as_deref()?;
@@ -320,9 +363,12 @@ impl Story {
             .map(|text| Block::new(None, &[(&text, BOLD)]))
             .into_iter()
             .collect();
+        let style = self.mood_style();
         for paragraph in &self.scene.paragraphs {
             if paragraph.iter().any(|run| !run.text.trim().is_empty()) {
-                self.blocks.push(Block::from_runs(paragraph));
+                let mut block = Block::from_runs(paragraph);
+                apply_style(&mut block, style);
+                self.blocks.push(block);
             }
         }
         for check in &self.scene.checks {
@@ -418,6 +464,9 @@ impl Mark {
 pub struct Block {
     pub mark: Option<Mark>,
     pub pieces: Vec<Piece>,
+    /// True for a prose paragraph of the scene, where the dialog portrait
+    /// floats and the mood style applies.
+    pub prose: bool,
 }
 
 impl Block {
@@ -432,6 +481,7 @@ impl Block {
                     look: *look,
                 })
                 .collect(),
+            prose: false,
         }
     }
 
@@ -448,6 +498,20 @@ impl Block {
                     },
                 })
                 .collect(),
+            prose: true,
+        }
+    }
+}
+
+/// Applies the mood style of the speaker to one prose block, keeping the
+/// emphasis the markup already set.
+fn apply_style(block: &mut Block, style: TextStyle) {
+    for piece in &mut block.pieces {
+        match style {
+            TextStyle::Normal => {}
+            TextStyle::Bold => piece.look.emphasis.bold = true,
+            TextStyle::Italic => piece.look.emphasis.italic = true,
+            TextStyle::Dim => piece.look.muted = true,
         }
     }
 }

@@ -118,6 +118,25 @@ const FOOT_Y: f32 = 380.0;
 /// The room of the mark in front of a check, fight, or notice line.
 const MARK_W: f32 = 17.0;
 const LINES_PER_PAGE: usize = 23;
+/// The inline scene figure above the prose: it spans nine lines of the page
+/// and fits the picture in the page width.
+const FIGURE_SLOTS: usize = 9;
+const FIGURE_H: f32 = FIGURE_SLOTS as f32 * LINE_H;
+/// The dialog portrait column beside the prose: 42% of the page width, the
+/// same share the desktop theme gives it, and eight lines tall.
+const PORTRAIT_W: f32 = 88.0;
+const PORTRAIT_GAP: f32 = 10.0;
+const PORTRAIT_LINES: usize = 8;
+const PORTRAIT_H: f32 = PORTRAIT_LINES as f32 * LINE_H;
+/// The prose column beside the portrait, and the indent that puts the prose
+/// on the right of a left portrait.
+const PROSE_NARROW_W: f32 = PROSE_MAX_W - PORTRAIT_W - PORTRAIT_GAP;
+const PROSE_INDENT_RIGHT: f32 = PORTRAIT_W + PORTRAIT_GAP;
+/// The fight card at the top of a combat scene: two fighter columns with the
+/// swords mark between them, before the round lines.
+const FIGHT_SLOTS: usize = 4;
+const FIGHT_H: f32 = FIGHT_SLOTS as f32 * LINE_H;
+const FIGHT_COL_W: f32 = 92.0;
 
 // The touch page: the choices as a book list, then a bottom bar with the
 // page arrows and the view tabs. A row wraps its label to more lines,
@@ -448,6 +467,19 @@ struct Span {
     x: f32,
 }
 
+/// A picture or card that takes the place of some lines of the page.
+#[derive(Clone)]
+enum PageBlock {
+    /// The scene picture inline above the prose, on the first of its
+    /// `FIGURE_SLOTS` lines.
+    Figure { name: String, alt: Option<String> },
+    /// The fight card, on the first of its `FIGHT_SLOTS` lines.
+    Fight,
+    /// The dialog portrait beside the first line of the prose, on the side
+    /// the scene names.
+    Portrait { name: String, right: bool },
+}
+
 /// One line of the reading page. The first line of a check, fight, or
 /// notice block carries its mark, and every line of such a block starts
 /// after the mark.
@@ -457,6 +489,7 @@ struct PageLine {
     heading: bool,
     mark: Option<Mark>,
     indent: f32,
+    block: Option<PageBlock>,
 }
 
 impl PageLine {
@@ -476,6 +509,18 @@ impl PageLine {
             heading,
             mark: None,
             indent: 0.0,
+            block: None,
+        }
+    }
+
+    /// A line that only marks a picture or card drawn over its slots.
+    fn block(block: PageBlock) -> Self {
+        Self {
+            spans: Vec::new(),
+            heading: false,
+            mark: None,
+            indent: 0.0,
+            block: Some(block),
         }
     }
 }
@@ -486,8 +531,19 @@ impl PageLine {
 /// newlines stay, and a single word wider than the page goes on its own
 /// line whole. A word can hold more than one look, as in `**bo**ld`.
 unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Vec<Vec<Span>> {
+    wrap_pieces_with(rig, pieces, scale, |_| max_w)
+}
+
+/// `wrap_pieces` with the width taken per line: the dialog layout narrows
+/// the first lines beside the portrait, then returns to the full column.
+unsafe fn wrap_pieces_with(
+    rig: &Rig,
+    pieces: &[Piece],
+    scale: f32,
+    max_w: impl Fn(usize) -> f32,
+) -> Vec<Vec<Span>> {
     let space = rig.space_width(Face::Body, scale);
-    let mut lines = Vec::new();
+    let mut lines: Vec<Vec<Span>> = Vec::new();
     let mut line: Vec<Span> = Vec::new();
     let mut line_w = 0.0f32;
     let mut word: Vec<(String, Look)> = Vec::new();
@@ -508,7 +564,8 @@ unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Ve
                 .iter()
                 .map(|(text, look)| rig.width(look_face(*look), text, scale))
                 .sum();
-            if !line.is_empty() && line_w + space + word_w > max_w {
+            let width = max_w(lines.len());
+            if !line.is_empty() && line_w + space + word_w > width {
                 lines.push(std::mem::take(&mut line));
                 line_w = 0.0;
             }
@@ -782,6 +839,257 @@ unsafe fn fit_text(
     (short, fitted)
 }
 
+/// Adds a picture or card of `slots` lines. When the block would cross a
+/// page boundary, blank lines fill the rest of the page first, so the picture
+/// or card always draws whole.
+fn push_block(lines: &mut Vec<PageLine>, slots: usize, first: PageLine) {
+    let used = lines.len() % LINES_PER_PAGE;
+    if used > 0 && used + slots > LINES_PER_PAGE {
+        for _ in used..LINES_PER_PAGE {
+            lines.push(PageLine::plain("", false));
+        }
+    }
+    lines.push(first);
+    for _ in 1..slots {
+        lines.push(PageLine::plain("", false));
+    }
+}
+
+/// True when the decode thread is working on `name`.
+fn picture_loading(pending: &Option<(String, mpsc::Receiver<Decoded>)>, name: &str) -> bool {
+    pending.as_ref().is_some_and(|(queued, _)| queued == name)
+}
+
+/// Makes the picture of `name` available when the game carries it: imports
+/// the converted texture from the game's art folder, or starts the PNG
+/// decode thread for a picture inside the archive. The caller draws the
+/// cached image, or a placeholder while the thread runs.
+unsafe fn ensure_picture(
+    name: &str,
+    story: Option<&Story>,
+    picture_cache: &mut images::Cache,
+    pending: &mut Option<(String, mpsc::Receiver<Decoded>)>,
+) {
+    if !picture_cache.tried(name) {
+        if let Some(path) = story.and_then(|story| story.art_path(name)) {
+            if let Some(image) = images::load_t3x_art(&path) {
+                picture_cache.insert(name, Some(image));
+            }
+        }
+    }
+    if picture_cache.peek(name).is_none()
+        && !picture_cache.tried(name)
+        && !picture_loading(pending, name)
+    {
+        if let Some(bytes) = story.and_then(|story| story.images.get(name)).cloned() {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(unsafe { images::decode_rgba(&bytes) });
+            });
+            *pending = Some((name.to_owned(), receiver));
+        }
+    }
+}
+
+/// Draws the inline scene figure over its lines: the picture fitted in the
+/// page column, or a washed placeholder with the alt text while it loads or
+/// when it does not load.
+unsafe fn draw_inline_figure(
+    rig: &Rig,
+    image: Option<&images::Image>,
+    alt: Option<&str>,
+    loading: bool,
+    y: f32,
+) {
+    if let Some(image) = image {
+        let w = image.subtex.width as f32;
+        let h = image.subtex.height as f32;
+        let scale = (PROSE_MAX_W / w).min(FIGURE_H / h).min(1.0);
+        let x = TEXT_X + (PROSE_MAX_W - w * scale) / 2.0;
+        let top = y + (FIGURE_H - h * scale) / 2.0;
+        draw_image_at(
+            C2D_Image {
+                tex: image.tex,
+                subtex: &image.subtex,
+            },
+            x,
+            top,
+            0.55,
+            scale,
+            scale,
+        );
+        return;
+    }
+    rect_solid(TEXT_X, y, 0.5, PROSE_MAX_W, FIGURE_H, WASH);
+    let caption = if loading {
+        String::from("Loading picture…")
+    } else if let Some(alt) = alt {
+        format!("[ {alt} ]")
+    } else {
+        String::from("No picture")
+    };
+    let (caption, scale) = fit_text(
+        rig,
+        Face::Body,
+        &caption,
+        SCALE,
+        SCALE_HINT,
+        PROSE_MAX_W - 16.0,
+    );
+    let text = rig.parse(&caption, Face::Body);
+    let draw_scale = rig.draw_scale(Face::Body, scale);
+    C2D_DrawText(
+        &text,
+        C2D_WITH_COLOR | C2D_ALIGN_CENTER,
+        120.0,
+        y + (FIGURE_H - LINE_H * scale / SCALE) / 2.0,
+        0.6,
+        draw_scale,
+        draw_scale,
+        INK,
+    );
+}
+
+/// Draws the dialog portrait column beside the prose: the portrait fitted in
+/// its box, or a washed box while the decode runs.
+unsafe fn draw_portrait(image: Option<&images::Image>, right: bool, loading: bool, y: f32) {
+    let x = if right {
+        TEXT_X + PROSE_MAX_W - PORTRAIT_W
+    } else {
+        TEXT_X
+    };
+    if let Some(image) = image {
+        let w = image.subtex.width as f32;
+        let h = image.subtex.height as f32;
+        let scale = (PORTRAIT_W / w).min(PORTRAIT_H / h).min(1.0);
+        let left = x + (PORTRAIT_W - w * scale) / 2.0;
+        let top = y + (PORTRAIT_H - h * scale) / 2.0;
+        draw_image_at(
+            C2D_Image {
+                tex: image.tex,
+                subtex: &image.subtex,
+            },
+            left,
+            top,
+            0.55,
+            scale,
+            scale,
+        );
+    } else if loading {
+        rect_solid(x, y, 0.5, PORTRAIT_W, PORTRAIT_H, WASH);
+    }
+}
+
+/// Draws the fight card over its lines: the player on the left and the enemy
+/// on the right, each with a washed name when close to defeat, a life bar,
+/// and the hit points and attack line; the swords mark separates them.
+unsafe fn draw_fight_card(
+    rig: &Rig,
+    marks: &mut dice::Faces,
+    combat: &oink_ui::content::CombatScene,
+    y: f32,
+) {
+    rect_solid(TEXT_X, y, 0.55, PROSE_MAX_W, 1.0, RULE);
+    rect_solid(TEXT_X, y + FIGHT_H - 1.0, 0.55, PROSE_MAX_W, 1.0, RULE);
+    if let Some(face) = marks.get("swords") {
+        let image = face.image;
+        let w = (*image.subtex).width as f32;
+        let h = (*image.subtex).height as f32;
+        draw_image_at(
+            image,
+            120.0 - w / 2.0,
+            y + (FIGHT_H - h) / 2.0,
+            0.6,
+            1.0,
+            1.0,
+        );
+    }
+    for (fighter, right) in [(&combat.player, false), (&combat.enemy, true)] {
+        let col_x = if right {
+            TEXT_RIGHT - FIGHT_COL_W
+        } else {
+            TEXT_X
+        };
+        let low = fighter.hp_max > 0 && fighter.hp * 4 <= fighter.hp_max;
+        let (name, name_scale) = fit_text(
+            rig,
+            Face::Body,
+            &fighter.name,
+            SCALE,
+            SCALE_HINT,
+            FIGHT_COL_W,
+        );
+        let name_w = rig.width(Face::Body, &name, name_scale);
+        let name_x = if right { TEXT_RIGHT - name_w } else { col_x };
+        if low {
+            rect_solid(
+                name_x - 2.0,
+                y + 7.0,
+                0.55,
+                name_w + 4.0,
+                LINE_H - 1.0,
+                WASH,
+            );
+        }
+        let parsed = rig.parse(&name, Face::Body);
+        let draw_scale = rig.draw_scale(Face::Body, name_scale);
+        for offset in [0.0, 0.6] {
+            C2D_DrawText(
+                &parsed,
+                C2D_WITH_COLOR,
+                name_x + offset,
+                y + 7.0,
+                0.6,
+                draw_scale,
+                draw_scale,
+                INK,
+            );
+        }
+        // The life bar: a dark outline, then the HP fraction from the left
+        // for the player and from the right for the enemy.
+        let bar_y = y + 26.0;
+        rect_solid(col_x, bar_y, 0.55, FIGHT_COL_W, 8.0, INK);
+        rect_solid(
+            col_x + 1.0,
+            bar_y + 1.0,
+            0.56,
+            FIGHT_COL_W - 2.0,
+            6.0,
+            PAPER,
+        );
+        let fraction = if fighter.hp_max > 0 {
+            (fighter.hp as f32 / fighter.hp_max as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let fill_w = (FIGHT_COL_W - 4.0).max(0.0) * fraction;
+        if fill_w > 0.0 {
+            let fill_x = if right {
+                col_x + FIGHT_COL_W - 2.0 - fill_w
+            } else {
+                col_x + 2.0
+            };
+            rect_solid(fill_x, bar_y + 2.0, 0.57, fill_w, 4.0, INK);
+        }
+        let stats = format!("{} / {} · {}", fighter.hp, fighter.hp_max, fighter.attack);
+        let (stats, stats_scale) = fit_text(rig, Face::Hint, &stats, SCALE_HINT, 0.3, FIGHT_COL_W);
+        let stats_w = rig.width(Face::Hint, &stats, stats_scale);
+        let stats_x = if right { TEXT_RIGHT - stats_w } else { TEXT_X };
+        let stats_text = rig.parse(&stats, Face::Hint);
+        let stats_draw = rig.draw_scale(Face::Hint, stats_scale);
+        C2D_DrawText(
+            &stats_text,
+            C2D_WITH_COLOR,
+            stats_x,
+            y + 39.0,
+            0.6,
+            stats_draw,
+            stats_draw,
+            MUTED_INK,
+        );
+    }
+}
+
 fn main() {
     let apt = Apt::new().unwrap();
     let mut hid = Hid::new().unwrap();
@@ -993,9 +1301,66 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     current_lines.clone_from(cached);
                 } else {
                     if let Some(story) = story.as_ref() {
+                        if let Some((name, alt)) = story.inline_picture() {
+                            push_block(
+                                &mut current_lines,
+                                FIGURE_SLOTS,
+                                PageLine::block(PageBlock::Figure {
+                                    name: name.to_owned(),
+                                    alt: alt.map(str::to_owned),
+                                }),
+                            );
+                        }
+                        let portrait = story.dialog_portrait();
+                        let mut floated = false;
                         for (i, block) in story.blocks.iter().enumerate() {
                             if i > 0 {
                                 current_lines.push(PageLine::plain("", false));
+                            }
+                            if block.mark == Some(Mark::Swords) && story.combat().is_some() {
+                                push_block(
+                                    &mut current_lines,
+                                    FIGHT_SLOTS,
+                                    PageLine::block(PageBlock::Fight),
+                                );
+                                continue;
+                            }
+                            if block.prose && !floated {
+                                if let Some((name, right)) = portrait {
+                                    floated = true;
+                                    let start = current_lines.len();
+                                    let wrapped =
+                                        wrap_pieces_with(&rig, &block.pieces, SCALE, |line| {
+                                            if line < PORTRAIT_LINES {
+                                                PROSE_NARROW_W
+                                            } else {
+                                                PROSE_MAX_W
+                                            }
+                                        });
+                                    for (n, spans) in wrapped.into_iter().enumerate() {
+                                        let beside = n < PORTRAIT_LINES;
+                                        let indent = if beside && !right {
+                                            PROSE_INDENT_RIGHT
+                                        } else {
+                                            0.0
+                                        };
+                                        current_lines.push(PageLine {
+                                            spans,
+                                            heading: false,
+                                            mark: None,
+                                            indent,
+                                            block: (n == 0).then(|| PageBlock::Portrait {
+                                                name: name.to_owned(),
+                                                right,
+                                            }),
+                                        });
+                                    }
+                                    let produced = current_lines.len() - start;
+                                    for _ in produced..PORTRAIT_LINES {
+                                        current_lines.push(PageLine::plain("", false));
+                                    }
+                                    continue;
+                                }
                             }
                             let indent = if block.mark.is_some() { MARK_W } else { 0.0 };
                             let wrapped =
@@ -1006,6 +1371,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                     heading: false,
                                     mark: block.mark.filter(|_| n == 0),
                                     indent,
+                                    block: None,
                                 });
                             }
                         }
@@ -2106,16 +2472,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             };
             let mut drawn = false;
             if let Some(name) = &name {
-                if !picture_cache.tried(name) {
-                    // The converted texture of the game, at its own root:
-                    // the romfs for the built-in game, the game folder on
-                    // the card otherwise.
-                    if let Some(path) = story.as_ref().and_then(|story| story.art_path(name)) {
-                        if let Some(image) = images::load_t3x_art(&path) {
-                            picture_cache.insert(name, Some(image));
-                        }
-                    }
-                }
+                // The converted texture of the game, at its own root: the
+                // romfs for the built-in game, the game folder on the card
+                // otherwise.
+                ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
                 if let Some(image) = picture_cache.peek(name) {
                     let w = image.subtex.width as f32;
                     let h = image.subtex.height as f32;
@@ -2152,28 +2512,13 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         }
                     }
                     drawn = true;
-                } else {
-                    let queued = pending.as_ref().is_some_and(|(q, _)| q == name);
-                    if !queued && !picture_cache.tried(name) {
-                        if let Some(bytes) = story
-                            .as_ref()
-                            .and_then(|story| story.images.get(name))
-                            .cloned()
-                        {
-                            let (sender, receiver) = mpsc::channel();
-                            std::thread::spawn(move || {
-                                let _ = sender.send(unsafe { images::decode_rgba(&bytes) });
-                            });
-                            pending = Some((name.clone(), receiver));
-                        }
-                    }
                 }
             }
             if !drawn {
                 rect_solid(TEXT_X, PROSE_TOP, 0.5, PROSE_MAX_W, 344.0, WASH);
-                let loading = pending
-                    .as_ref()
-                    .is_some_and(|(queued, _)| name.as_deref() == Some(queued.as_str()));
+                let loading = name
+                    .as_deref()
+                    .is_some_and(|name| picture_loading(&pending, name));
                 let caption = rig.parse(
                     if loading {
                         "Loading picture…"
@@ -2203,6 +2548,27 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 .enumerate()
             {
                 let y = PROSE_TOP + LINE_H * i as f32;
+                if let Some(block) = &line.block {
+                    match block {
+                        PageBlock::Fight => {
+                            if let Some(combat) = story.as_ref().and_then(Story::combat) {
+                                draw_fight_card(&rig, &mut marks, combat, y);
+                            }
+                        }
+                        PageBlock::Figure { name, alt } => {
+                            ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
+                            let image = picture_cache.peek(name);
+                            let loading = picture_loading(&pending, name);
+                            draw_inline_figure(&rig, image, alt.as_deref(), loading, y);
+                        }
+                        PageBlock::Portrait { name, right } => {
+                            ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
+                            let image = picture_cache.peek(name);
+                            let loading = picture_loading(&pending, name);
+                            draw_portrait(image, *right, loading, y);
+                        }
+                    }
+                }
                 if let Some(mark) = line.mark.and_then(|mark| marks.get(mark.stem())) {
                     draw_image_at(mark.image, TEXT_X, y + 1.0, 0.6, 1.0, 1.0);
                 }

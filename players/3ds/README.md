@@ -26,7 +26,10 @@ cache.
   carries the running title on the left and the top bar values on the right,
   over a thin rule; the foot line carries the bottom bar values and the page
   number. A paper texture and the shade of the spine near the hinge sit
-  behind both pages.
+  behind both pages. A dialog scene shows the speaker's portrait beside the
+  first lines of the prose, on the side the scene names, and applies the mood
+  style to the prose. An image scene shows its picture above the prose, or
+  its alt text in place of a picture that does not load.
 - The touch page shows the story choices as a numbered book list, with
   underlines on the choices and a wash on the pressed row. Before the last
   reading page of a scene the list is empty. A scene with a picture adds one
@@ -38,8 +41,10 @@ cache.
   arrows turn the page of the reading page whenever it shows text, and turn
   the library list while the library is shown. The tabs switch the view at a
   tap, like the shoulder buttons.
-- A fight has its own page, with both fighters and their damage, then the
-  lines of the last round. The touch page shows the action menu, and a
+- A fight opens with a card on the reading page: both fighters in two columns,
+  each with a life bar, hit points, and attack, a washed name for a fighter
+  close to defeat, and the swords mark between them. The lines of the last
+  round follow in muted grey. The touch page shows the action menu, and a
   failed action writes its reason under the prose.
   Use item and Special open their list, one row per consumable or spell,
   with Back to the menu. The last screen of a fight offers Continue, which
