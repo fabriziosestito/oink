@@ -20,11 +20,13 @@ cache.
   SELECT returns to the library at any point, and SELECT inside the
   library goes back to the open game.
 - The reading page shows the prose with its emphasis, the check records, the
-  state notices, and every description, including those in the panels. A
-  header band carries the running title on the left and the top bar values
-  on the right, over a thin rule; the foot line carries the bottom bar values
-  and the page number. A paper texture and the shade of the spine near the
-  hinge sit behind both pages.
+  state notices, and every description, including those in the panels. The
+  text uses bitmap versions of Literata, the desktop Oink serif, and falls
+  back to the console system font when the fonts are missing. A header band
+  carries the running title on the left and the top bar values on the right,
+  over a thin rule; the foot line carries the bottom bar values and the page
+  number. A paper texture and the shade of the spine near the hinge sit
+  behind both pages.
 - The touch page shows the story choices as a numbered book list, with
   underlines on the choices and a wash on the pressed row. Before the last
   reading page of a scene the list is empty. A scene with a picture adds one
@@ -91,7 +93,7 @@ clang with libclang for the ctru-sys bindings.
 2. Install ImageMagick for the picture scripts.
 3. Set `DEVKITPRO` and `DEVKITARM`, and put the devkitPro tools and the
    devkitARM linker on your `PATH`. The build calls `arm-none-eabi-gcc`,
-   `tex3ds`, `smdhtool`, and `3dsxtool` by name:
+   `tex3ds`, `mkbcfnt`, `smdhtool`, and `3dsxtool` by name:
 
    ```sh
    export DEVKITPRO=/opt/devkitpro
@@ -129,6 +131,7 @@ photos convert to textures with tex3ds, which ships with devkitPro:
 ```sh
 make 3ds-dice             # players/assets/dice -> romfs textures
 make 3ds-marks            # players/assets/marks -> romfs textures
+make 3ds-fonts            # players/tauri/ui/fonts -> romfs bitmap fonts
 ```
 
 The demo art converts the same way, so the console imports the scene and
@@ -205,6 +208,7 @@ sh players/3ds/scripts/art.sh path/to/bundle <card>/3ds/oink/my-story/art
 - `make 3ds-dice` converts the dice photos to textures
 - `make 3ds-marks` converts the line marks to textures
 - `make 3ds-paper` converts the paper photo to the page background texture
+- `make 3ds-fonts` converts the shared Oink serif to bitmap fonts
 
 ## Limits
 

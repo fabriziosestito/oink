@@ -147,6 +147,10 @@ extern "C" {
         c3: u32,
     ) -> bool;
 
+    // citro2d font.h
+    pub fn C2D_FontLoad(filename: *const c_char) -> C2D_Font;
+    pub fn C2D_FontFree(font: C2D_Font);
+
     // citro2d text.h
     pub fn C2D_TextBufNew(max_glyphs: usize) -> C2D_TextBuf;
     pub fn C2D_TextBufClear(buf: C2D_TextBuf);

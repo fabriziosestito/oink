@@ -47,8 +47,8 @@ container, so the build output belongs to you.
    export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH
    ```
 
-   The build calls `arm-none-eabi-gcc`, `tex3ds`, `smdhtool`, and `3dsxtool`
-   from `PATH`.
+   The build calls `arm-none-eabi-gcc`, `tex3ds`, `mkbcfnt`, `smdhtool`, and
+   `3dsxtool` from `PATH`.
 
 4. Install Rust nightly and cargo-3ds:
 
@@ -195,6 +195,7 @@ builds reuse them. If you change one, convert it again before you build:
 | Logo | `make 3ds-logo` |
 | Dice photos | `make 3ds-dice` |
 | Marks in front of check, fight, and notice lines | `make 3ds-marks` |
+| Text fonts | `make 3ds-fonts` |
 
 ## Know the limits
 
