@@ -244,3 +244,29 @@ pub unsafe fn draw_image_at(
     };
     C2D_DrawImage(img, &params, std::ptr::null())
 }
+
+/// Draws a scaled image rotated around its centre, like `draw_image_at`, for
+/// the tumbling dice of the roll card.
+///
+/// # Safety
+/// Must run inside a prepared frame and scene, with a live texture and
+/// subtexture.
+pub unsafe fn draw_image_rotated(
+    img: C2D_Image,
+    x: f32,
+    y: f32,
+    depth: f32,
+    scale_x: f32,
+    scale_y: f32,
+    angle: f32,
+) -> bool {
+    let width = scale_x * (*img.subtex).width as f32;
+    let height = scale_y * (*img.subtex).height as f32;
+    let params = C2D_DrawParams {
+        pos: [x, y, width, height],
+        center: [width / 2.0, height / 2.0],
+        depth,
+        angle,
+    };
+    C2D_DrawImage(img, &params, std::ptr::null())
+}

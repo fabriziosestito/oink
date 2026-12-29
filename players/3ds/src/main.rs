@@ -137,6 +137,22 @@ const PROSE_INDENT_RIGHT: f32 = PORTRAIT_W + PORTRAIT_GAP;
 const FIGHT_SLOTS: usize = 4;
 const FIGHT_H: f32 = FIGHT_SLOTS as f32 * LINE_H;
 const FIGHT_COL_W: f32 = 92.0;
+/// The item thumbnail column of the inventory list: three lines tall, with
+/// the item text wrapped beside it.
+const THUMB_SLOTS: usize = 3;
+const THUMB_W: f32 = 40.0;
+const THUMB_GAP: f32 = 8.0;
+const THUMB_H: f32 = THUMB_SLOTS as f32 * LINE_H;
+const THUMB_TEXT_W: f32 = PROSE_MAX_W - THUMB_W - THUMB_GAP;
+const THUMB_INDENT: f32 = THUMB_W + THUMB_GAP;
+/// The map view: a centred ribbon above a framed map plate, with the legend
+/// on the touch page.
+const MAP_RIBBON_H: f32 = 24.0;
+const MAP_RIBBON_SCALE: f32 = 0.62;
+const MAP_FRAME_PAD: f32 = 9.0;
+/// The dice card motion: each die tumbles in with a short stagger.
+const DICE_ANIM_MS: u64 = 800;
+const DICE_STAGGER_MS: u64 = 90;
 
 // The touch page: the choices as a book list, then a bottom bar with the
 // page arrows and the view tabs. A row wraps its label to more lines,
@@ -217,6 +233,7 @@ enum Action {
     SaveSlot(usize),
     LoadSlot(usize),
     LoadAutosave,
+    ToggleAnimation,
 }
 
 impl Action {
@@ -478,6 +495,8 @@ enum PageBlock {
     /// The dialog portrait beside the first line of the prose, on the side
     /// the scene names.
     Portrait { name: String, right: bool },
+    /// The item thumbnail beside the first lines of an inventory entry.
+    Thumb { name: String },
 }
 
 /// One line of the reading page. The first line of a check, fight, or
@@ -503,6 +522,22 @@ impl PageLine {
                 look: Look::default(),
                 x: 0.0,
             });
+        }
+        Self {
+            spans,
+            heading,
+            mark: None,
+            indent: 0.0,
+            block: None,
+        }
+    }
+
+    /// A line with one look, for hints and empty values.
+    fn styled(text: impl Into<String>, look: Look, heading: bool) -> Self {
+        let text = text.into();
+        let mut spans = Vec::new();
+        if !text.is_empty() {
+            spans.push(Span { text, look, x: 0.0 });
         }
         Self {
             spans,
@@ -980,6 +1015,120 @@ unsafe fn draw_portrait(image: Option<&images::Image>, right: bool, loading: boo
     }
 }
 
+/// Draws the item thumbnail of the inventory list in its column, or a washed
+/// box while the decode runs.
+unsafe fn draw_thumb(image: Option<&images::Image>, loading: bool, y: f32) {
+    if let Some(image) = image {
+        let w = image.subtex.width as f32;
+        let h = image.subtex.height as f32;
+        let scale = (THUMB_W / w).min(THUMB_H / h).min(1.0);
+        let x = TEXT_X + (THUMB_W - w * scale) / 2.0;
+        let top = y + (THUMB_H - h * scale) / 2.0;
+        draw_image_at(
+            C2D_Image {
+                tex: image.tex,
+                subtex: &image.subtex,
+            },
+            x,
+            top,
+            0.55,
+            scale,
+            scale,
+        );
+    } else if loading {
+        rect_solid(TEXT_X, y, 0.5, THUMB_W, THUMB_H, WASH);
+    }
+}
+
+/// The paper card and double rule of the Saves dialog on the reading page.
+/// The lines start at PROSE_TOP; the card leaves one line of room above and
+/// below them.
+unsafe fn draw_dialog_frame(lines_on_page: usize) {
+    if lines_on_page == 0 {
+        return;
+    }
+    let x = TEXT_X - 6.0;
+    let y = PROSE_TOP - 3.0;
+    let w = PROSE_MAX_W + 12.0;
+    let h = (lines_on_page as f32 * LINE_H + 8.0).min(FOOT_Y - y - 6.0);
+    rect_solid(x, y, 0.5, w, h, PAPER);
+    // The dark outline, then the faint inner rule, like the desktop dialog.
+    for (left, top, width, height) in [
+        (x, y, w, 1.2),
+        (x, y + h - 1.2, w, 1.2),
+        (x, y, 1.2, h),
+        (x + w - 1.2, y, 1.2, h),
+    ] {
+        rect_solid(left, top, 0.52, width, height, INK);
+    }
+    let (ix, iy, iw, ih) = (x + 4.0, y + 4.0, w - 8.0, h - 8.0);
+    for (left, top, width, height) in [
+        (ix, iy, iw, 1.0),
+        (ix, iy + ih - 1.0, iw, 1.0),
+        (ix, iy, 1.0, ih),
+        (ix + iw - 1.0, iy, 1.0, ih),
+    ] {
+        rect_solid(left, top, 0.53, width, height, RULE);
+    }
+}
+
+/// The map ribbon: the map label centred above the framed plate, in the
+/// serif face at a larger scale like the desktop theme's ribbon.
+unsafe fn draw_map_ribbon(rig: &Rig, label: &str, y: f32) {
+    let (text, scale) = fit_text(
+        rig,
+        Face::Body,
+        label,
+        MAP_RIBBON_SCALE,
+        SCALE_HINT,
+        PROSE_MAX_W - 16.0,
+    );
+    let w = rig.width(Face::Body, &text, scale);
+    let parsed = rig.parse(&text, Face::Body);
+    let draw_scale = rig.draw_scale(Face::Body, scale);
+    C2D_DrawText(
+        &parsed,
+        C2D_WITH_COLOR,
+        120.0 - w / 2.0,
+        y + (MAP_RIBBON_H - 30.0 * scale) / 2.0,
+        0.6,
+        draw_scale,
+        draw_scale,
+        INK,
+    );
+}
+
+/// The double rule and corner bosses around the map plate, after the
+/// desktop theme's book frame.
+unsafe fn draw_map_frame(x: f32, y: f32, w: f32, h: f32) {
+    for (left, top, width, height) in [
+        (x, y, w, 1.2),
+        (x, y + h - 1.2, w, 1.2),
+        (x, y, 1.2, h),
+        (x + w - 1.2, y, 1.2, h),
+    ] {
+        rect_solid(left, top, 0.52, width, height, INK);
+    }
+    let (ix, iy, iw, ih) = (x + 4.0, y + 4.0, w - 8.0, h - 8.0);
+    for (left, top, width, height) in [
+        (ix, iy, iw, 1.0),
+        (ix, iy + ih - 1.0, iw, 1.0),
+        (ix, iy, 1.0, ih),
+        (ix + iw - 1.0, iy, 1.0, ih),
+    ] {
+        rect_solid(left, top, 0.53, width, height, RULE);
+    }
+    for (cx, cy) in [
+        (x + 5.0, y + 5.0),
+        (x + w - 5.0, y + 5.0),
+        (x + 5.0, y + h - 5.0),
+        (x + w - 5.0, y + h - 5.0),
+    ] {
+        circle_solid(cx, cy, 0.54, 3.0, INK);
+        circle_solid(cx, cy, 0.55, 1.2, PAPER);
+    }
+}
+
 /// Draws the fight card over its lines: the player on the left and the enemy
 /// on the right, each with a washed name when close to defeat, a life bar,
 /// and the hit points and attack line; the swords mark separates them.
@@ -1234,6 +1383,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut scene_lines: Option<Vec<PageLine>> = None;
     // The last save or load failure, shown in the saves panel.
     let mut saves_error: Option<String> = None;
+    // The settings of the Saves dialog and the dice card motion they drive.
+    let mut dice_motion = saves::Settings::load().dice_animation;
+    let mut dice_start: u64 = 0;
+    let mut dice_was_shown = false;
+    let mut dice_was_animating = false;
     let mut current_lines: Vec<PageLine> = Vec::new();
     let mut was_touching = false;
     // The frames since the last touch sample, and the cooldown that
@@ -1388,54 +1542,88 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     }
                     scene_lines = Some(current_lines.clone());
                 }
-            } else if let Some(story) = story.as_ref() {
-                let panel: Vec<(String, bool)> = match view {
-                    VIEW_SHEET => story
-                        .sheet_lines()
-                        .into_iter()
-                        .map(|line| (line.text, line.heading))
-                        .collect(),
-                    VIEW_MAP => story
-                        .map_lines()
-                        .into_iter()
-                        .map(|line| (line.text, line.heading))
-                        .collect(),
-                    VIEW_LOG => story
-                        .log_lines()
-                        .into_iter()
-                        .map(|line| (line.text, line.heading))
-                        .collect(),
-                    // The saves panel: what each slot and the autosave hold,
-                    // and the last save or load error, so a failure on the
-                    // card never hides behind a silent row.
-                    VIEW_SAVES => {
-                        let mut lines = Vec::new();
-                        if let Some(error) = saves_error.as_ref() {
-                            lines.push((format!("Error: {error}"), true));
-                            lines.push((String::new(), false));
-                        }
-                        if let Some(current) = current.as_ref() {
-                            for slot in 0..saves::SLOTS {
-                                let label =
-                                    saves::slot_info(&saves::slot_path(&current.save_key, slot))
-                                        .unwrap_or_else(|| String::from("empty"));
-                                lines.push((format!("Slot {}: {}", slot + 1, label), true));
-                            }
-                            let auto = saves::slot_info(&saves::autosave_path(&current.save_key))
-                                .unwrap_or_else(|| String::from("empty"));
-                            lines.push((String::new(), false));
-                            lines.push((format!("Autosave: {auto}"), true));
-                        } else {
-                            lines.push((String::from("No game is open."), false));
-                        }
-                        lines
+            } else if view == VIEW_SAVES {
+                // The Saves dialog: bookmarks, then the settings, inside the
+                // frame the render draws around these lines.
+                current_lines.push(PageLine::plain("", false));
+                current_lines.push(PageLine::plain("Bookmarks", true));
+                if let Some(error) = saves_error.as_ref() {
+                    for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
+                        current_lines.push(PageLine::plain(line, false));
                     }
-                    _ => match &selected_item {
-                        // The item page: name, description, weight, tags,
-                        // and count, from the rulebook and the character.
+                    current_lines.push(PageLine::plain("", false));
+                }
+                if let Some(current) = current.as_ref() {
+                    for slot in 0..saves::SLOTS {
+                        let label = saves::slot_info(&saves::slot_path(&current.save_key, slot));
+                        match label {
+                            Some(label) => {
+                                let text = format!("Slot {}  {label}", slot + 1);
+                                let (text, _) = fit_text(
+                                    &rig,
+                                    Face::Body,
+                                    &text,
+                                    SCALE,
+                                    SCALE_HINT,
+                                    PROSE_MAX_W,
+                                );
+                                current_lines.push(PageLine::plain(text, false));
+                            }
+                            None => {
+                                let text = format!("Slot {}  empty", slot + 1);
+                                current_lines.push(PageLine::styled(text, story::HINT, false));
+                            }
+                        }
+                    }
+                    current_lines.push(PageLine::plain("", false));
+                    let auto = saves::slot_info(&saves::autosave_path(&current.save_key))
+                        .unwrap_or_else(|| String::from("empty"));
+                    let (auto, _) = fit_text(
+                        &rig,
+                        Face::Body,
+                        &format!("Autosave: {auto}"),
+                        SCALE,
+                        SCALE_HINT,
+                        PROSE_MAX_W,
+                    );
+                    current_lines.push(PageLine::plain(auto, false));
+                } else {
+                    current_lines.push(PageLine::plain("No game is open.", false));
+                }
+                current_lines.push(PageLine::plain("", false));
+                for line in wrap(
+                    &rig,
+                    "oink also saves by itself after every choice.",
+                    SCALE,
+                    PROSE_MAX_W,
+                ) {
+                    current_lines.push(PageLine::styled(line, story::HINT, false));
+                }
+                current_lines.push(PageLine::plain("", false));
+                current_lines.push(PageLine::plain("Settings", true));
+                let motion = format!("Dice animation: {}", if dice_motion { "On" } else { "Off" });
+                current_lines.push(PageLine::plain(motion, false));
+                current_lines.push(PageLine::plain("", false));
+            } else if let Some(story) = story.as_ref() {
+                if view == VIEW_INVENTORY {
+                    match &selected_item {
+                        // The item page: its picture when the game carries
+                        // one, then the name, description, weight, tags, and
+                        // count from the rulebook and the character.
                         Some(id) => {
                             let mut lines: Vec<(String, bool)> = Vec::new();
                             if let Some(detail) = story.item_detail(id) {
+                                if let Some(image) = detail.image.as_ref() {
+                                    push_block(
+                                        &mut current_lines,
+                                        FIGURE_SLOTS,
+                                        PageLine::block(PageBlock::Figure {
+                                            name: image.clone(),
+                                            alt: Some(detail.name.clone()),
+                                        }),
+                                    );
+                                    current_lines.push(PageLine::plain("", false));
+                                }
                                 lines.push((detail.name.clone(), true));
                                 lines.push((String::new(), false));
                                 if let Some(text) = &detail.description {
@@ -1453,18 +1641,110 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                     lines.push((format!("Count: x{}", detail.count), false));
                                 }
                             }
-                            lines
+                            for (text, heading) in lines {
+                                for wrapped in wrap(&rig, &text, SCALE, PROSE_MAX_W) {
+                                    current_lines.push(PageLine::plain(wrapped, heading));
+                                }
+                            }
                         }
-                        None => story
-                            .inventory_lines()
+                        // The inventory list: each entry keeps its
+                        // thumbnail on the left, with the text wrapped
+                        // beside it, like the desktop item rows.
+                        None => {
+                            let entries = story.inventory_entries();
+                            if entries.is_empty() {
+                                for line in story.inventory_lines() {
+                                    for wrapped in wrap(&rig, &line.text, SCALE, PROSE_MAX_W) {
+                                        current_lines.push(PageLine::plain(wrapped, line.heading));
+                                    }
+                                }
+                            } else {
+                                for (index, entry) in entries.iter().enumerate() {
+                                    if index > 0 {
+                                        current_lines.push(PageLine::plain("", false));
+                                    }
+                                    let mut label = entry.name.clone();
+                                    if entry.count > 1 {
+                                        label.push_str(&format!(" x{}", entry.count));
+                                    }
+                                    if entry.weight > 0 {
+                                        label.push_str(&format!(" ({})", entry.weight));
+                                    }
+                                    let piece = Piece {
+                                        text: label,
+                                        look: Look::default(),
+                                    };
+                                    if let Some(name) = entry.image.as_ref() {
+                                        let used = current_lines.len() % LINES_PER_PAGE;
+                                        if used > 0 && used + THUMB_SLOTS > LINES_PER_PAGE {
+                                            for _ in used..LINES_PER_PAGE {
+                                                current_lines.push(PageLine::plain("", false));
+                                            }
+                                        }
+                                        let start = current_lines.len();
+                                        let wrapped =
+                                            wrap_pieces_with(&rig, &[piece], SCALE, |line| {
+                                                if line < THUMB_SLOTS {
+                                                    THUMB_TEXT_W
+                                                } else {
+                                                    PROSE_MAX_W
+                                                }
+                                            });
+                                        for (n, spans) in wrapped.into_iter().enumerate() {
+                                            let beside = n < THUMB_SLOTS;
+                                            current_lines.push(PageLine {
+                                                spans,
+                                                heading: false,
+                                                mark: None,
+                                                indent: if beside { THUMB_INDENT } else { 0.0 },
+                                                block: (n == 0).then(|| PageBlock::Thumb {
+                                                    name: name.clone(),
+                                                }),
+                                            });
+                                        }
+                                        let produced = current_lines.len() - start;
+                                        for _ in produced..THUMB_SLOTS {
+                                            current_lines.push(PageLine::plain("", false));
+                                        }
+                                    } else {
+                                        for spans in wrap_pieces(&rig, &[piece], SCALE, PROSE_MAX_W)
+                                        {
+                                            current_lines.push(PageLine {
+                                                spans,
+                                                heading: false,
+                                                mark: None,
+                                                indent: 0.0,
+                                                block: None,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let panel: Vec<(String, bool)> = match view {
+                        VIEW_SHEET => story
+                            .sheet_lines()
                             .into_iter()
                             .map(|line| (line.text, line.heading))
                             .collect(),
-                    },
-                };
-                for (text, heading) in panel {
-                    for wrapped in wrap(&rig, &text, SCALE, PROSE_MAX_W) {
-                        current_lines.push(PageLine::plain(wrapped, heading));
+                        VIEW_MAP => story
+                            .map_lines()
+                            .into_iter()
+                            .map(|line| (line.text, line.heading))
+                            .collect(),
+                        VIEW_LOG => story
+                            .log_lines()
+                            .into_iter()
+                            .map(|line| (line.text, line.heading))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    for (text, heading) in panel {
+                        for wrapped in wrap(&rig, &text, SCALE, PROSE_MAX_W) {
+                            current_lines.push(PageLine::plain(wrapped, heading));
+                        }
                     }
                 }
             }
@@ -1593,6 +1873,30 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
             dirty = true;
         }
+
+        // The dice card motion: while the overlay shows and animation is on,
+        // the loop redraws every vblank until the dice settle, then once more
+        // for the settled card. The motion starts when the overlay appears,
+        // after the action handling below.
+        let dice_present = view == VIEW_SCENE
+            && story
+                .as_ref()
+                .is_some_and(|story| story.dice_check().is_some());
+        let dice_animating = if dice_present && dice_motion {
+            let count = story
+                .as_ref()
+                .and_then(|story| story.dice_check())
+                .and_then(|check| check.dice.as_ref())
+                .map_or(0, |roll| roll.dice.len());
+            let anim_ms = DICE_ANIM_MS + count.saturating_sub(1) as u64 * DICE_STAGGER_MS;
+            osGetTime().saturating_sub(dice_start) < anim_ms
+        } else {
+            false
+        };
+        if dice_animating || dice_was_animating {
+            dirty = true;
+        }
+        dice_was_animating = dice_animating;
 
         // One iteration per state change: the loop idles at the vblank
         // until something happens, like on e-ink, and the rows below (with
@@ -1765,6 +2069,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                 }
                             }
                         }
+                        rows.push((
+                            format!("Dice animation: {}", if dice_motion { "On" } else { "Off" }),
+                            Action::ToggleAnimation,
+                        ));
                     }
                     // The library: the titles of this touch page and a way
                     // back to the open game. The strip arrows turn the pages.
@@ -2120,7 +2428,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
             Some(Action::NextDice) => {
                 if let Some(story) = story.as_mut() {
-                    story.next_dice();
+                    if story.next_dice() {
+                        // A following check replays the card motion.
+                        dice_start = osGetTime();
+                    }
                 }
                 dirty = true;
             }
@@ -2231,6 +2542,15 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     apply_restore!(outcome);
                 }
             }
+            Some(Action::ToggleAnimation) => {
+                dice_motion = !dice_motion;
+                let settings = saves::Settings {
+                    dice_animation: dice_motion,
+                };
+                saves_error = settings.write().err();
+                dirty = true;
+                relayout!();
+            }
             Some(Action::CloseMenu) => {
                 view = VIEW_SCENE;
                 scene_image = false;
@@ -2274,14 +2594,21 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             None => {}
         }
 
+        // The action may have opened a game, loaded a save, or resolved a
+        // check, so the dice overlay follows the scene shown now: a check
+        // that appears starts its motion before the render below.
+        let dice_present = view == VIEW_SCENE
+            && story
+                .as_ref()
+                .is_some_and(|story| story.dice_check().is_some());
+        if dice_present && !dice_was_shown {
+            dice_start = osGetTime();
+        }
+        dice_was_shown = dice_present;
+
         // An action changed the state: rebuild the rows the render shows.
-        // The action may have opened a game or loaded a save, so the dice
-        // overlay follows the scene shown now, not the one before it.
         if dirty {
-            dice_shown = view == VIEW_SCENE
-                && story
-                    .as_ref()
-                    .is_some_and(|story| story.dice_check().is_some());
+            dice_shown = dice_present;
             rows = build_rows!();
             strip_items = build_strip!();
             dirty = false;
@@ -2316,8 +2643,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 .map(|check| story.ability_name(&check.ability))
         }) {
             check
-        } else if let Some(map) = &map_view {
-            format!("Map: {}", map.label)
+        } else if map_view.is_some() {
+            story
+                .as_ref()
+                .map_or_else(|| String::from("Map"), |story| story.title.clone())
         } else if view != VIEW_SCENE {
             VIEW_TITLES[view].to_owned()
         } else {
@@ -2381,71 +2710,108 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             if let Some(roll) = roll {
                 let grid = dice::Grid::new(roll.dice.len());
                 let tile = grid.tile;
+                let count = roll.dice.len();
+                let anim_ms = DICE_ANIM_MS + count.saturating_sub(1) as u64 * DICE_STAGGER_MS;
+                let elapsed = osGetTime().saturating_sub(dice_start);
+                let settled = !dice_motion || elapsed >= anim_ms;
                 for (index, face) in roll.dice.iter().enumerate() {
                     let (x, top) = grid.position(index);
                     if let Some(stem) = dice::face_stem(roll.kind, roll.die, index, *face) {
                         if let Some(face_image) = dice_faces.get(&stem) {
-                            let w = (*face_image.image.subtex).width as f32;
-                            let h = (*face_image.image.subtex).height as f32;
-                            let scale = (tile / w).min(tile / h);
-                            let y = top + (tile - h * scale) / 2.0;
-                            draw_image_at(face_image.image, x, y, 0.6, scale, scale);
+                            let image = face_image.image;
+                            let w = (*image.subtex).width as f32;
+                            let h = (*image.subtex).height as f32;
+                            // Each die tumbles in from the upper left, with a
+                            // short stagger, then settles in its tile.
+                            let t = if dice_motion {
+                                (elapsed.saturating_sub(index as u64 * DICE_STAGGER_MS) as f32
+                                    / DICE_ANIM_MS as f32)
+                                    .clamp(0.0, 1.0)
+                            } else {
+                                1.0
+                            };
+                            let eased = 1.0 - (1.0 - t).powi(3);
+                            let motion = 1.0 - eased;
+                            let scale = (tile / w).min(tile / h) * (1.0 + 0.5 * motion);
+                            let angle = -4.2 * motion;
+                            let draw_w = w * scale;
+                            let draw_h = h * scale;
+                            let centre_x = x + tile / 2.0 - 46.0 * motion;
+                            let centre_y = top + tile / 2.0 - 34.0 * motion;
+                            draw_image_rotated(
+                                image,
+                                centre_x - draw_w / 2.0,
+                                centre_y - draw_h / 2.0,
+                                0.6,
+                                scale,
+                                scale,
+                                angle,
+                            );
                         }
                     }
                 }
-                // The faces and the total, with a dropped die named so.
-                let faces: Vec<String> = roll
-                    .dice
-                    .iter()
-                    .zip(roll.kept.iter())
-                    .map(|(face, kept)| {
-                        if *kept {
-                            face.to_string()
-                        } else {
-                            format!("{face} dropped")
-                        }
-                    })
-                    .collect();
-                let parts = [faces.join(" + "), format!("total {}", roll.total)];
-                let w = values_width(&rig, Face::Body, &parts, SCALE);
-                draw_values(
-                    &rig,
-                    Face::Body,
-                    &parts,
-                    120.0 - w / 2.0,
-                    222.0,
-                    SCALE,
-                    BODY,
-                );
+                if settled {
+                    // The faces and the total, with a dropped die named so.
+                    let faces: Vec<String> = roll
+                        .dice
+                        .iter()
+                        .zip(roll.kept.iter())
+                        .map(|(face, kept)| {
+                            if *kept {
+                                face.to_string()
+                            } else {
+                                format!("{face} dropped")
+                            }
+                        })
+                        .collect();
+                    let parts = [faces.join(" + "), format!("total {}", roll.total)];
+                    let w = values_width(&rig, Face::Body, &parts, SCALE);
+                    draw_values(
+                        &rig,
+                        Face::Body,
+                        &parts,
+                        120.0 - w / 2.0,
+                        222.0,
+                        SCALE,
+                        BODY,
+                    );
+                }
             }
-            if let Some(check) = check {
-                // The score against the target, then the outcome washed, as
-                // the check lines of the page show it.
-                let lead = Span {
-                    text: format!("{} against {}:", check.score, check.target),
-                    look: Look::default(),
-                    x: 0.0,
-                };
-                let outcome = Span {
-                    text: oink_ui::reader::outcome_word(&check.outcome),
-                    look: story::outcome_look(&check.outcome),
-                    x: 0.0,
-                };
-                let lead_w =
-                    rig.width(Face::Body, &lead.text, SCALE) + rig.space_width(Face::Body, SCALE);
-                let outcome_w = rig.width(look_face(outcome.look), &outcome.text, SCALE);
-                let x = 120.0 - (lead_w + outcome_w) / 2.0;
-                let y = 246.0;
-                rect_solid(
-                    x + lead_w - 2.0,
-                    y,
-                    0.55,
-                    outcome_w + 4.0,
-                    LINE_H - 1.0,
-                    WASH,
-                );
-                draw_span(&rig, &lead, x, y, BODY);
-                draw_span(&rig, &outcome, x + lead_w, y, INK);
+            if !dice_motion
+                || osGetTime().saturating_sub(dice_start)
+                    >= DICE_ANIM_MS
+                        + roll.map_or(0, |roll| roll.dice.len().saturating_sub(1) as u64)
+                            * DICE_STAGGER_MS
+            {
+                if let Some(check) = check {
+                    // The score against the target, then the outcome washed,
+                    // as the check lines of the page show it.
+                    let lead = Span {
+                        text: format!("{} against {}:", check.score, check.target),
+                        look: Look::default(),
+                        x: 0.0,
+                    };
+                    let outcome = Span {
+                        text: oink_ui::reader::outcome_word(&check.outcome),
+                        look: story::outcome_look(&check.outcome),
+                        x: 0.0,
+                    };
+                    let lead_w = rig.width(Face::Body, &lead.text, SCALE)
+                        + rig.space_width(Face::Body, SCALE);
+                    let outcome_w = rig.width(look_face(outcome.look), &outcome.text, SCALE);
+                    let x = 120.0 - (lead_w + outcome_w) / 2.0;
+                    let y = 246.0;
+                    rect_solid(
+                        x + lead_w - 2.0,
+                        y,
+                        0.55,
+                        outcome_w + 4.0,
+                        LINE_H - 1.0,
+                        WASH,
+                    );
+                    draw_span(&rig, &lead, x, y, BODY);
+                    draw_span(&rig, &outcome, x + lead_w, y, INK);
+                }
             }
         } else if (view == VIEW_SCENE && scene_image)
             || (view == VIEW_INVENTORY && item_image)
@@ -2479,18 +2845,30 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 if let Some(image) = picture_cache.peek(name) {
                     let w = image.subtex.width as f32;
                     let h = image.subtex.height as f32;
+                    if let Some(map) = &map_view {
+                        // The map ribbon sits under the header, then the
+                        // framed plate fills the room above the foot line.
+                        draw_map_ribbon(&rig, &map.label, PROSE_TOP);
+                    }
                     // The picture sits under the header, in the prose area:
                     // it starts at PROSE_TOP and keeps the bottom margin, so
-                    // it never covers the header or the foot.
-                    // A map fills the page from the top. Its legend is on the
-                    // touch screen, beside it in the book hold.
-                    let room = 344.0;
-                    let scale = (PROSE_MAX_W / w).min(room / h).min(1.0);
-                    let x = (240.0 - w * scale) / 2.0;
-                    let y = if map_view.is_some() {
-                        PROSE_TOP
+                    // it never covers the header or the foot. The map plate
+                    // leaves room for its ribbon and the frame around it.
+                    let (x, y, scale) = if map_view.is_some() {
+                        let top = PROSE_TOP + MAP_RIBBON_H;
+                        let room = FOOT_Y - 8.0 - top;
+                        let inner_w = PROSE_MAX_W - 2.0 * MAP_FRAME_PAD;
+                        let inner_h = room - 2.0 * MAP_FRAME_PAD;
+                        let scale = (inner_w / w).min(inner_h / h).min(1.0);
+                        let x = TEXT_X + (PROSE_MAX_W - w * scale) / 2.0;
+                        let y = top + MAP_FRAME_PAD + (inner_h - h * scale) / 2.0;
+                        (x, y, scale)
                     } else {
-                        PROSE_TOP + (room - h * scale) / 2.0
+                        let room = 344.0;
+                        let scale = (PROSE_MAX_W / w).min(room / h).min(1.0);
+                        let x = (240.0 - w * scale) / 2.0;
+                        let y = PROSE_TOP + (room - h * scale) / 2.0;
+                        (x, y, scale)
                     };
                     draw_image_at(
                         C2D_Image {
@@ -2504,8 +2882,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         scale,
                     );
                     if let Some(map) = &map_view {
-                        let marks =
-                            oink_ui::map::markers(w * scale, h * scale, MIN_MARK_RADIUS, map);
+                        let (pw, ph) = (w * scale, h * scale);
+                        draw_map_frame(
+                            x - MAP_FRAME_PAD,
+                            y - MAP_FRAME_PAD,
+                            pw + 2.0 * MAP_FRAME_PAD,
+                            ph + 2.0 * MAP_FRAME_PAD,
+                        );
+                        let marks = oink_ui::map::markers(pw, ph, MIN_MARK_RADIUS, map);
                         for (index, marker) in marks.iter().enumerate() {
                             let (cx, cy) = marker.centre;
                             draw_marker(marker, x + cx, y + cy, index);
@@ -2541,6 +2925,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
         } else {
             let first = page * LINES_PER_PAGE;
+            let lines_on_page = current_lines
+                .iter()
+                .skip(first)
+                .take(LINES_PER_PAGE)
+                .count();
+            if view == VIEW_SAVES {
+                draw_dialog_frame(lines_on_page);
+            }
             for (i, line) in current_lines
                 .iter()
                 .skip(first)
@@ -2566,6 +2958,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             let image = picture_cache.peek(name);
                             let loading = picture_loading(&pending, name);
                             draw_portrait(image, *right, loading, y);
+                        }
+                        PageBlock::Thumb { name } => {
+                            ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
+                            let image = picture_cache.peek(name);
+                            let loading = picture_loading(&pending, name);
+                            draw_thumb(image, loading, y);
                         }
                     }
                 }

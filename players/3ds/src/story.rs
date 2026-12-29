@@ -420,6 +420,17 @@ const MUTED: Look = Look {
     washed: false,
 };
 
+/// The faint italic of hints and empty values, like the desktop theme's
+/// `.hint` and `.none`.
+pub const HINT: Look = Look {
+    emphasis: Emphasis {
+        bold: false,
+        italic: true,
+    },
+    muted: true,
+    washed: false,
+};
+
 /// One run of text with one look.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
@@ -744,17 +755,40 @@ impl Story {
 
     /// The carried items, in display order (by name), as ids.
     pub fn item_ids(&self) -> Vec<String> {
-        let mut items: Vec<(String, String)> = self
+        self.inventory_entries()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect()
+    }
+
+    /// The carried items, in display order (by name), with the fields the
+    /// inventory list shows and the picture when the game carries one.
+    pub fn inventory_entries(&self) -> Vec<InventoryEntry> {
+        let mut items: Vec<(String, String, InventoryEntry)> = self
             .engine
             .character()
             .item_stacks()
-            .filter_map(|(id, _count)| {
+            .filter_map(|(id, count)| {
                 let definition = self.rulebook.items.get(id)?;
-                Some((definition.name.clone(), id.to_string()))
+                let image = definition
+                    .image
+                    .clone()
+                    .filter(|name| self.has_picture(name));
+                Some((
+                    definition.name.clone(),
+                    id.to_string(),
+                    InventoryEntry {
+                        id: id.to_string(),
+                        name: definition.name.clone(),
+                        count,
+                        weight: definition.weight,
+                        image,
+                    },
+                ))
             })
             .collect();
-        items.sort();
-        items.into_iter().map(|(_, id)| id).collect()
+        items.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+        items.into_iter().map(|(_, _, entry)| entry).collect()
     }
 
     /// What the item page shows about one carried item.
@@ -799,6 +833,17 @@ impl Story {
 struct StoryState {
     engine: String,
     active_map: Option<String>,
+}
+
+/// One carried item in the inventory list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryEntry {
+    pub id: String,
+    pub name: String,
+    pub count: u32,
+    pub weight: u32,
+    /// The item picture, when the rulebook names one the game carries.
+    pub image: Option<String>,
 }
 
 /// What the item page shows about one carried item.
