@@ -149,7 +149,10 @@ and attack, then the lines of the last round in muted grey. A dialog scene
 puts the speaker's name above the prose and applies the mood style; **Show
 picture** opens the speaker's portrait full page. An image scene keeps the
 prose and offers **Show picture** on the touch screen; the picture opens full
-page, or the alt text shows in brackets when the picture does not load.
+page. If the game does not include the picture, the alt text shows in brackets
+above the prose.
+
+![A fight on a 3DS, with both fighters, their life bars, hit points, and attack on the reading page, and the action menu on the touch page](../assets/player-3ds-fight.png)
 
 ![A scene on a 3DS, with two inventory notices marked and washed, and the bottom bar values at the foot of the page](../assets/player-3ds-notices.png)
 
@@ -165,6 +168,9 @@ its label and legend as text on the top screen.
 - In the Inventory, each entry shows its description and weight, with a small
   picture beside it when the game has one. Tap an item to see its details;
   **Show picture** opens its picture full page and **Back to details** returns.
+
+![The Inventory on a 3DS, with item thumbnails, names, descriptions, and weights on the reading page, and item rows on the touch page](../assets/player-3ds-inventory.png)
+
 - If a scene has a picture, tap **Show picture** to see it full page and **Back
   to text** to return.
 - Some scenes show the dice after a roll, with the name of the check, each die
@@ -187,6 +193,8 @@ at the top of the dialog.
 
 **Settings** holds **Dice animation**, which turns the dice card motion on or
 off. The choice is kept in `<card>/3ds/oink/settings.json`.
+
+![The Saves dialog on a 3DS, with long slot and autosave labels cut with an ellipsis inside the frame, and the save rows on the touch page](../assets/player-3ds-saves.png)
 
 Each game has its own saves, in `<card>/3ds/oink/saves/<game>/`.
 
@@ -213,6 +221,7 @@ builds reuse them. If you change one, convert it again before you build:
 | Dice photos | `make 3ds-dice` |
 | Marks in front of check, fight, and notice lines | `make 3ds-marks` |
 | Text fonts | `make 3ds-fonts` |
+| Page paper | `make 3ds-paper` |
 
 ## Know the limits
 
