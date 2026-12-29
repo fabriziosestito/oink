@@ -59,6 +59,12 @@ key and flag.
   bribe the enemy. A story event can interrupt the fight.
 - Three save slots for each game.
 
+oink has no audio player and no built-in music. This is on purpose: we want you
+to choose the soundtrack for your adventure. Dungeon synth fits well, and we
+recommend the [Heimat der Katastrophe](https://heimatderkatastrophe.bandcamp.com/music)
+label. We personally recommend
+[HDK 60 - Lone Wolf EP 1: Flight from the Dark](https://heimatderkatastrophe.bandcamp.com/album/hdk-60-lone-wolf-ep-1-flight-from-the-dark).
+
 ## Write a game
 
 A game is a directory with three files. This one has a single check.
