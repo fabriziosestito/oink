@@ -195,7 +195,7 @@ tauri-package:
 # Portable Linux builds. ARCH is x86_64 or aarch64 and defaults to the host
 # architecture. Building the other architecture uses emulation and is slow.
 # Docker (or DOCKER=podman) is needed for the AppImage and its tests.
-#   make tauri-appimage [ARCH=...]        build target/linux/ARCH/oink-0.1.0-ARCH.AppImage
+#   make tauri-appimage [ARCH=...]        build target/linux/ARCH/oink-VERSION-ARCH.AppImage
 #                                        (bundles glibc, WebKitGTK, GTK, Mesa, and all libraries)
 #   make tauri-appimage-test [DISPLAY_SERVER=auto|wayland|x11|both]
 #                                        test the AppImage in clean distro containers
@@ -205,7 +205,8 @@ HOST_ARCH := $(shell uname -m | sed -e 's/arm64/aarch64/' -e 's/amd64/x86_64/')
 ARCH ?= $(HOST_ARCH)
 DOCKER ?= docker
 DISPLAY_SERVER ?= auto
-TAURI_APPIMAGE := target/linux/$(ARCH)/oink-0.1.0-$(ARCH).AppImage
+OINK_VERSION := $(shell players/tauri/scripts/version.sh)
+TAURI_APPIMAGE := target/linux/$(ARCH)/oink-$(OINK_VERSION)-$(ARCH).AppImage
 CLI_STATIC := target/linux/$(ARCH)/oink-$(ARCH)-musl
 
 tauri-appimage:

@@ -6,6 +6,8 @@ set -eu
 ARCH_IN="${1:?usage: build-appimage.sh <x86_64|aarch64> [docker]}"
 DOCKER_BIN="${2:-docker}"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)"
+SCRIPTS="$ROOT/players/tauri/scripts"
+VERSION="$("$SCRIPTS/version.sh")"
 
 case "$ARCH_IN" in
     x86_64|amd64) ARCH=x86_64 ;;
@@ -62,23 +64,23 @@ fi
     exit 1
 }
 
+# Build the image every time. Docker reuses unchanged layers, so this is
+# cheap on repeat runs and always applies Containerfile or pin changes.
 IMAGE_TAG="oink-tauri-appimage:${ARCH}-${BASE_SHORT}"
-if [ "${FORCE_BUILD_IMAGE:-0}" = "1" ] || ! "$DOCKER_BIN" image inspect "$IMAGE_TAG" >/dev/null 2>&1; then
-    echo "==> building $IMAGE_TAG ($PLATFORM)"
-    "$DOCKER_BIN" build --platform "$PLATFORM" \
-        -t "$IMAGE_TAG" \
-        --build-arg "BASE_IMAGE=$BASE_IMAGE" \
-        --build-arg "TAURI_CLI_URL=$TAURI_CLI_URL" \
-        --build-arg "TAURI_CLI_SHA256=$TAURI_CLI_SHA256" \
-        --build-arg "QUICK_SHARUN_URL=$QUICK_SHARUN_URL" \
-        --build-arg "QUICK_SHARUN_SHA256=$QUICK_SHARUN_SHA256" \
-        --build-arg "URUNTIME_URL=$URUNTIME_URL" \
-        --build-arg "URUNTIME_SHA256=$URUNTIME_SHA256" \
-        --build-arg "ANYLINUX_C_URL=$ANYLINUX_C_URL" \
-        --build-arg "ANYLINUX_C_SHA256=$ANYLINUX_C_SHA256" \
-        -f "$ROOT/players/tauri/scripts/Containerfile.appimage" \
-        "$ROOT/players/tauri/scripts"
-fi
+echo "==> building $IMAGE_TAG ($PLATFORM)"
+"$DOCKER_BIN" build --platform "$PLATFORM" \
+    -t "$IMAGE_TAG" \
+    --build-arg "BASE_IMAGE=$BASE_IMAGE" \
+    --build-arg "TAURI_CLI_URL=$TAURI_CLI_URL" \
+    --build-arg "TAURI_CLI_SHA256=$TAURI_CLI_SHA256" \
+    --build-arg "QUICK_SHARUN_URL=$QUICK_SHARUN_URL" \
+    --build-arg "QUICK_SHARUN_SHA256=$QUICK_SHARUN_SHA256" \
+    --build-arg "URUNTIME_URL=$URUNTIME_URL" \
+    --build-arg "URUNTIME_SHA256=$URUNTIME_SHA256" \
+    --build-arg "ANYLINUX_C_URL=$ANYLINUX_C_URL" \
+    --build-arg "ANYLINUX_C_SHA256=$ANYLINUX_C_SHA256" \
+    -f "$ROOT/players/tauri/scripts/Containerfile.appimage" \
+    "$ROOT/players/tauri/scripts"
 
 OUT_DIR="$ROOT/target/linux/$ARCH"
 mkdir -p "$OUT_DIR"
@@ -112,6 +114,6 @@ echo "==> building the $ARCH AppImage in $IMAGE_TAG"
     "$IMAGE_TAG" \
     sh /work/players/tauri/scripts/build-appimage-container.sh "$ARCH"
 
-APPIMAGE="$OUT_DIR/oink-0.1.0-${ARCH}.AppImage"
+APPIMAGE="$OUT_DIR/oink-${VERSION}-${ARCH}.AppImage"
 test -f "$APPIMAGE" || { echo "error: expected AppImage not found: $APPIMAGE" >&2; exit 1; }
 echo "$APPIMAGE"

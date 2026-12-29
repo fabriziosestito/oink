@@ -9,7 +9,9 @@ MODE="${1:?usage: test-host-session.sh <wayland|x11> <arch> <out-dir>}"
 ARCH="${2:?usage: test-host-session.sh <wayland|x11> <arch> <out-dir>}"
 OUT="${3:?usage: test-host-session.sh <wayland|x11> <arch> <out-dir>}"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)"
-APPIMAGE="$ROOT/target/linux/$ARCH/oink-0.1.0-$ARCH.AppImage"
+SCRIPTS="$ROOT/players/tauri/scripts"
+VERSION="$("$SCRIPTS/version.sh")"
+APPIMAGE="$ROOT/target/linux/$ARCH/oink-${VERSION}-$ARCH.AppImage"
 test -x "$APPIMAGE" || { echo "missing $APPIMAGE" >&2; exit 1; }
 mkdir -p "$OUT"
 

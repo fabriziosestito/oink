@@ -13,8 +13,7 @@ esac
 REPO="${REPO:-/work}"
 OUT="${OUT:?OUT must name the output directory inside the container}"
 BUILD="${BUILD:-/tmp/oink-appimage-build}"
-VERSION="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO/players/tauri/tauri.conf.json" | head -n 1)"
-test -n "$VERSION" || { echo "cannot read version from tauri.conf.json" >&2; exit 1; }
+VERSION="$("$REPO/players/tauri/scripts/version.sh")"
 
 APPDIR="$BUILD/oink.AppDir"
 rm -rf "$BUILD"

@@ -9,6 +9,7 @@ DISPLAY_SERVER="${2:-auto}"
 DOCKER_BIN="${3:-docker}"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)"
 SCRIPTS="$ROOT/players/tauri/scripts"
+VERSION="$("$SCRIPTS/version.sh")"
 
 case "$ARCH_IN" in
     x86_64|amd64) ARCH=x86_64; PLATFORM=linux/amd64 ;;
@@ -30,7 +31,7 @@ if [ "$ARCH" != "$HOST_ARCH" ]; then
     echo "warning: testing $ARCH on $HOST_ARCH uses emulation and is slow" >&2
 fi
 
-APPIMAGE="$ROOT/target/linux/$ARCH/oink-0.1.0-$ARCH.AppImage"
+APPIMAGE="$ROOT/target/linux/$ARCH/oink-${VERSION}-$ARCH.AppImage"
 test -x "$APPIMAGE" || {
     echo "error: missing $APPIMAGE; run make tauri-appimage ARCH=$ARCH" >&2
     exit 1
@@ -49,7 +50,9 @@ case "$(uname -s)" in
         if [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = "wayland" ]; then
             REAL_WAYLAND=1
         fi
-        if [ -n "${DISPLAY:-}" ]; then
+        # On a Wayland desktop, DISPLAY often points at XWayland. That is not
+        # a real X11 session, so reserve the host X11 test for X11 sessions.
+        if [ -n "${DISPLAY:-}" ] && [ "$REAL_WAYLAND" -ne 1 ]; then
             REAL_X11=1
         fi
         ;;
@@ -116,15 +119,14 @@ sed 's/^title:.*/title: "The High Pass Two"/' "$ROOT/examples/high-pass/config.y
 FIXTURE1="$FIXTURE_DIR/test-game.oink"
 FIXTURE2="$FIXTURE_DIR/test-game-two.oink"
 
-# Build the tools image once per arch.
+# Build the tools image every time. Docker reuses unchanged layers and this
+# guarantees that Containerfile.tests changes are applied.
 TOOLS_IMAGE="oink-appimage-tools:${ARCH}-v1"
 BASE_TOOLS="docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c"
-if [ "${FORCE_BUILD_TOOLS:-0}" = "1" ] || ! "$DOCKER_BIN" image inspect "$TOOLS_IMAGE" >/dev/null 2>&1; then
-    echo "==> building $TOOLS_IMAGE ($PLATFORM)"
-    "$DOCKER_BIN" build --platform "$PLATFORM" -t "$TOOLS_IMAGE" \
-        --build-arg "BASE_IMAGE=$BASE_TOOLS" \
-        -f "$SCRIPTS/Containerfile.tests" "$SCRIPTS"
-fi
+echo "==> building $TOOLS_IMAGE ($PLATFORM)"
+"$DOCKER_BIN" build --platform "$PLATFORM" -t "$TOOLS_IMAGE" \
+    --build-arg "BASE_IMAGE=$BASE_TOOLS" \
+    -f "$SCRIPTS/Containerfile.tests" "$SCRIPTS"
 
 # Pinned distro images. Arch Linux has no official arm64 Docker image, so it
 # is skipped on aarch64 as allowed by the test rules.
@@ -349,6 +351,8 @@ if [ "$(uname -s)" = Linux ]; then
                 else
                     echo "PASS host-x11" >> "$SUMMARY"
                 fi
+            elif [ "$REAL_WAYLAND" = 1 ]; then
+                echo "SKIP host-x11: Wayland session detected; an X11 host test would use XWayland" >> "$SUMMARY"
             else
                 echo "SKIP host-x11: no real X11 display in this environment" >> "$SUMMARY"
             fi

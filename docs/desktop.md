@@ -46,7 +46,7 @@ You need Docker for this. From the root of the checkout, run:
 make tauri-appimage
 ```
 
-This writes `target/linux/<arch>/oink-0.1.0-<arch>.AppImage`. The architecture
+This writes `target/linux/<arch>/oink-<version>-<arch>.AppImage`. The architecture
 is `x86_64` or `aarch64` and defaults to the host architecture. You can choose
 the other architecture with `ARCH=...`, for example:
 
@@ -54,9 +54,10 @@ the other architecture with `ARCH=...`, for example:
 make tauri-appimage ARCH=aarch64
 ```
 
-Building the other architecture uses emulation and is slow. This also works on
-macOS with Docker Desktop, including Apple Silicon. The build runs in a pinned
-Arch Linux container, so the host needs no WebKitGTK or GTK packages.
+Building the other architecture uses emulation and is slow. On macOS, use
+Docker Desktop. Apple Silicon builds the `aarch64` image natively and the
+`x86_64` image through emulation. The build runs in a pinned Arch Linux
+container, so the host needs no WebKitGTK or GTK packages.
 
 The AppImage carries all the libraries it needs, including glibc and its
 `ld-linux` loader, WebKitGTK and its helper processes, GTK with its Wayland and
@@ -73,7 +74,7 @@ of the player.
 On a system without FUSE, unpack and run the image with:
 
 ```sh
-./oink-0.1.0-x86_64.AppImage --appimage-extract-and-run
+./oink-<version>-x86_64.AppImage --appimage-extract-and-run
 ```
 
 The AppImage uses the host's proprietary NVIDIA driver when one is installed.
@@ -85,7 +86,7 @@ WebKitGTK shows a blank window or crashes with the DMA-BUF renderer. As a
 workaround, start the AppImage with:
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./oink-0.1.0-x86_64.AppImage
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./oink-<version>-x86_64.AppImage
 ```
 
 The player does not set this variable by default.

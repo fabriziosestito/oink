@@ -91,11 +91,11 @@ For a portable Linux build, the desktop player has an AppImage target and a
 static terminal binary target. `make cli-static` needs Rust. The AppImage
 targets and the tests need Docker. `ARCH` is `x86_64` or `aarch64` and defaults
 to the host architecture. Building or testing the other architecture uses
-emulation and is slow. On macOS, the Docker targets work with Docker Desktop,
-including Apple Silicon.
+emulation and is slow. On macOS, use Docker Desktop. Apple Silicon selects
+`aarch64` natively and builds `x86_64` through emulation.
 
 ```sh
-make tauri-appimage                 # build target/linux/ARCH/oink-0.1.0-ARCH.AppImage
+make tauri-appimage                 # build target/linux/ARCH/oink-VERSION-ARCH.AppImage
 make tauri-appimage-test            # test the AppImage in clean containers
 make tauri-appimage-test DISPLAY_SERVER=auto|wayland|x11|both
 make cli-static                     # build the static musl oink binary
