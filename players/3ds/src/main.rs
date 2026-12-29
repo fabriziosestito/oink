@@ -91,13 +91,17 @@ const RULE: u32 = color32(0xC9, 0xC4, 0xBA, 0xFF);
 /// row or tab.
 const WASH: u32 = color32(0xE9, 0xE5, 0xDE, 0xFF);
 
-// The page metrics, in framebuffer (book) coordinates. The system font at
-// scale 0.5 draws 15 px lines. The header is a thin band with the title and
-// the top bar values, and the foot carries the bottom bar values and the
-// page number, so the prose area holds 23 lines.
+// The page metrics, in framebuffer (book) coordinates. The 15 pt serif
+// bitmap font draws 15 px lines at scale 0.5, like the system font. The
+// header is a thin band with the title and the top bar values, and the foot
+// carries the bottom bar values and the page number, so the prose area holds
+// 23 lines.
 const SCALE: f32 = 0.5;
 const SCALE_TITLE: f32 = 0.5;
 const SCALE_HINT: f32 = 0.4;
+/// The 12 pt bitmap face has a 24 px line at scale 1 where the logical
+/// metrics count 30 px, so it draws at 1.25 times the logical hint scale.
+const HINT_FACTOR: f32 = SCALE / SCALE_HINT;
 const LINE_H: f32 = 15.0;
 /// The height of the header band: the running title and the top bar values
 /// sit inside it, with a thin rule at its foot.
@@ -247,11 +251,46 @@ enum CombatMenu {
     Spells,
 }
 
+/// One face of the player's typography.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Face {
+    Body,
+    Italic,
+    Hint,
+}
+
+impl Face {
+    fn index(self) -> usize {
+        match self {
+            Self::Body => 0,
+            Self::Italic => 1,
+            Self::Hint => 2,
+        }
+    }
+}
+
+/// The face of one run: emphasis picks the true italic; bold stays on the
+/// body face and draws twice.
+fn look_face(look: Look) -> Face {
+    if look.emphasis.italic {
+        Face::Italic
+    } else {
+        Face::Body
+    }
+}
+
 /// The text helpers: one buffer for the drawn text, one scratch buffer for
-/// the width measures, and the widths seen so far, keyed by string.
+/// the width measures, the bitmap fonts loaded from the romfs, and the
+/// widths seen so far, keyed by face and string.
 struct Rig {
     buf: C2D_TextBuf,
     measure: C2D_TextBuf,
+    /// The 15 pt body and italic faces and the 12 pt hint face. All null when
+    /// any romfs font is missing: the player then keeps the console system
+    /// font, with a lean for italics, instead of mixing metrics.
+    body: C2D_Font,
+    italic: C2D_Font,
+    hint: C2D_Font,
     /// The width of every measured string, at scale 1. citro2d measures a
     /// string with one glyph-parse walk, the console CPU is slow, and
     /// prose repeats words heavily, so each unique string parses once per
@@ -260,46 +299,106 @@ struct Rig {
     /// citro2d multiplies the walk's result by the scale at the end
     /// (`C2D_TextGetDimensions`), so the cached value times the scale is
     /// the same number it returns.
-    widths: RefCell<BTreeMap<String, f32>>,
-    /// The advance of one space at scale 1, measured once. Negative until
-    /// the first wrap.
-    space: Cell<f32>,
+    widths: RefCell<BTreeMap<Face, BTreeMap<String, f32>>>,
+    /// The advance of one space at scale 1, per face, measured once.
+    /// Negative until the first wrap.
+    spaces: [Cell<f32>; 3],
 }
 
 impl Rig {
+    unsafe fn load_font(path: &str) -> C2D_Font {
+        let c = CString::new(path).unwrap();
+        C2D_FontLoad(c.as_ptr())
+    }
+
     unsafe fn new() -> Self {
+        let body = Self::load_font("romfs:/fonts/literata-15.bcfnt");
+        let italic = Self::load_font("romfs:/fonts/literata-15-italic.bcfnt");
+        let hint = Self::load_font("romfs:/fonts/literata-12.bcfnt");
+        let (body, italic, hint) = if body.is_null() || italic.is_null() || hint.is_null() {
+            for font in [body, italic, hint] {
+                if !font.is_null() {
+                    C2D_FontFree(font);
+                }
+            }
+            (
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        } else {
+            (body, italic, hint)
+        };
         Self {
             buf: C2D_TextBufNew(16384),
             measure: C2D_TextBufNew(512),
+            body,
+            italic,
+            hint,
             widths: RefCell::new(BTreeMap::new()),
-            space: Cell::new(-1.0),
+            spaces: std::array::from_fn(|_| Cell::new(-1.0)),
         }
     }
 
-    unsafe fn parse(&self, s: &str) -> C2D_Text {
+    fn font(&self, face: Face) -> C2D_Font {
+        match face {
+            Face::Body => self.body,
+            Face::Italic => self.italic,
+            Face::Hint => self.hint,
+        }
+    }
+
+    fn has_italic(&self) -> bool {
+        !self.italic.is_null()
+    }
+
+    /// The citro2d scale for a face given the logical page scale. The 12 pt
+    /// hint face draws at `HINT_FACTOR` times the logical hint scale, so its
+    /// 24 px line becomes the same 12 px line the system font drew.
+    fn draw_scale(&self, face: Face, scale: f32) -> f32 {
+        if face == Face::Hint && !self.hint.is_null() {
+            scale * HINT_FACTOR
+        } else {
+            scale
+        }
+    }
+
+    unsafe fn parse(&self, s: &str, face: Face) -> C2D_Text {
         let c = CString::new(s).unwrap();
         let mut text: C2D_Text = std::mem::zeroed();
-        C2D_TextFontParse(&mut text, std::ptr::null_mut(), self.buf, c.as_ptr());
+        C2D_TextFontParse(&mut text, self.font(face), self.buf, c.as_ptr());
         C2D_TextOptimize(&text);
         text
     }
 
-    /// The width of one text at a scale, through the cache.
-    unsafe fn width(&self, s: &str, scale: f32) -> f32 {
-        if let Some(width) = self.widths.borrow().get(s) {
-            return width * scale;
-        }
-        let width = self.measure(s);
-        self.widths.borrow_mut().insert(s.to_owned(), width);
-        width * scale
+    /// The width of one text at a logical scale, through the cache.
+    unsafe fn width(&self, face: Face, s: &str, scale: f32) -> f32 {
+        let cached = self
+            .widths
+            .borrow()
+            .get(&face)
+            .and_then(|map| map.get(s).copied());
+        let width = match cached {
+            Some(width) => width,
+            None => {
+                let width = self.measure(s, face);
+                self.widths
+                    .borrow_mut()
+                    .entry(face)
+                    .or_default()
+                    .insert(s.to_owned(), width);
+                width
+            }
+        };
+        width * self.draw_scale(face, scale)
     }
 
     /// The width of one text at scale 1, straight from citro2d.
-    unsafe fn measure(&self, s: &str) -> f32 {
+    unsafe fn measure(&self, s: &str, face: Face) -> f32 {
         C2D_TextBufClear(self.measure);
         let c = CString::new(s).unwrap();
         let mut text: C2D_Text = std::mem::zeroed();
-        C2D_TextFontParse(&mut text, std::ptr::null_mut(), self.measure, c.as_ptr());
+        C2D_TextFontParse(&mut text, self.font(face), self.measure, c.as_ptr());
         let mut width = 0.0;
         C2D_TextGetDimensions(&text, 1.0, 1.0, &mut width, std::ptr::null_mut());
         width
@@ -307,18 +406,36 @@ impl Rig {
 
     /// The advance of one space at scale 1. citro2d's parse drops leading
     /// whitespace glyphs, so a lone space measures zero. The probe
-    /// measures "n n" against two "n" instead, once per session.
-    unsafe fn space_advance(&self) -> f32 {
-        if self.space.get() < 0.0 {
-            let n = self.measure("n");
-            let both = self.measure("n n");
-            self.space.set((both - 2.0 * n).max(0.0));
+    /// measures "n n" against two "n" instead, once per face and session.
+    unsafe fn space_advance(&self, face: Face) -> f32 {
+        let space = &self.spaces[face.index()];
+        if space.get() < 0.0 {
+            let n = self.measure("n", face);
+            let both = self.measure("n n", face);
+            space.set((both - 2.0 * n).max(0.0));
         }
-        self.space.get()
+        space.get()
+    }
+
+    /// The width of one space at a logical scale.
+    unsafe fn space_width(&self, face: Face, scale: f32) -> f32 {
+        self.space_advance(face) * self.draw_scale(face, scale)
     }
 
     unsafe fn clear(&self) {
         C2D_TextBufClear(self.buf);
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        unsafe {
+            for font in [self.body, self.italic, self.hint] {
+                if !font.is_null() {
+                    C2D_FontFree(font);
+                }
+            }
+        }
     }
 }
 
@@ -369,7 +486,7 @@ impl PageLine {
 /// newlines stay, and a single word wider than the page goes on its own
 /// line whole. A word can hold more than one look, as in `**bo**ld`.
 unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Vec<Vec<Span>> {
-    let space = rig.space_advance() * scale;
+    let space = rig.space_width(Face::Body, scale);
     let mut lines = Vec::new();
     let mut line: Vec<Span> = Vec::new();
     let mut line_w = 0.0f32;
@@ -387,7 +504,10 @@ unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Ve
             continue;
         }
         if !word.is_empty() {
-            let word_w: f32 = word.iter().map(|(text, _)| rig.width(text, scale)).sum();
+            let word_w: f32 = word
+                .iter()
+                .map(|(text, look)| rig.width(look_face(*look), text, scale))
+                .sum();
             if !line.is_empty() && line_w + space + word_w > max_w {
                 lines.push(std::mem::take(&mut line));
                 line_w = 0.0;
@@ -397,7 +517,7 @@ unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Ve
             }
             for (index, (text, look)) in word.drain(..).enumerate() {
                 let x = line_w;
-                line_w += rig.width(&text, scale);
+                line_w += rig.width(look_face(look), &text, scale);
                 match line.last_mut() {
                     Some(span) if span.look == look => {
                         if index == 0 {
@@ -429,17 +549,21 @@ unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
         .collect()
 }
 
-/// Draws one span with its top-left corner at x, y. The system font has one
-/// face, so bold draws twice with a small offset, and italic leans the text.
+/// Draws one span with its top-left corner at x, y. Italic uses the true
+/// italic face, or the system font with a lean when the romfs fonts are
+/// missing; bold draws twice with a small offset because there is no bold
+/// face.
 unsafe fn draw_span(rig: &Rig, span: &Span, x: f32, y: f32, color: u32) {
-    let text = rig.parse(&span.text);
+    let face = look_face(span.look);
+    let text = rig.parse(&span.text, face);
+    let scale = rig.draw_scale(face, SCALE);
     let passes: &[f32] = if span.look.emphasis.bold {
         &[0.0, 0.6]
     } else {
         &[0.0]
     };
     C2D_ViewTranslate(x, y + LINE_H);
-    if span.look.emphasis.italic {
+    if span.look.emphasis.italic && !rig.has_italic() {
         C2D_ViewShear(-0.2, 0.0);
     }
     for offset in passes {
@@ -449,29 +573,34 @@ unsafe fn draw_span(rig: &Rig, span: &Span, x: f32, y: f32, color: u32) {
             *offset,
             -LINE_H,
             0.6,
-            SCALE,
-            SCALE,
+            scale,
+            scale,
             color,
         );
     }
     C2D_ViewReset();
 }
 
-/// Draws a single line tilted like an italic, for the running title. The
-/// shear pivots at the foot of the line, the same as `draw_span`.
+/// Draws a single line in the italic face, for the running title. The
+/// fallback system font leans with a shear pivoting at the foot of the line,
+/// the same as `draw_span`.
 unsafe fn draw_italic(rig: &Rig, text: &str, x: f32, y: f32, scale: f32, color: u32) {
-    let parsed = rig.parse(text);
+    let face = Face::Italic;
+    let parsed = rig.parse(text, face);
+    let draw_scale = rig.draw_scale(face, scale);
     let line_h = LINE_H * scale / SCALE;
     C2D_ViewTranslate(x, y + line_h);
-    C2D_ViewShear(-0.2, 0.0);
+    if !rig.has_italic() {
+        C2D_ViewShear(-0.2, 0.0);
+    }
     C2D_DrawText(
         &parsed,
         C2D_WITH_COLOR,
         0.0,
         -line_h,
         0.6,
-        scale,
-        scale,
+        draw_scale,
+        draw_scale,
         color,
     );
     C2D_ViewReset();
@@ -530,7 +659,7 @@ unsafe fn dotted_line(x0: f32, x1: f32, y: f32, color: u32) {
 unsafe fn row_lines(rig: &Rig, label: &str, max_lines: usize) -> Vec<String> {
     let mut lines = Vec::new();
     for line in wrap(rig, label, SCALE, ROW_TEXT_W) {
-        if rig.width(&line, SCALE) <= ROW_TEXT_W {
+        if rig.width(Face::Body, &line, SCALE) <= ROW_TEXT_W {
             lines.push(line);
             continue;
         }
@@ -540,7 +669,7 @@ unsafe fn row_lines(rig: &Rig, label: &str, max_lines: usize) -> Vec<String> {
         for ch in line.chars() {
             let mut candidate = chunk.clone();
             candidate.push(ch);
-            if !chunk.is_empty() && rig.width(&candidate, SCALE) > ROW_TEXT_W {
+            if !chunk.is_empty() && rig.width(Face::Body, &candidate, SCALE) > ROW_TEXT_W {
                 lines.push(std::mem::take(&mut chunk));
             }
             chunk.push(ch);
@@ -552,7 +681,8 @@ unsafe fn row_lines(rig: &Rig, label: &str, max_lines: usize) -> Vec<String> {
     if lines.len() > max_lines {
         lines.truncate(max_lines);
         if let Some(last) = lines.last_mut() {
-            while !last.is_empty() && rig.width(&format!("{last}…"), SCALE) > ROW_TEXT_W {
+            while !last.is_empty() && rig.width(Face::Body, &format!("{last}…"), SCALE) > ROW_TEXT_W
+            {
                 last.pop();
             }
             last.push('…');
@@ -623,12 +753,19 @@ unsafe fn layout_rows(rig: &Rig, rows: &[(String, Action)]) -> Vec<RowBox> {
 /// Fits a one-line label into `max_w`: the scale drops by steps, no lower
 /// than `min_scale`, and a label still too wide loses its tail to an
 /// ellipsis. The label and the scale it draws at come back together.
-unsafe fn fit_text(rig: &Rig, text: &str, scale: f32, min_scale: f32, max_w: f32) -> (String, f32) {
+unsafe fn fit_text(
+    rig: &Rig,
+    face: Face,
+    text: &str,
+    scale: f32,
+    min_scale: f32,
+    max_w: f32,
+) -> (String, f32) {
     let mut fitted = scale;
-    while fitted > min_scale && rig.width(text, fitted) > max_w {
+    while fitted > min_scale && rig.width(face, text, fitted) > max_w {
         fitted = (fitted - 0.05).max(min_scale);
     }
-    if rig.width(text, fitted) <= max_w {
+    if rig.width(face, text, fitted) <= max_w {
         return (text.to_owned(), fitted);
     }
     let mut short = String::new();
@@ -636,7 +773,7 @@ unsafe fn fit_text(rig: &Rig, text: &str, scale: f32, min_scale: f32, max_w: f32
         let mut candidate = short.clone();
         candidate.push(ch);
         candidate.push('…');
-        if rig.width(&candidate, fitted) > max_w {
+        if rig.width(face, &candidate, fitted) > max_w {
             break;
         }
         short.push(ch);
@@ -696,15 +833,16 @@ unsafe fn splash(
             scale,
         );
     }
-    let caption = rig.parse("powered by oink");
+    let caption = rig.parse("powered by oink", Face::Body);
+    let caption_scale = rig.draw_scale(Face::Body, SCALE);
     C2D_DrawText(
         &caption,
         C2D_WITH_COLOR | C2D_ALIGN_CENTER,
         120.0,
         330.0,
         0.6,
-        SCALE,
-        SCALE,
+        caption_scale,
+        caption_scale,
         INK,
     );
     C3D_FrameEnd(0);
@@ -1834,10 +1972,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             ),
             None => (Vec::new(), Vec::new()),
         };
-        let top_values_w = values_width(&rig, &top_values, SCALE_HINT);
+        let top_values_w = values_width(&rig, Face::Hint, &top_values, SCALE_HINT);
         if !top_values.is_empty() {
             draw_values(
                 &rig,
+                Face::Hint,
                 &top_values,
                 TEXT_RIGHT - top_values_w,
                 (HEADER_H - 30.0 * SCALE_HINT) / 2.0,
@@ -1850,8 +1989,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         } else {
             PROSE_MAX_W - top_values_w - 10.0
         };
-        let (title_text, title_scale) =
-            fit_text(&rig, &title_source, SCALE_TITLE, SCALE_HINT, title_max_w);
+        let (title_text, title_scale) = fit_text(
+            &rig,
+            Face::Italic,
+            &title_source,
+            SCALE_TITLE,
+            SCALE_HINT,
+            title_max_w,
+        );
         draw_italic(
             &rig,
             &title_text,
@@ -1896,8 +2041,16 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     })
                     .collect();
                 let parts = [faces.join(" + "), format!("total {}", roll.total)];
-                let w = values_width(&rig, &parts, SCALE);
-                draw_values(&rig, &parts, 120.0 - w / 2.0, 222.0, SCALE, BODY);
+                let w = values_width(&rig, Face::Body, &parts, SCALE);
+                draw_values(
+                    &rig,
+                    Face::Body,
+                    &parts,
+                    120.0 - w / 2.0,
+                    222.0,
+                    SCALE,
+                    BODY,
+                );
             }
             if let Some(check) = check {
                 // The score against the target, then the outcome washed, as
@@ -1912,8 +2065,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     look: story::outcome_look(&check.outcome),
                     x: 0.0,
                 };
-                let lead_w = rig.width(&lead.text, SCALE) + rig.space_advance() * SCALE;
-                let outcome_w = rig.width(&outcome.text, SCALE);
+                let lead_w =
+                    rig.width(Face::Body, &lead.text, SCALE) + rig.space_width(Face::Body, SCALE);
+                let outcome_w = rig.width(look_face(outcome.look), &outcome.text, SCALE);
                 let x = 120.0 - (lead_w + outcome_w) / 2.0;
                 let y = 246.0;
                 rect_solid(
@@ -2020,19 +2174,23 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 let loading = pending
                     .as_ref()
                     .is_some_and(|(queued, _)| name.as_deref() == Some(queued.as_str()));
-                let caption = rig.parse(if loading {
-                    "Loading picture…"
-                } else {
-                    "No picture"
-                });
+                let caption = rig.parse(
+                    if loading {
+                        "Loading picture…"
+                    } else {
+                        "No picture"
+                    },
+                    Face::Body,
+                );
+                let caption_scale = rig.draw_scale(Face::Body, SCALE);
                 C2D_DrawText(
                     &caption,
                     C2D_WITH_COLOR | C2D_ALIGN_CENTER,
                     120.0,
                     PROSE_TOP + 165.0,
                     0.6,
-                    SCALE,
-                    SCALE,
+                    caption_scale,
+                    caption_scale,
                     INK,
                 );
             }
@@ -2051,7 +2209,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 for span in &line.spans {
                     let x = TEXT_X + line.indent + span.x;
                     if span.look.washed {
-                        let w = rig.width(&span.text, SCALE);
+                        let w = rig.width(look_face(span.look), &span.text, SCALE);
                         rect_solid(x - 2.0, y, 0.55, w + 4.0, LINE_H - 1.0, WASH);
                     }
                     let color = if line.heading || span.look.emphasis.bold {
@@ -2073,30 +2231,39 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         // of a long text on the right. Values too wide for the room shrink.
         let page_w = page_label
             .as_ref()
-            .map_or(0.0, |label| rig.width(label, SCALE_HINT) + 10.0);
+            .map_or(0.0, |label| rig.width(Face::Hint, label, SCALE_HINT) + 10.0);
         if let Some(label) = &page_label {
-            let text = rig.parse(label);
+            let text = rig.parse(label, Face::Hint);
+            let page_scale = rig.draw_scale(Face::Hint, SCALE_HINT);
             C2D_DrawText(
                 &text,
                 C2D_WITH_COLOR,
-                TEXT_RIGHT - rig.width(label, SCALE_HINT),
+                TEXT_RIGHT - rig.width(Face::Hint, label, SCALE_HINT),
                 FOOT_Y,
                 0.6,
-                SCALE_HINT,
-                SCALE_HINT,
+                page_scale,
+                page_scale,
                 MUTED_INK,
             );
         }
         if !bottom_values.is_empty() {
             rect_solid(TEXT_X, FOOT_Y - 5.0, 0.5, PROSE_MAX_W, 1.0, RULE);
             let room = PROSE_MAX_W - page_w;
-            let full = values_width(&rig, &bottom_values, SCALE_HINT);
+            let full = values_width(&rig, Face::Hint, &bottom_values, SCALE_HINT);
             let scale = if full > room {
                 SCALE_HINT * room / full
             } else {
                 SCALE_HINT
             };
-            draw_values(&rig, &bottom_values, TEXT_X, FOOT_Y, scale, MUTED_INK);
+            draw_values(
+                &rig,
+                Face::Hint,
+                &bottom_values,
+                TEXT_X,
+                FOOT_Y,
+                scale,
+                MUTED_INK,
+            );
         }
 
         scene_begin(bottom, 240, 320);
@@ -2116,11 +2283,21 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
             let text_h = row_box.lines.len() as f32 * LINE_H;
             let mut y = row_box.y + (row_box.h - text_h) / 2.0;
+            let row_scale = rig.draw_scale(Face::Body, SCALE);
             for line in &row_box.lines {
-                let text = rig.parse(line);
-                C2D_DrawText(&text, C2D_WITH_COLOR, ROW_TEXT_X, y, 0.6, SCALE, SCALE, INK);
+                let text = rig.parse(line, Face::Body);
+                C2D_DrawText(
+                    &text,
+                    C2D_WITH_COLOR,
+                    ROW_TEXT_X,
+                    y,
+                    0.6,
+                    row_scale,
+                    row_scale,
+                    INK,
+                );
                 if underline {
-                    let w = rig.width(line, SCALE);
+                    let w = rig.width(Face::Body, line, SCALE);
                     rect_solid(ROW_TEXT_X, y + LINE_H - 1.0, 0.55, w, 1.0, RULE);
                 }
                 y += LINE_H;
@@ -2153,16 +2330,17 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         _ => "→",
                     };
                     let color = if item.action.is_some() { INK } else { RULE };
-                    let w = rig.width(glyph, SCALE);
-                    let text = rig.parse(glyph);
+                    let w = rig.width(Face::Body, glyph, SCALE);
+                    let text = rig.parse(glyph, Face::Body);
+                    let arrow_scale = rig.draw_scale(Face::Body, SCALE);
                     C2D_DrawText(
                         &text,
                         C2D_WITH_COLOR,
                         (item.x0 + item.x1) / 2.0 - w / 2.0,
                         STRIP_Y + (STRIP_H - 30.0 * SCALE) / 2.0,
                         0.6,
-                        SCALE,
-                        SCALE,
+                        arrow_scale,
+                        arrow_scale,
                         color,
                     );
                 }
@@ -2171,21 +2349,23 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     let color = if active { INK } else { MUTED_INK };
                     let (label, scale) = fit_text(
                         &rig,
+                        Face::Hint,
                         STRIP_TITLES[item.tab],
                         SCALE_HINT,
                         0.3,
                         item.x1 - item.x0 - 4.0,
                     );
-                    let w = rig.width(&label, scale);
-                    let text = rig.parse(&label);
+                    let w = rig.width(Face::Hint, &label, scale);
+                    let text = rig.parse(&label, Face::Hint);
+                    let label_scale = rig.draw_scale(Face::Hint, scale);
                     C2D_DrawText(
                         &text,
                         C2D_WITH_COLOR,
                         (item.x0 + item.x1) / 2.0 - w / 2.0,
                         STRIP_Y + (STRIP_H - 30.0 * scale) / 2.0,
                         0.6,
-                        scale,
-                        scale,
+                        label_scale,
+                        label_scale,
                         color,
                     );
                     if active {
@@ -2254,16 +2434,24 @@ unsafe fn draw_legend(rig: &Rig, legend: &[oink_ui::map::LegendLine], top: f32) 
                 index,
             );
         }
-        let (text, scale) = fit_text(rig, &line.text, SCALE, SCALE_HINT, PROSE_MAX_W - 30.0);
-        let text = rig.parse(&text);
+        let (text, scale) = fit_text(
+            rig,
+            Face::Body,
+            &line.text,
+            SCALE,
+            SCALE_HINT,
+            PROSE_MAX_W - 30.0,
+        );
+        let text = rig.parse(&text, Face::Body);
+        let text_scale = rig.draw_scale(Face::Body, scale);
         C2D_DrawText(
             &text,
             C2D_WITH_COLOR,
             42.0,
             line_y + (LEGEND_LINE_H - 30.0 * scale) / 2.0,
             0.6,
-            scale,
-            scale,
+            text_scale,
+            text_scale,
             INK,
         );
         line_y += LEGEND_LINE_H;
@@ -2308,14 +2496,26 @@ fn values_texts(values: &[oink_ui::content::BarValue]) -> Vec<String> {
 /// dot is a shape.
 const VALUE_GAP: f32 = 13.0;
 
-unsafe fn values_width(rig: &Rig, values: &[String], scale: f32) -> f32 {
-    let texts: f32 = values.iter().map(|value| rig.width(value, scale)).sum();
+unsafe fn values_width(rig: &Rig, face: Face, values: &[String], scale: f32) -> f32 {
+    let texts: f32 = values
+        .iter()
+        .map(|value| rig.width(face, value, scale))
+        .sum();
     texts + VALUE_GAP * values.len().saturating_sub(1) as f32
 }
 
 /// Draws the values of one bar from `x`, `y`, with a dot between two values.
-unsafe fn draw_values(rig: &Rig, values: &[String], x: f32, y: f32, scale: f32, color: u32) {
+unsafe fn draw_values(
+    rig: &Rig,
+    face: Face,
+    values: &[String],
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: u32,
+) {
     let mut x = x;
+    let draw_scale = rig.draw_scale(face, scale);
     for (index, value) in values.iter().enumerate() {
         if index > 0 {
             circle_solid(
@@ -2327,9 +2527,18 @@ unsafe fn draw_values(rig: &Rig, values: &[String], x: f32, y: f32, scale: f32, 
             );
             x += VALUE_GAP;
         }
-        let text = rig.parse(value);
-        C2D_DrawText(&text, C2D_WITH_COLOR, x, y, 0.6, scale, scale, color);
-        x += rig.width(value, scale);
+        let text = rig.parse(value, face);
+        C2D_DrawText(
+            &text,
+            C2D_WITH_COLOR,
+            x,
+            y,
+            0.6,
+            draw_scale,
+            draw_scale,
+            color,
+        );
+        x += rig.width(face, value, scale);
     }
 }
 
