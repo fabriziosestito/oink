@@ -3,9 +3,11 @@
 # fonts in the romfs: 15 pt body regular and italic, and a 12 pt regular
 # for the header values, foot values, and view tabs. The whitelist keeps
 # Latin, Greek, Cyrillic, punctuation, and arrows, which fit one texture
-# sheet per face; the full font would take two sheets at 15 pt. Runs on the
-# host with mkbcfnt from devkitPro on the PATH. Invoked by `make 3ds-fonts`
-# from the repository root.
+# sheet per face; the full font would take two sheets at 15 pt. Keep the
+# ranges in sync with `font_covers` in src/main.rs, which sends any string
+# with a character outside them to the console system font. Runs on the host
+# with mkbcfnt from devkitPro on the PATH. Invoked by `make 3ds-fonts` from
+# the repository root.
 set -e
 if ! command -v mkbcfnt >/dev/null 2>&1; then
     echo "mkbcfnt is needed to build the 3DS fonts" >&2

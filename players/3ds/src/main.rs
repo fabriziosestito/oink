@@ -301,6 +301,27 @@ fn look_face(look: Look) -> Face {
     }
 }
 
+/// True when the Literata bitmap faces include every character of `text`.
+/// The ranges match the whitelist in `scripts/fonts.sh`; keep them in sync.
+/// A string with any other character falls back to the console system font.
+fn font_covers(text: &str) -> bool {
+    text.chars().all(|ch| {
+        matches!(
+            ch as u32,
+            32..=126
+                | 160..=1327
+                | 7680..=7935
+                | 8208..=8250
+                | 8364
+                | 8482
+                | 8592..=8595
+                | 8722
+                | 8800
+                | 8804..=8805
+        )
+    })
+}
+
 /// The text helpers: one buffer for the drawn text, one scratch buffer for
 /// the width measures, the bitmap fonts loaded from the romfs, and the
 /// widths seen so far, keyed by face and string.
@@ -362,7 +383,10 @@ impl Rig {
         }
     }
 
-    fn font(&self, face: Face) -> C2D_Font {
+    fn font(&self, face: Face, text: &str) -> C2D_Font {
+        if !font_covers(text) {
+            return std::ptr::null_mut();
+        }
         match face {
             Face::Body => self.body,
             Face::Italic => self.italic,
@@ -370,15 +394,22 @@ impl Rig {
         }
     }
 
-    fn has_italic(&self) -> bool {
-        !self.italic.is_null()
+    fn has_italic(&self, text: &str) -> bool {
+        !self.font(Face::Italic, text).is_null()
     }
 
-    /// The citro2d scale for a face given the logical page scale. The 12 pt
-    /// hint face draws at `HINT_FACTOR` times the logical hint scale, so its
-    /// 24 px line becomes the same 12 px line the system font drew.
-    fn draw_scale(&self, face: Face, scale: f32) -> f32 {
-        if face == Face::Hint && !self.hint.is_null() {
+    /// True when `text` draws with the console system font instead of a
+    /// romfs bitmap face, because the face is missing or does not cover it.
+    fn uses_system_font(&self, face: Face, text: &str) -> bool {
+        self.font(face, text).is_null()
+    }
+
+    /// The citro2d scale for a face and a string given the logical page
+    /// scale. The 12 pt hint face draws at `HINT_FACTOR` times the logical
+    /// hint scale, so its 24 px line becomes the same 12 px line the system
+    /// font drew. A string on the system font keeps the logical scale.
+    fn draw_scale(&self, face: Face, text: &str, scale: f32) -> f32 {
+        if face == Face::Hint && !self.font(face, text).is_null() {
             scale * HINT_FACTOR
         } else {
             scale
@@ -388,7 +419,7 @@ impl Rig {
     unsafe fn parse(&self, s: &str, face: Face) -> C2D_Text {
         let c = CString::new(s).unwrap();
         let mut text: C2D_Text = std::mem::zeroed();
-        C2D_TextFontParse(&mut text, self.font(face), self.buf, c.as_ptr());
+        C2D_TextFontParse(&mut text, self.font(face, s), self.buf, c.as_ptr());
         C2D_TextOptimize(&text);
         text
     }
@@ -412,7 +443,7 @@ impl Rig {
                 width
             }
         };
-        width * self.draw_scale(face, scale)
+        width * self.draw_scale(face, s, scale)
     }
 
     /// The width of one text at scale 1, straight from citro2d.
@@ -420,7 +451,7 @@ impl Rig {
         C2D_TextBufClear(self.measure);
         let c = CString::new(s).unwrap();
         let mut text: C2D_Text = std::mem::zeroed();
-        C2D_TextFontParse(&mut text, self.font(face), self.measure, c.as_ptr());
+        C2D_TextFontParse(&mut text, self.font(face, s), self.measure, c.as_ptr());
         let mut width = 0.0;
         C2D_TextGetDimensions(&text, 1.0, 1.0, &mut width, std::ptr::null_mut());
         width
@@ -441,7 +472,7 @@ impl Rig {
 
     /// The width of one space at a logical scale.
     unsafe fn space_width(&self, face: Face, scale: f32) -> f32 {
-        self.space_advance(face) * self.draw_scale(face, scale)
+        self.space_advance(face) * self.draw_scale(face, "n", scale)
     }
 
     unsafe fn clear(&self) {
@@ -549,8 +580,8 @@ unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Ve
     wrap_pieces_with(rig, pieces, scale, |_| max_w)
 }
 
-/// `wrap_pieces` with the width taken per line: the dialog layout narrows
-/// the first lines beside the portrait, then returns to the full column.
+/// `wrap_pieces` with the width taken per line: the inventory list narrows
+/// the first lines beside the thumbnail, then returns to the full column.
 unsafe fn wrap_pieces_with(
     rig: &Rig,
     pieces: &[Piece],
@@ -590,8 +621,13 @@ unsafe fn wrap_pieces_with(
             for (index, (text, look)) in word.drain(..).enumerate() {
                 let x = line_w;
                 line_w += rig.width(look_face(look), &text, scale);
+                let face = look_face(look);
                 match line.last_mut() {
-                    Some(span) if span.look == look => {
+                    Some(span)
+                        if span.look == look
+                            && !rig.uses_system_font(face, &span.text)
+                            && !rig.uses_system_font(face, &text) =>
+                    {
                         if index == 0 {
                             span.text.push(' ');
                         }
@@ -628,14 +664,14 @@ unsafe fn wrap(rig: &Rig, text: &str, scale: f32, max_w: f32) -> Vec<String> {
 unsafe fn draw_span(rig: &Rig, span: &Span, x: f32, y: f32, color: u32) {
     let face = look_face(span.look);
     let text = rig.parse(&span.text, face);
-    let scale = rig.draw_scale(face, SCALE);
+    let scale = rig.draw_scale(face, &span.text, SCALE);
     let passes: &[f32] = if span.look.emphasis.bold {
         &[0.0, 0.6]
     } else {
         &[0.0]
     };
     C2D_ViewTranslate(x, y + LINE_H);
-    if span.look.emphasis.italic && !rig.has_italic() {
+    if span.look.emphasis.italic && !rig.has_italic(&span.text) {
         C2D_ViewShear(-0.2, 0.0);
     }
     for offset in passes {
@@ -659,10 +695,10 @@ unsafe fn draw_span(rig: &Rig, span: &Span, x: f32, y: f32, color: u32) {
 unsafe fn draw_italic(rig: &Rig, text: &str, x: f32, y: f32, scale: f32, color: u32) {
     let face = Face::Italic;
     let parsed = rig.parse(text, face);
-    let draw_scale = rig.draw_scale(face, scale);
+    let draw_scale = rig.draw_scale(face, text, scale);
     let line_h = LINE_H * scale / SCALE;
     C2D_ViewTranslate(x, y + line_h);
-    if !rig.has_italic() {
+    if !rig.has_italic(text) {
         C2D_ViewShear(-0.2, 0.0);
     }
     C2D_DrawText(
@@ -875,10 +911,26 @@ fn picture_loading(pending: &Option<(String, mpsc::Receiver<Decoded>)>, name: &s
     pending.as_ref().is_some_and(|(queued, _)| queued == name)
 }
 
+/// True when the decode of `name` is running, or waits behind the one
+/// decode the thread handles at a time. The next starts on the redraw that
+/// records the previous result.
+fn picture_waiting(
+    pending: &Option<(String, mpsc::Receiver<Decoded>)>,
+    picture_cache: &images::Cache,
+    story: Option<&Story>,
+    name: &str,
+) -> bool {
+    picture_loading(pending, name)
+        || (pending.is_some()
+            && !picture_cache.tried(name)
+            && story.is_some_and(|story| story.images.contains_key(name)))
+}
+
 /// Makes the picture of `name` available when the game carries it: imports
 /// the converted texture from the game's art folder, or starts the PNG
 /// decode thread for a picture inside the archive. The caller draws the
-/// cached image, or a placeholder while the thread runs.
+/// cached image, or a placeholder while the thread runs. Only one PNG
+/// decodes at a time; a picture that waits starts on a later redraw.
 unsafe fn ensure_picture(
     name: &str,
     story: Option<&Story>,
@@ -892,10 +944,7 @@ unsafe fn ensure_picture(
             }
         }
     }
-    if picture_cache.peek(name).is_none()
-        && !picture_cache.tried(name)
-        && !picture_loading(pending, name)
-    {
+    if !picture_cache.tried(name) && pending.is_none() {
         if let Some(bytes) = story.and_then(|story| story.images.get(name)).cloned() {
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
@@ -976,7 +1025,7 @@ unsafe fn draw_map_ribbon(rig: &Rig, label: &str, y: f32) {
     );
     let w = rig.width(Face::Body, &text, scale);
     let parsed = rig.parse(&text, Face::Body);
-    let draw_scale = rig.draw_scale(Face::Body, scale);
+    let draw_scale = rig.draw_scale(Face::Body, &text, scale);
     C2D_DrawText(
         &parsed,
         C2D_WITH_COLOR,
@@ -1072,7 +1121,7 @@ unsafe fn draw_fight_card(
             );
         }
         let parsed = rig.parse(&name, Face::Body);
-        let draw_scale = rig.draw_scale(Face::Body, name_scale);
+        let draw_scale = rig.draw_scale(Face::Body, &name, name_scale);
         for offset in [0.0, 0.6] {
             C2D_DrawText(
                 &parsed,
@@ -1116,7 +1165,7 @@ unsafe fn draw_fight_card(
         let stats_w = rig.width(Face::Hint, &stats, stats_scale);
         let stats_x = if right { TEXT_RIGHT - stats_w } else { TEXT_X };
         let stats_text = rig.parse(&stats, Face::Hint);
-        let stats_draw = rig.draw_scale(Face::Hint, stats_scale);
+        let stats_draw = rig.draw_scale(Face::Hint, &stats, stats_scale);
         C2D_DrawText(
             &stats_text,
             C2D_WITH_COLOR,
@@ -1182,7 +1231,7 @@ unsafe fn splash(
         );
     }
     let caption = rig.parse("powered by oink", Face::Body);
-    let caption_scale = rig.draw_scale(Face::Body, SCALE);
+    let caption_scale = rig.draw_scale(Face::Body, "powered by oink", SCALE);
     C2D_DrawText(
         &caption,
         C2D_WITH_COLOR | C2D_ALIGN_CENTER,
@@ -1401,14 +1450,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         match label {
                             Some(label) => {
                                 let text = format!("Slot {}  {label}", slot + 1);
-                                let (text, _) = fit_text(
-                                    &rig,
-                                    Face::Body,
-                                    &text,
-                                    SCALE,
-                                    SCALE_HINT,
-                                    PROSE_MAX_W,
-                                );
+                                let (text, _) =
+                                    fit_text(&rig, Face::Body, &text, SCALE, SCALE, PROSE_MAX_W);
                                 current_lines.push(PageLine::plain(text, false));
                             }
                             None => {
@@ -1425,7 +1468,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         Face::Body,
                         &format!("Autosave: {auto}"),
                         SCALE,
-                        SCALE_HINT,
+                        SCALE,
                         PROSE_MAX_W,
                     );
                     current_lines.push(PageLine::plain(auto, false));
@@ -1449,9 +1492,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             } else if let Some(story) = story.as_ref() {
                 if view == VIEW_INVENTORY {
                     match &selected_item {
-                        // The item page: its picture when the game carries
-                        // one, then the name, description, weight, tags, and
-                        // count from the rulebook and the character.
+                        // The item page: the name, description, weight, tags,
+                        // and count from the rulebook and the character.
                         Some(id) => {
                             let mut lines: Vec<(String, bool)> = Vec::new();
                             if let Some(detail) = story.item_detail(id) {
@@ -2576,19 +2618,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             let motion = 1.0 - eased;
                             let scale = (tile / w).min(tile / h) * (1.0 + 0.5 * motion);
                             let angle = -4.2 * motion;
-                            let draw_w = w * scale;
-                            let draw_h = h * scale;
                             let centre_x = x + tile / 2.0 - 46.0 * motion;
                             let centre_y = top + tile / 2.0 - 34.0 * motion;
-                            draw_image_rotated(
-                                image,
-                                centre_x - draw_w / 2.0,
-                                centre_y - draw_h / 2.0,
-                                0.6,
-                                scale,
-                                scale,
-                                angle,
-                            );
+                            draw_image_rotated(image, centre_x, centre_y, 0.6, scale, scale, angle);
                         }
                     }
                 }
@@ -2742,18 +2774,16 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
             if !drawn {
                 rect_solid(TEXT_X, PROSE_TOP, 0.5, PROSE_MAX_W, 344.0, WASH);
-                let loading = name
-                    .as_deref()
-                    .is_some_and(|name| picture_loading(&pending, name));
-                let caption = rig.parse(
-                    if loading {
-                        "Loading picture…"
-                    } else {
-                        "No picture"
-                    },
-                    Face::Body,
-                );
-                let caption_scale = rig.draw_scale(Face::Body, SCALE);
+                let loading = name.as_deref().is_some_and(|name| {
+                    picture_waiting(&pending, &picture_cache, story.as_ref(), name)
+                });
+                let caption_text = if loading {
+                    "Loading picture…"
+                } else {
+                    "No picture"
+                };
+                let caption = rig.parse(caption_text, Face::Body);
+                let caption_scale = rig.draw_scale(Face::Body, caption_text, SCALE);
                 C2D_DrawText(
                     &caption,
                     C2D_WITH_COLOR | C2D_ALIGN_CENTER,
@@ -2792,7 +2822,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         PageBlock::Thumb { name } => {
                             ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
                             let image = picture_cache.peek(name);
-                            let loading = picture_loading(&pending, name);
+                            let loading =
+                                picture_waiting(&pending, &picture_cache, story.as_ref(), name);
                             draw_thumb(image, loading, y);
                         }
                     }
@@ -2828,7 +2859,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             .map_or(0.0, |label| rig.width(Face::Hint, label, SCALE_HINT) + 10.0);
         if let Some(label) = &page_label {
             let text = rig.parse(label, Face::Hint);
-            let page_scale = rig.draw_scale(Face::Hint, SCALE_HINT);
+            let page_scale = rig.draw_scale(Face::Hint, label, SCALE_HINT);
             C2D_DrawText(
                 &text,
                 C2D_WITH_COLOR,
@@ -2877,8 +2908,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
             let text_h = row_box.lines.len() as f32 * LINE_H;
             let mut y = row_box.y + (row_box.h - text_h) / 2.0;
-            let row_scale = rig.draw_scale(Face::Body, SCALE);
             for line in &row_box.lines {
+                if underline {
+                    let w = rig.width(Face::Body, line, SCALE);
+                    rect_solid(ROW_TEXT_X, y + LINE_H - 1.0, 0.55, w, 1.0, RULE);
+                }
+                let row_scale = rig.draw_scale(Face::Body, line, SCALE);
                 let text = rig.parse(line, Face::Body);
                 C2D_DrawText(
                     &text,
@@ -2890,10 +2925,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     row_scale,
                     INK,
                 );
-                if underline {
-                    let w = rig.width(Face::Body, line, SCALE);
-                    rect_solid(ROW_TEXT_X, y + LINE_H - 1.0, 0.55, w, 1.0, RULE);
-                }
                 y += LINE_H;
             }
             if let Some(next) = row_boxes.get(index + 1) {
@@ -2926,7 +2957,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     let color = if item.action.is_some() { INK } else { RULE };
                     let w = rig.width(Face::Body, glyph, SCALE);
                     let text = rig.parse(glyph, Face::Body);
-                    let arrow_scale = rig.draw_scale(Face::Body, SCALE);
+                    let arrow_scale = rig.draw_scale(Face::Body, glyph, SCALE);
                     C2D_DrawText(
                         &text,
                         C2D_WITH_COLOR,
@@ -2951,7 +2982,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     );
                     let w = rig.width(Face::Hint, &label, scale);
                     let text = rig.parse(&label, Face::Hint);
-                    let label_scale = rig.draw_scale(Face::Hint, scale);
+                    let label_scale = rig.draw_scale(Face::Hint, &label, scale);
                     C2D_DrawText(
                         &text,
                         C2D_WITH_COLOR,
@@ -3036,10 +3067,10 @@ unsafe fn draw_legend(rig: &Rig, legend: &[oink_ui::map::LegendLine], top: f32) 
             SCALE_HINT,
             PROSE_MAX_W - 30.0,
         );
-        let text = rig.parse(&text, Face::Body);
-        let text_scale = rig.draw_scale(Face::Body, scale);
+        let parsed = rig.parse(&text, Face::Body);
+        let text_scale = rig.draw_scale(Face::Body, &text, scale);
         C2D_DrawText(
-            &text,
+            &parsed,
             C2D_WITH_COLOR,
             42.0,
             line_y + (LEGEND_LINE_H - 30.0 * scale) / 2.0,
@@ -3109,7 +3140,6 @@ unsafe fn draw_values(
     color: u32,
 ) {
     let mut x = x;
-    let draw_scale = rig.draw_scale(face, scale);
     for (index, value) in values.iter().enumerate() {
         if index > 0 {
             circle_solid(
@@ -3121,6 +3151,7 @@ unsafe fn draw_values(
             );
             x += VALUE_GAP;
         }
+        let draw_scale = rig.draw_scale(face, value, scale);
         let text = rig.parse(value, face);
         C2D_DrawText(
             &text,
