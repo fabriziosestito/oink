@@ -54,18 +54,26 @@ cache.
   views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
   out of the rotation.
 - The Sheet, the Map, and the Log show their panels, turned with the page
-  arrows. The Map draws the picture of the active map with the reader's
-  place and the marked spots, and puts its legend on the touch page.
-- The Inventory lists the carried items, and a tap on one opens its page
-  on the reading page. The page shows the description, the weight, the tags, the
-  consumable flag, the count, and the picture when the game has one.
-- The Saves panel holds three save slots on the SD card, plus the autosave
-  the player writes on every scene change. A tap saves into a slot, a
-  filled slot offers Load, and the autosave offers Load autosave.
+  arrows. The Map draws its label as a centred ribbon above the framed
+  picture of the active map, with the reader's place and the marked spots
+  on the picture, and puts its legend on the touch page. A map without a
+  picture shows its label and legend as text.
+- The Inventory lists the carried items with a small thumbnail beside each
+  entry when the game has one, and a tap on an entry opens its page on the
+  reading page. The page shows the picture, the description, the weight, the
+  tags, the consumable flag, and the count; Show picture opens the picture
+  full page.
+- The Saves view is a framed dialog with Bookmarks and Settings. Bookmarks
+  holds three save slots on the SD card, plus the autosave the player writes
+  on every scene change. A tap saves into a slot, a filled slot offers Load,
+  and the autosave offers Load autosave. Settings holds the Dice animation
+  switch, which turns the tumble of the dice card on or off and is kept in
+  `sdmc:/3ds/oink/settings.json`.
 - Each game keeps its own saves, keyed by its story or its file name.
 - A scene tagged `# dice: overlay` shows its checks as the dice overlay,
-  with one photo per rolled die, the total, and the outcome. The touch
-  page shows Continue to the next check.
+  with one photo per rolled die, the total, and the outcome. The dice tumble
+  in unless Dice animation is off, and the touch page shows Continue to the
+  next check.
 - Every other action uses the touch screen. START exits to the Homebrew
   Launcher.
 

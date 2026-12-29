@@ -152,20 +152,24 @@ prose, or the alt text in brackets when the picture does not load.
 
 ![A scene on a 3DS, with two inventory notices marked and washed, and the bottom bar values at the foot of the page](../assets/player-3ds-notices.png)
 
-The Map view shows the map picture on the top screen. A ringed dot marks where
-the character is, and a numbered circle marks each spot the story marked. The
-touch screen shows the legend, which names your place and each number. A map
-without a picture shows the legend as text on the top screen.
+The Map view shows the map label as a centred ribbon above the framed map
+picture on the top screen. A ringed dot marks where the character is, and a
+numbered circle marks each spot the story marked. The touch screen shows the
+legend, which names your place and each number. A map without a picture shows
+its label and legend as text on the top screen.
 
 ![The map of the demo on a 3DS, with a ringed dot on the shrine and a circle with the number 1 on the eyrie, and the legend on the touch screen](../assets/player-3ds-map.png)
 
 - Long scenes and lists have buttons for the next and the previous page.
-- In the Inventory, tap an item to see its details.
+- In the Inventory, each entry shows a small picture beside it when the game has
+  one. Tap an item to see its picture and details; **Show picture** opens the
+  picture full page and **Back to details** returns.
 - If a scene has a picture, tap **Show picture** to see it full page and **Back
   to text** to return.
 - Some scenes show the dice after a roll, with the name of the check, each die
-  and the total, and the score against the target with the outcome. Tap
-  **Continue** to go on.
+  and the total, and the score against the target with the outcome. The dice
+  tumble in for a moment unless Dice animation is off. Tap **Continue** to go
+  on.
 - In a fight, tap an action. **Use item** and **Special** open a list to pick from.
   If the game rejects an action, the reason shows under the prose. Tap
   **Continue** at the end of the fight.
@@ -173,9 +177,15 @@ without a picture shows the legend as text on the top screen.
 
 ## Save and load
 
-The player saves automatically on every scene change. To save by hand, go to the
-Saves view and tap one of the three slots. A slot with a save also shows a load
-button, and **Load autosave** returns to the last scene.
+The player saves automatically on every scene change. The Saves view is a
+framed dialog with two sections. **Bookmarks** shows the three slots with the
+first words of the saved scene, or **empty** in faint italic. Tap **Save to
+slot** to save by hand, **Load from slot** to load a filled slot, or **Load
+autosave** to return to the last scene. A failed save or load shows the reason
+at the top of the dialog.
+
+**Settings** holds **Dice animation**, which turns the dice card motion on or
+off. The choice is kept in `<card>/3ds/oink/settings.json`.
 
 Each game has its own saves, in `<card>/3ds/oink/saves/<game>/`.
 
