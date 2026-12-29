@@ -1647,9 +1647,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                 }
                             }
                         }
-                        // The inventory list: each entry keeps its
-                        // thumbnail on the left, with the text wrapped
-                        // beside it, like the desktop item rows.
+                        // The inventory list: each entry shows its name,
+                        // description, and weight, with the thumbnail on
+                        // the left and the first lines wrapped beside it,
+                        // like the desktop item rows.
                         None => {
                             let entries = story.inventory_entries();
                             if entries.is_empty() {
@@ -1663,59 +1664,69 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                     if index > 0 {
                                         current_lines.push(PageLine::plain("", false));
                                     }
-                                    let mut label = entry.name.clone();
+                                    let mut name = entry.name.clone();
                                     if entry.count > 1 {
-                                        label.push_str(&format!(" x{}", entry.count));
+                                        name.push_str(&format!(" x{}", entry.count));
+                                    }
+                                    let mut pieces = vec![Piece {
+                                        text: name,
+                                        look: story::BOLD,
+                                    }];
+                                    if let Some(description) = entry
+                                        .description
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|text| !text.is_empty())
+                                    {
+                                        pieces.push(Piece {
+                                            text: format!("\n{description}"),
+                                            look: Look::default(),
+                                        });
                                     }
                                     if entry.weight > 0 {
-                                        label.push_str(&format!(" ({})", entry.weight));
+                                        pieces.push(Piece {
+                                            text: format!("\nWeight: {}", entry.weight),
+                                            look: story::MUTED,
+                                        });
                                     }
-                                    let piece = Piece {
-                                        text: label,
-                                        look: Look::default(),
-                                    };
-                                    if let Some(name) = entry.image.as_ref() {
+                                    let image = entry.image.as_deref();
+                                    if image.is_some() {
                                         let used = current_lines.len() % LINES_PER_PAGE;
                                         if used > 0 && used + THUMB_SLOTS > LINES_PER_PAGE {
                                             for _ in used..LINES_PER_PAGE {
                                                 current_lines.push(PageLine::plain("", false));
                                             }
                                         }
-                                        let start = current_lines.len();
-                                        let wrapped =
-                                            wrap_pieces_with(&rig, &[piece], SCALE, |line| {
-                                                if line < THUMB_SLOTS {
-                                                    THUMB_TEXT_W
-                                                } else {
-                                                    PROSE_MAX_W
+                                    }
+                                    let start = current_lines.len();
+                                    let wrapped = match image {
+                                        Some(_) => wrap_pieces_with(&rig, &pieces, SCALE, |line| {
+                                            if line < THUMB_SLOTS {
+                                                THUMB_TEXT_W
+                                            } else {
+                                                PROSE_MAX_W
+                                            }
+                                        }),
+                                        None => wrap_pieces(&rig, &pieces, SCALE, PROSE_MAX_W),
+                                    };
+                                    for (n, spans) in wrapped.into_iter().enumerate() {
+                                        let beside = image.is_some() && n < THUMB_SLOTS;
+                                        current_lines.push(PageLine {
+                                            spans,
+                                            heading: false,
+                                            mark: None,
+                                            indent: if beside { THUMB_INDENT } else { 0.0 },
+                                            block: image.filter(|_| n == 0).map(|name| {
+                                                PageBlock::Thumb {
+                                                    name: name.to_owned(),
                                                 }
-                                            });
-                                        for (n, spans) in wrapped.into_iter().enumerate() {
-                                            let beside = n < THUMB_SLOTS;
-                                            current_lines.push(PageLine {
-                                                spans,
-                                                heading: false,
-                                                mark: None,
-                                                indent: if beside { THUMB_INDENT } else { 0.0 },
-                                                block: (n == 0).then(|| PageBlock::Thumb {
-                                                    name: name.clone(),
-                                                }),
-                                            });
-                                        }
+                                            }),
+                                        });
+                                    }
+                                    if image.is_some() {
                                         let produced = current_lines.len() - start;
                                         for _ in produced..THUMB_SLOTS {
                                             current_lines.push(PageLine::plain("", false));
-                                        }
-                                    } else {
-                                        for spans in wrap_pieces(&rig, &[piece], SCALE, PROSE_MAX_W)
-                                        {
-                                            current_lines.push(PageLine {
-                                                spans,
-                                                heading: false,
-                                                mark: None,
-                                                indent: 0.0,
-                                                block: None,
-                                            });
                                         }
                                     }
                                 }
