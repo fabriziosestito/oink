@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-paper 3ds-fonts 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package tauri-appimage tauri-appimage-test docs docs-build docs-serve pr-check
+.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-paper 3ds-fonts 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package tauri-appimage tauri-appimage-test cli-static cli-static-test docs docs-build docs-serve pr-check
 
 all: build
 
@@ -223,6 +223,22 @@ tauri-appimage-test:
 		-v "$(CURDIR)/target/appimage/oink-$$(uname -m | sed s/arm64/aarch64/).AppImage":/oink.AppImage:ro \
 		-v "$(CURDIR)/players/tauri/scripts/test-appimage.sh":/test.sh:ro \
 		ubuntu:20.04 sh /test.sh
+
+# Static Linux builds. ARCH is x86_64 or aarch64 and defaults to the host
+# architecture.
+#   make cli-static [ARCH=...]            build the static musl oink binary
+#   make cli-static-test [ARCH=...]       test the static binary on Debian 11 and Alpine
+HOST_ARCH := $(shell uname -m | sed -e 's/arm64/aarch64/' -e 's/amd64/x86_64/')
+ARCH ?= $(HOST_ARCH)
+DOCKER ?= docker
+CLI_STATIC := target/linux/$(ARCH)/oink-$(ARCH)-musl
+
+cli-static:
+	players/tauri/scripts/build-cli-static.sh "$(ARCH)"
+	@echo "Static binary: $(CLI_STATIC)"
+
+cli-static-test:
+	players/tauri/scripts/test-cli-static.sh "$(ARCH)" "$(DOCKER)"
 
 # Fails when a pull request has no assignee or no label. CI runs it too.
 pr-check:
