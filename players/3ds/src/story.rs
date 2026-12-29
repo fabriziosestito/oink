@@ -214,16 +214,6 @@ impl Story {
         }
     }
 
-    /// The scene picture of an image-layout scene, with its alt text, for
-    /// the inline figure above the prose. `None` for the other layouts or
-    /// when the game does not carry the picture.
-    pub fn inline_picture(&self) -> Option<(&str, Option<&str>)> {
-        if self.scene.mode != "image" {
-            return None;
-        }
-        Some((self.scene_image()?, self.scene.alt.as_deref()))
-    }
-
     /// The portrait of a dialog-layout scene and whether it sits on the
     /// right of the prose. `None` for the other layouts or when the game
     /// carries no portrait for the speaker.

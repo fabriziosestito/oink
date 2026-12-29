@@ -118,10 +118,6 @@ const FOOT_Y: f32 = 380.0;
 /// The room of the mark in front of a check, fight, or notice line.
 const MARK_W: f32 = 17.0;
 const LINES_PER_PAGE: usize = 23;
-/// The inline scene figure above the prose: it spans nine lines of the page
-/// and fits the picture in the page width.
-const FIGURE_SLOTS: usize = 9;
-const FIGURE_H: f32 = FIGURE_SLOTS as f32 * LINE_H;
 /// The dialog portrait column beside the prose: 42% of the page width, the
 /// same share the desktop theme gives it, and eight lines tall.
 const PORTRAIT_W: f32 = 88.0;
@@ -487,9 +483,6 @@ struct Span {
 /// A picture or card that takes the place of some lines of the page.
 #[derive(Clone)]
 enum PageBlock {
-    /// The scene picture inline above the prose, on the first of its
-    /// `FIGURE_SLOTS` lines.
-    Figure { name: String, alt: Option<String> },
     /// The fight card, on the first of its `FIGHT_SLOTS` lines.
     Fight,
     /// The dialog portrait beside the first line of the prose, on the side
@@ -924,65 +917,6 @@ unsafe fn ensure_picture(
             *pending = Some((name.to_owned(), receiver));
         }
     }
-}
-
-/// Draws the inline scene figure over its lines: the picture fitted in the
-/// page column, or a washed placeholder with the alt text while it loads or
-/// when it does not load.
-unsafe fn draw_inline_figure(
-    rig: &Rig,
-    image: Option<&images::Image>,
-    alt: Option<&str>,
-    loading: bool,
-    y: f32,
-) {
-    if let Some(image) = image {
-        let w = image.subtex.width as f32;
-        let h = image.subtex.height as f32;
-        let scale = (PROSE_MAX_W / w).min(FIGURE_H / h).min(1.0);
-        let x = TEXT_X + (PROSE_MAX_W - w * scale) / 2.0;
-        let top = y + (FIGURE_H - h * scale) / 2.0;
-        draw_image_at(
-            C2D_Image {
-                tex: image.tex,
-                subtex: &image.subtex,
-            },
-            x,
-            top,
-            0.55,
-            scale,
-            scale,
-        );
-        return;
-    }
-    rect_solid(TEXT_X, y, 0.5, PROSE_MAX_W, FIGURE_H, WASH);
-    let caption = if loading {
-        String::from("Loading picture…")
-    } else if let Some(alt) = alt {
-        format!("[ {alt} ]")
-    } else {
-        String::from("No picture")
-    };
-    let (caption, scale) = fit_text(
-        rig,
-        Face::Body,
-        &caption,
-        SCALE,
-        SCALE_HINT,
-        PROSE_MAX_W - 16.0,
-    );
-    let text = rig.parse(&caption, Face::Body);
-    let draw_scale = rig.draw_scale(Face::Body, scale);
-    C2D_DrawText(
-        &text,
-        C2D_WITH_COLOR | C2D_ALIGN_CENTER,
-        120.0,
-        y + (FIGURE_H - LINE_H * scale / SCALE) / 2.0,
-        0.6,
-        draw_scale,
-        draw_scale,
-        INK,
-    );
 }
 
 /// Draws the dialog portrait column beside the prose: the portrait fitted in
@@ -1455,16 +1389,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     current_lines.clone_from(cached);
                 } else {
                     if let Some(story) = story.as_ref() {
-                        if let Some((name, alt)) = story.inline_picture() {
-                            push_block(
-                                &mut current_lines,
-                                FIGURE_SLOTS,
-                                PageLine::block(PageBlock::Figure {
-                                    name: name.to_owned(),
-                                    alt: alt.map(str::to_owned),
-                                }),
-                            );
-                        }
                         let portrait = story.dialog_portrait();
                         let mut floated = false;
                         for (i, block) in story.blocks.iter().enumerate() {
@@ -1613,17 +1537,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         Some(id) => {
                             let mut lines: Vec<(String, bool)> = Vec::new();
                             if let Some(detail) = story.item_detail(id) {
-                                if let Some(image) = detail.image.as_ref() {
-                                    push_block(
-                                        &mut current_lines,
-                                        FIGURE_SLOTS,
-                                        PageLine::block(PageBlock::Figure {
-                                            name: image.clone(),
-                                            alt: Some(detail.name.clone()),
-                                        }),
-                                    );
-                                    current_lines.push(PageLine::plain("", false));
-                                }
                                 lines.push((detail.name.clone(), true));
                                 lines.push((String::new(), false));
                                 if let Some(text) = &detail.description {
@@ -2957,12 +2870,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             if let Some(combat) = story.as_ref().and_then(Story::combat) {
                                 draw_fight_card(&rig, &mut marks, combat, y);
                             }
-                        }
-                        PageBlock::Figure { name, alt } => {
-                            ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
-                            let image = picture_cache.peek(name);
-                            let loading = picture_loading(&pending, name);
-                            draw_inline_figure(&rig, image, alt.as_deref(), loading, y);
                         }
                         PageBlock::Portrait { name, right } => {
                             ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);

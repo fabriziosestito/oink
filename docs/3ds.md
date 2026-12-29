@@ -147,8 +147,9 @@ outcome of a roll, a gain or a loss, and a fighter close to defeat.
 A fight card shows both fighters in two columns, with a life bar, hit points,
 and attack, then the lines of the last round in muted grey. A dialog scene
 shows the speaker's portrait beside the prose, on the side the scene names,
-with the mood style on the prose. An image scene shows its picture above the
-prose, or the alt text in brackets when the picture does not load.
+with the mood style on the prose. An image scene keeps the prose and offers
+**Show picture** on the touch screen; the picture opens full page, or the alt
+text shows in brackets when the picture does not load.
 
 ![A scene on a 3DS, with two inventory notices marked and washed, and the bottom bar values at the foot of the page](../assets/player-3ds-notices.png)
 
@@ -162,9 +163,8 @@ its label and legend as text on the top screen.
 
 - Long scenes and lists have buttons for the next and the previous page.
 - In the Inventory, each entry shows its description and weight, with a small
-  picture beside it when the game has one. Tap an item to see its picture and
-  details; **Show picture** opens the picture full page and **Back to details**
-  returns.
+  picture beside it when the game has one. Tap an item to see its details;
+  **Show picture** opens its picture full page and **Back to details** returns.
 - If a scene has a picture, tap **Show picture** to see it full page and **Back
   to text** to return.
 - Some scenes show the dice after a roll, with the name of the check, each die
