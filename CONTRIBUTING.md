@@ -83,6 +83,8 @@ make tauri-lint      # formatting and clippy
 make tauri-package   # build the installers, needs the Tauri CLI
 make tauri-appimage       # build a Linux AppImage with its own glibc, needs Docker
 make tauri-appimage-test  # check that the AppImage draws its window, needs Docker
+make cli-static           # build the static musl oink binary
+make cli-static-test      # test the static binary on Debian 11 and Alpine, needs Docker
 ```
 
 The page in `players/tauri/ui/` has no build step. Restart the player to see a
