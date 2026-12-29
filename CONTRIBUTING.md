@@ -11,7 +11,8 @@ in GitHub issues. Use plain Markdown so the pages can move into a documentation 
 ## Requirements
 
 You need only Rust stable, because the terminal player has no system
-dependencies.
+dependencies. To build the portable Linux AppImage or run its tests, you also
+need Docker.
 
 ## Commands
 
@@ -85,6 +86,30 @@ make tauri-package   # build the installers, needs the Tauri CLI
 
 The page in `players/tauri/ui/` has no build step. Restart the player to see a
 change. See [Play on a computer](docs/desktop.md) for the setup.
+
+For a portable Linux build, the desktop player has an AppImage target and a
+static terminal binary target. `make cli-static` needs Rust. The AppImage
+targets and the tests need Docker. `ARCH` is `x86_64` or `aarch64` and defaults
+to the host architecture. Building or testing the other architecture uses
+emulation and is slow. On macOS, the Docker targets work with Docker Desktop,
+including Apple Silicon.
+
+```sh
+make tauri-appimage                 # build target/linux/ARCH/oink-0.1.0-ARCH.AppImage
+make tauri-appimage-test            # test the AppImage in clean containers
+make tauri-appimage-test DISPLAY_SERVER=auto|wayland|x11|both
+make cli-static                     # build the static musl oink binary
+make cli-static-test                # test the static binary on Debian 11 and Alpine
+```
+
+`DISPLAY_SERVER=auto` follows the current session: Wayland on a Wayland
+session, X11 on an X11 session, and both tests headless when there is no
+graphical session. To test both before sharing an AppImage, run
+`make tauri-appimage-test DISPLAY_SERVER=both`. The AppImage tests cover
+Debian 11, Debian 12, Rocky Linux 9, Fedora, Arch, and Alpine; Arch is skipped
+on `aarch64` because it has no official arm64 Docker image. See
+[Play on a computer](docs/desktop.md) for the AppImage details and
+[Play in a terminal](docs/terminal.md) for the static binary.
 
 ## Run the player
 

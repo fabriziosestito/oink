@@ -1,0 +1,94 @@
+--- a/anylinux.c
++++ b/anylinux.c
+@@ -327 +327,10 @@
+-static char* const* create_cleaned_env(char* const* original_env) {
++static int env_name_eq(const char *entry, const char *name) {
++	size_t n = strlen(name);
++	return strncmp(entry, name, n) == 0 && entry[n] == '=';
++}
++
++static int env_name_starts(const char *entry, const char *prefix) {
++	return strncmp(entry, prefix, strlen(prefix)) == 0;
++}
++
++static char* const* create_cleaned_env(char* const* original_env, int strip_bundle) {
+@@ -340,0 +350 @@
++	const char *hostpath = strip_bundle ? getenv("HOSTPATH") : NULL;
+@@ -343,0 +354,68 @@
++		if (strip_bundle) {
++			const char *entry = original_env[i];
++			const char *eq = strchr(entry, '=');
++			const char *value = eq ? eq + 1 : "";
++			// AppImage-only variables must not reach host programs.
++			if (env_name_eq(entry, "APPDIR") ||
++			    env_name_starts(entry, "SHARUN_") ||
++			    env_name_eq(entry, "HOSTPATH") ||
++			    env_name_starts(entry, "HOST_") ||
++			    env_name_starts(entry, "REAL_") ||
++			    env_name_starts(entry, "APPIMAGE") ||
++			    env_name_eq(entry, "APPOFFSET") ||
++			    env_name_eq(entry, "ARG0") ||
++			    env_name_eq(entry, "OWD") ||
++			    env_name_starts(entry, "URUNTIME") ||
++			    env_name_eq(entry, "GIO_LAUNCH_DESKTOP") ||
++			    env_name_starts(entry, "CROSS_LIBC_DLOPEN_") ||
++			    env_name_starts(entry, "GDK_PIXBUF_MODULE")) {
++				should_copy = 0;
++				continue;
++			}
++			if (env_name_eq(entry, "PATH")) {
++				if (hostpath && *hostpath) {
++					size_t len = 5 + strlen(hostpath) + 1;
++					new_env[new_env_index] = malloc(len);
++					if (new_env[new_env_index]) {
++						snprintf(new_env[new_env_index], len, "PATH=%s", hostpath);
++						new_env_index++;
++					}
++				} else {
++					new_env[new_env_index++] = strdup(entry);
++				}
++				continue;
++			}
++			if (env_name_eq(entry, "XDG_DATA_DIRS")) {
++				char *copy = strdup(value);
++				char *out = malloc(strlen(value) + 1);
++				if (copy && out) {
++					char *saveptr = NULL;
++					char *token = strtok_r(copy, ":", &saveptr);
++					size_t out_len = 0;
++					while (token) {
++						if (!strstr(token, appdir) && *token) {
++							if (out_len) out[out_len++] = ':';
++							memcpy(out + out_len, token, strlen(token));
++							out_len += strlen(token);
++						}
++						token = strtok_r(NULL, ":", &saveptr);
++					}
++					out[out_len] = '\0';
++					if (out_len) {
++						size_t len = 14 + out_len + 1;
++						new_env[new_env_index] = malloc(len);
++						if (new_env[new_env_index]) {
++							snprintf(new_env[new_env_index], len, "XDG_DATA_DIRS=%s", out);
++							new_env_index++;
++						}
++					}
++				}
++				free(copy);
++				free(out);
++				continue;
++			}
++			if (strstr(value, appdir)) {
++				should_copy = 0;
++				continue;
++			}
++		}
+@@ -424 +502 @@
+-		env = create_cleaned_env(envp);
++		env = create_cleaned_env(envp, 1);
+@@ -458 +536 @@
+-			env = create_cleaned_env(envp);
++			env = create_cleaned_env(envp, 1);
+@@ -469 +547 @@
+-				env = create_cleaned_env(envp);
++				env = create_cleaned_env(envp, 0);

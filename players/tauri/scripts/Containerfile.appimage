@@ -1,0 +1,68 @@
+# Build image for the portable Linux AppImage of the desktop player.
+#
+# The base image is pinned by digest by build-appimage.sh. The download
+# URLs and checksums below are passed as build arguments by that script.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG TAURI_CLI_URL
+ARG TAURI_CLI_SHA256
+ARG QUICK_SHARUN_URL
+ARG QUICK_SHARUN_SHA256
+ARG URUNTIME_URL
+ARG URUNTIME_SHA256
+ARG ANYLINUX_C_URL
+ARG ANYLINUX_C_SHA256
+
+COPY anylinux-clean-env.patch /tmp/anylinux-clean-env.patch
+
+RUN pacman -Syu --noconfirm --needed \
+        base-devel \
+        rust \
+        webkit2gtk-4.1 \
+        gtk3 \
+        librsvg \
+        webp-pixbuf-loader \
+        patchelf \
+        xorg-server-xvfb \
+        xorg-xauth \
+        bubblewrap \
+        xdg-dbus-proxy \
+        dbus \
+        glib-networking \
+        gst-plugins-base \
+        gst-plugins-good \
+        gsettings-desktop-schemas \
+        shared-mime-info \
+        hicolor-icon-theme \
+        hyphen \
+        curl \
+        tar \
+        xz \
+        zstd \
+        file \
+    && pacman -Scc --noconfirm
+
+# Pin and verify the Tauri CLI, quick-sharun, and the AppImage runtime.
+# Download to /tmp first; some overlay filesystems fail direct curl writes
+# to directories in the lower image layer.
+RUN mkdir -p /opt/oink \
+    && curl -fsSL "$TAURI_CLI_URL" -o /tmp/tauri-cli.tgz \
+    && echo "$TAURI_CLI_SHA256  /tmp/tauri-cli.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/tauri-cli.tgz -C /tmp cargo-tauri \
+    && install -m 0755 /tmp/cargo-tauri /usr/local/bin/cargo-tauri \
+    && curl -fsSL "$QUICK_SHARUN_URL" -o /tmp/quick-sharun.sh \
+    && echo "$QUICK_SHARUN_SHA256  /tmp/quick-sharun.sh" | sha256sum -c - \
+    && install -m 0555 /tmp/quick-sharun.sh /opt/oink/quick-sharun.sh \
+    && curl -fsSL "$URUNTIME_URL" -o /tmp/uruntime \
+    && echo "$URUNTIME_SHA256  /tmp/uruntime" | sha256sum -c - \
+    && install -m 0555 /tmp/uruntime /opt/oink/uruntime \
+    && rm /tmp/tauri-cli.tgz /tmp/cargo-tauri /tmp/quick-sharun.sh /tmp/uruntime \
+    && grep -q 'Anylinux-sharun/releases/download/3.12.2' /opt/oink/quick-sharun.sh \
+    && grep -q 'appimagetool/releases/download/0.7.2' /opt/oink/quick-sharun.sh \
+    && curl -fsSL "$ANYLINUX_C_URL" -o /tmp/anylinux.c \
+    && echo "$ANYLINUX_C_SHA256  /tmp/anylinux.c" | sha256sum -c - \
+    && patch /tmp/anylinux.c < /tmp/anylinux-clean-env.patch \
+    && gcc -shared -fPIC -O2 -o /opt/oink/anylinux.so /tmp/anylinux.c -ldl \
+    && rm /tmp/anylinux.c /tmp/anylinux-clean-env.patch \
+    && chmod 0555 /opt/oink/anylinux.so

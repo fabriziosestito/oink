@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package docs docs-build docs-serve pr-check
+.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package tauri-appimage tauri-appimage-test cli-static cli-static-test docs docs-build docs-serve pr-check
 
 all: build
 
@@ -191,6 +191,36 @@ tauri-lint:
 
 tauri-package:
 	cd players/tauri && cargo tauri build
+
+# Portable Linux builds. ARCH is x86_64 or aarch64 and defaults to the host
+# architecture. Building the other architecture uses emulation and is slow.
+# Docker (or DOCKER=podman) is needed for the AppImage and its tests.
+#   make tauri-appimage [ARCH=...]        build target/linux/ARCH/oink-0.1.0-ARCH.AppImage
+#                                        (bundles glibc, WebKitGTK, GTK, Mesa, and all libraries)
+#   make tauri-appimage-test [DISPLAY_SERVER=auto|wayland|x11|both]
+#                                        test the AppImage in clean distro containers
+#   make cli-static [ARCH=...]            build the static musl oink binary
+#   make cli-static-test [ARCH=...]       test the static binary on Debian 11 and Alpine
+HOST_ARCH := $(shell uname -m | sed -e 's/arm64/aarch64/' -e 's/amd64/x86_64/')
+ARCH ?= $(HOST_ARCH)
+DOCKER ?= docker
+DISPLAY_SERVER ?= auto
+TAURI_APPIMAGE := target/linux/$(ARCH)/oink-0.1.0-$(ARCH).AppImage
+CLI_STATIC := target/linux/$(ARCH)/oink-$(ARCH)-musl
+
+tauri-appimage:
+	players/tauri/scripts/build-appimage.sh "$(ARCH)" "$(DOCKER)"
+	@echo "AppImage: $(TAURI_APPIMAGE)"
+
+tauri-appimage-test:
+	players/tauri/scripts/test-appimage.sh "$(ARCH)" "$(DISPLAY_SERVER)" "$(DOCKER)"
+
+cli-static:
+	players/tauri/scripts/build-cli-static.sh "$(ARCH)"
+	@echo "Static binary: $(CLI_STATIC)"
+
+cli-static-test:
+	players/tauri/scripts/test-cli-static.sh "$(ARCH)" "$(DOCKER)"
 
 # Fails when a pull request has no assignee or no label. CI runs it too.
 pr-check:

@@ -1,0 +1,17 @@
+# Test tools image for the AppImage tests. It contains the display servers,
+# compositor, screenshot tools, and session bus. The application itself runs
+# in separate clean distro containers, never in this image.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        dbus \
+        xvfb \
+        x11-utils \
+        xdotool \
+        imagemagick \
+        sway \
+        grim \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
