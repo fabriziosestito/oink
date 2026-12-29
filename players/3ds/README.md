@@ -26,11 +26,11 @@ cache.
   carries the running title on the left and the top bar values on the right,
   over a thin rule; the foot line carries the bottom bar values and the page
   number. A paper texture and the shade of the spine near the hinge sit
-  behind both pages. A dialog scene shows the speaker's portrait beside the
-  first lines of the prose, on the side the scene names, and applies the mood
-  style to the prose. An image scene shows its prose and offers Show picture
-  on the last reading page; the picture shows full page on the top screen, or
-  the alt text when it does not load.
+  behind both pages. A dialog scene puts the speaker's name above the prose
+  and applies the mood style; Show picture opens the speaker's portrait full
+  page. An image scene keeps the prose and offers Show picture on the last
+  reading page; the picture shows full page on the top screen, or the alt text
+  when it does not load.
 - The touch page shows the story choices as a numbered book list, with
   underlines on the choices and a wash on the pressed row. Before the last
   reading page of a scene the list is empty. A scene with a picture adds one

@@ -214,17 +214,6 @@ impl Story {
         }
     }
 
-    /// The portrait of a dialog-layout scene and whether it sits on the
-    /// right of the prose. `None` for the other layouts or when the game
-    /// carries no portrait for the speaker.
-    pub fn dialog_portrait(&self) -> Option<(&str, bool)> {
-        if self.scene.mode != "dialog" {
-            return None;
-        }
-        let name = self.portrait_image()?;
-        Some((name, self.scene.side.as_deref() == Some("right")))
-    }
-
     /// The running fight, when the scene shows one.
     pub fn combat(&self) -> Option<&content::CombatScene> {
         self.scene.combat.as_ref()
@@ -465,9 +454,6 @@ impl Mark {
 pub struct Block {
     pub mark: Option<Mark>,
     pub pieces: Vec<Piece>,
-    /// True for a prose paragraph of the scene, where the dialog portrait
-    /// floats and the mood style applies.
-    pub prose: bool,
 }
 
 impl Block {
@@ -482,7 +468,6 @@ impl Block {
                     look: *look,
                 })
                 .collect(),
-            prose: false,
         }
     }
 
@@ -499,7 +484,6 @@ impl Block {
                     },
                 })
                 .collect(),
-            prose: true,
         }
     }
 }

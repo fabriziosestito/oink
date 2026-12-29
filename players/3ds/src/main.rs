@@ -118,16 +118,6 @@ const FOOT_Y: f32 = 380.0;
 /// The room of the mark in front of a check, fight, or notice line.
 const MARK_W: f32 = 17.0;
 const LINES_PER_PAGE: usize = 23;
-/// The dialog portrait column beside the prose: 42% of the page width, the
-/// same share the desktop theme gives it, and eight lines tall.
-const PORTRAIT_W: f32 = 88.0;
-const PORTRAIT_GAP: f32 = 10.0;
-const PORTRAIT_LINES: usize = 8;
-const PORTRAIT_H: f32 = PORTRAIT_LINES as f32 * LINE_H;
-/// The prose column beside the portrait, and the indent that puts the prose
-/// on the right of a left portrait.
-const PROSE_NARROW_W: f32 = PROSE_MAX_W - PORTRAIT_W - PORTRAIT_GAP;
-const PROSE_INDENT_RIGHT: f32 = PORTRAIT_W + PORTRAIT_GAP;
 /// The fight card at the top of a combat scene: two fighter columns with the
 /// swords mark between them, before the round lines.
 const FIGHT_SLOTS: usize = 4;
@@ -480,14 +470,11 @@ struct Span {
     x: f32,
 }
 
-/// A picture or card that takes the place of some lines of the page.
+/// A card or thumbnail that takes the place of some lines of the page.
 #[derive(Clone)]
 enum PageBlock {
     /// The fight card, on the first of its `FIGHT_SLOTS` lines.
     Fight,
-    /// The dialog portrait beside the first line of the prose, on the side
-    /// the scene names.
-    Portrait { name: String, right: bool },
     /// The item thumbnail beside the first lines of an inventory entry.
     Thumb { name: String },
 }
@@ -916,36 +903,6 @@ unsafe fn ensure_picture(
             });
             *pending = Some((name.to_owned(), receiver));
         }
-    }
-}
-
-/// Draws the dialog portrait column beside the prose: the portrait fitted in
-/// its box, or a washed box while the decode runs.
-unsafe fn draw_portrait(image: Option<&images::Image>, right: bool, loading: bool, y: f32) {
-    let x = if right {
-        TEXT_X + PROSE_MAX_W - PORTRAIT_W
-    } else {
-        TEXT_X
-    };
-    if let Some(image) = image {
-        let w = image.subtex.width as f32;
-        let h = image.subtex.height as f32;
-        let scale = (PORTRAIT_W / w).min(PORTRAIT_H / h).min(1.0);
-        let left = x + (PORTRAIT_W - w * scale) / 2.0;
-        let top = y + (PORTRAIT_H - h * scale) / 2.0;
-        draw_image_at(
-            C2D_Image {
-                tex: image.tex,
-                subtex: &image.subtex,
-            },
-            left,
-            top,
-            0.55,
-            scale,
-            scale,
-        );
-    } else if loading {
-        rect_solid(x, y, 0.5, PORTRAIT_W, PORTRAIT_H, WASH);
     }
 }
 
@@ -1389,8 +1346,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     current_lines.clone_from(cached);
                 } else {
                     if let Some(story) = story.as_ref() {
-                        let portrait = story.dialog_portrait();
-                        let mut floated = false;
                         for (i, block) in story.blocks.iter().enumerate() {
                             if i > 0 {
                                 current_lines.push(PageLine::plain("", false));
@@ -1402,43 +1357,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                     PageLine::block(PageBlock::Fight),
                                 );
                                 continue;
-                            }
-                            if block.prose && !floated {
-                                if let Some((name, right)) = portrait {
-                                    floated = true;
-                                    let start = current_lines.len();
-                                    let wrapped =
-                                        wrap_pieces_with(&rig, &block.pieces, SCALE, |line| {
-                                            if line < PORTRAIT_LINES {
-                                                PROSE_NARROW_W
-                                            } else {
-                                                PROSE_MAX_W
-                                            }
-                                        });
-                                    for (n, spans) in wrapped.into_iter().enumerate() {
-                                        let beside = n < PORTRAIT_LINES;
-                                        let indent = if beside && !right {
-                                            PROSE_INDENT_RIGHT
-                                        } else {
-                                            0.0
-                                        };
-                                        current_lines.push(PageLine {
-                                            spans,
-                                            heading: false,
-                                            mark: None,
-                                            indent,
-                                            block: (n == 0).then(|| PageBlock::Portrait {
-                                                name: name.to_owned(),
-                                                right,
-                                            }),
-                                        });
-                                    }
-                                    let produced = current_lines.len() - start;
-                                    for _ in produced..PORTRAIT_LINES {
-                                        current_lines.push(PageLine::plain("", false));
-                                    }
-                                    continue;
-                                }
                             }
                             let indent = if block.mark.is_some() { MARK_W } else { 0.0 };
                             let wrapped =
@@ -2870,12 +2788,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                             if let Some(combat) = story.as_ref().and_then(Story::combat) {
                                 draw_fight_card(&rig, &mut marks, combat, y);
                             }
-                        }
-                        PageBlock::Portrait { name, right } => {
-                            ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
-                            let image = picture_cache.peek(name);
-                            let loading = picture_loading(&pending, name);
-                            draw_portrait(image, *right, loading, y);
                         }
                         PageBlock::Thumb { name } => {
                             ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);

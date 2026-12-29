@@ -146,10 +146,10 @@ outcome of a roll, a gain or a loss, and a fighter close to defeat.
 
 A fight card shows both fighters in two columns, with a life bar, hit points,
 and attack, then the lines of the last round in muted grey. A dialog scene
-shows the speaker's portrait beside the prose, on the side the scene names,
-with the mood style on the prose. An image scene keeps the prose and offers
-**Show picture** on the touch screen; the picture opens full page, or the alt
-text shows in brackets when the picture does not load.
+puts the speaker's name above the prose and applies the mood style; **Show
+picture** opens the speaker's portrait full page. An image scene keeps the
+prose and offers **Show picture** on the touch screen; the picture opens full
+page, or the alt text shows in brackets when the picture does not load.
 
 ![A scene on a 3DS, with two inventory notices marked and washed, and the bottom bar values at the foot of the page](../assets/player-3ds-notices.png)
 
