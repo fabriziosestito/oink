@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=oink
+Comment=Play gamebooks as a book
+Exec=oink %F
+Icon=oink
+Terminal=false
+Categories=Game;
+MimeType=application/x-oink;
+StartupWMClass=oink
