@@ -38,6 +38,23 @@ make tauri-package
 
 The results are in `players/tauri/target/release/bundle/`.
 
+## Build an AppImage for any Linux
+
+The AppImage from `make tauri-package` needs a glibc at least as new as the one
+on the computer that built it. To build one that carries its own glibc and
+WebKitGTK, use Docker:
+
+```sh
+make tauri-appimage
+```
+
+The result is `target/appimage/oink-<arch>.AppImage`, for the architecture of
+your computer. The build runs in an Arch Linux container, so it also works on
+macOS.
+
+If the AppImage does not start because the system has no FUSE, add
+`--appimage-extract-and-run`.
+
 ## Add a game
 
 1. Pack the game into one file:

@@ -1,6 +1,6 @@
 # oink - gamebooks on e-ink
 
-.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-paper 3ds-fonts 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package docs docs-build docs-serve pr-check
+.PHONY: all build run test check fmt lint clean kobo-demo kobo-sim kobo-test kobo-lint kobo-package kobo-install 3ds 3ds-game 3ds-demo 3ds-art 3ds-logo 3ds-dice 3ds-marks 3ds-paper 3ds-fonts 3ds-fetch 3ds-release 3ds-lint 3ds-test 3ds-copy tauri tauri-test tauri-lint tauri-package tauri-appimage tauri-appimage-test docs docs-build docs-serve pr-check
 
 all: build
 
@@ -197,6 +197,8 @@ $(ROMFS_3DS)/fonts/literata-15.bcfnt:
 #   make tauri-test     run the tests
 #   make tauri-lint     formatting and clippy
 #   make tauri-package  build the installers, with the Tauri CLI
+#   make tauri-appimage       build a Linux AppImage with its own glibc, needs Docker
+#   make tauri-appimage-test  start that AppImage on an old Ubuntu, needs Docker
 tauri:
 	cd players/tauri && cargo run
 
@@ -209,6 +211,18 @@ tauri-lint:
 
 tauri-package:
 	cd players/tauri && cargo tauri build
+
+ARCH_IMAGE := ghcr.io/pkgforge-dev/archlinux@sha256:e10cafa19eee3d416be0ee4a23bf5d921736cfdd442af1aa1809dfa8290902af
+
+tauri-appimage:
+	docker run --rm -v "$(CURDIR)":/oink $(ARCH_IMAGE) sh /oink/players/tauri/scripts/build-appimage.sh
+
+# WebKit starts its own sandbox, which the default seccomp profile blocks.
+tauri-appimage-test:
+	docker run --rm --security-opt seccomp=unconfined \
+		-v "$(CURDIR)/target/appimage/oink-$$(uname -m | sed s/arm64/aarch64/).AppImage":/oink.AppImage:ro \
+		-v "$(CURDIR)/players/tauri/scripts/test-appimage.sh":/test.sh:ro \
+		ubuntu:20.04 sh /test.sh
 
 # Fails when a pull request has no assignee or no label. CI runs it too.
 pr-check:
