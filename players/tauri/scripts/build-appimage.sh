@@ -11,7 +11,8 @@ OUT="$PWD/target/appimage"
 
 # The container runs as root. Give the files back to the owner of the checkout.
 OWNER="$(stat -c %u:%g Makefile)"
-trap 'chown -f "$OWNER" target; chown -Rf "$OWNER" "$OUT" players/tauri/gen players/tauri/ui/dice' EXIT
+trap 'chown -f "$OWNER" target || :
+    chown -Rf "$OWNER" "$OUT" players/tauri/gen players/tauri/ui/dice || :' EXIT
 
 pacman -Syu --noconfirm --needed base-devel rust webkit2gtk-4.1 bubblewrap \
     xdg-dbus-proxy glib-networking hyphen-en patchelf strace wget xorg-server-xvfb
