@@ -111,11 +111,15 @@ jobs:
       - name: Test
         run: make tauri-appimage-test
 
+      # A plain artifact upload drops the executable bit.
+      - name: Pack
+        run: tar -C target/appimage -cf oink-appimage-x86_64.tar oink-x86_64.AppImage
+
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oink-appimage
-          path: target/appimage/*.AppImage
+          path: oink-appimage-x86_64.tar
+          archive: false
 
   cli-static:
     name: cli-static
@@ -135,11 +139,14 @@ jobs:
       - name: Test
         run: make cli-static-test
 
+      - name: Pack
+        run: tar -C target/x86_64-unknown-linux-musl/release -czf oink-cli-x86_64.tar.gz oink
+
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oink-cli-static
-          path: target/x86_64-unknown-linux-musl/release/oink
+          path: oink-cli-x86_64.tar.gz
+          archive: false
 
   zizmor:
     name: zizmor
