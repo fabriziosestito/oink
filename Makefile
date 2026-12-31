@@ -224,21 +224,21 @@ tauri-appimage-test:
 		-v "$(CURDIR)/players/tauri/scripts/test-appimage.sh":/test.sh:ro \
 		ubuntu:20.04 sh /test.sh
 
-# Static Linux builds. ARCH is x86_64 or aarch64 and defaults to the host
-# architecture.
-#   make cli-static [ARCH=...]            build the static musl oink binary
-#   make cli-static-test [ARCH=...]       test the static binary on Debian 11 and Alpine
-HOST_ARCH := $(shell uname -m | sed -e 's/arm64/aarch64/' -e 's/amd64/x86_64/')
-ARCH ?= $(HOST_ARCH)
-DOCKER ?= docker
-CLI_STATIC := target/linux/$(ARCH)/oink-$(ARCH)-musl
+# Static Linux binary of the terminal player. ARCH is x86_64 or aarch64.
+ARCH ?= $(shell uname -m | sed s/arm64/aarch64/)
+MUSL_TARGET := $(ARCH)-unknown-linux-musl
 
 cli-static:
-	players/tauri/scripts/build-cli-static.sh "$(ARCH)"
-	@echo "Static binary: $(CLI_STATIC)"
+	rustup target add $(MUSL_TARGET)
+	RUSTFLAGS="-C linker=rust-lld" cargo build --release --locked -p oink-cli --target $(MUSL_TARGET)
 
 cli-static-test:
-	players/tauri/scripts/test-cli-static.sh "$(ARCH)" "$(DOCKER)"
+	for image in debian:11 alpine:3.22; do \
+		docker run --rm --platform linux/$(ARCH) \
+			-v "$(CURDIR)/target/$(MUSL_TARGET)/release/oink":/oink:ro \
+			-v "$(CURDIR)/examples/high-pass":/game:ro \
+			$$image /oink run /game --seed 7 --choices 1,1,1,1,1,1,1 || exit 1; \
+	done
 
 # Fails when a pull request has no assignee or no label. CI runs it too.
 pr-check:

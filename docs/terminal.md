@@ -155,34 +155,13 @@ Plain text has no panels, no save menu, and no dice page.
 
 ## Build a static binary
 
-To build `oink` as a static musl binary for Linux, run:
+A static binary runs on any Linux distribution, because it needs no system
+libraries. To build one with [rustup](https://rustup.rs), on Linux or macOS, run:
 
 ```sh
 make cli-static
 ```
 
-This writes `target/linux/<arch>/oink-<arch>-musl`, where `<arch>` is
-`x86_64` or `aarch64`. The architecture defaults to the host architecture. Use
-`ARCH=...` to choose the other one:
-
-```sh
-make cli-static ARCH=aarch64
-```
-
-The binary is statically linked and does not use the system glibc or any
-other system library. You can run it on systems with glibc or musl, for example:
-
-```sh
-./target/linux/x86_64/oink-x86_64-musl run examples/high-pass --seed 7 --choices 1,1,1,1,1,1,1
-```
-
-To check that the binary is static and run the demo on Debian 11 and Alpine,
-run:
-
-```sh
-make cli-static-test
-```
-
-This needs Docker. Results are saved in
-`target/linux/<arch>/test-results/static/`. Testing `aarch64` on an `x86_64`
-host, or the reverse, uses emulation and is slow.
+The result is `target/<arch>-unknown-linux-musl/release/oink`, for the
+architecture of your computer. To choose the other one, add `ARCH=x86_64` or
+`ARCH=aarch64`.
