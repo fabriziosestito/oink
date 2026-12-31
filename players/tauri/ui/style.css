@@ -58,11 +58,15 @@ button:disabled { cursor: default; opacity: .4; }
   position: absolute;
   inset: 23px 29px 21px;
   border-radius: 3px;
-  background: repeating-linear-gradient(90deg, var(--edges));
+  background: repeating-linear-gradient(90deg, var(--edges)) left, repeating-linear-gradient(270deg, var(--edges)) right;
+  background-size: 40px 100%;
+  background-repeat: no-repeat;
   box-shadow: 0 1px 4px rgb(0 0 0 / .6);
 }
 .cover::after {
-  background: repeating-linear-gradient(var(--edges));
+  background: repeating-linear-gradient(180deg, var(--edges)) top, repeating-linear-gradient(0deg, var(--edges)) bottom;
+  background-size: 100% 40px;
+  background-repeat: no-repeat;
   clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 40px, calc(100% - 40px) calc(100% - 40px), 100% 100%, 0 100%, 40px calc(100% - 40px), 40px 40px);
 }
 :is([data-look="eink"], [data-full="true"]) .cover { display: none; }
