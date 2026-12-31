@@ -38,6 +38,8 @@ export OUTNAME="oink-$(uname -m).AppImage"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' players/tauri/Cargo.toml | head -n 1)"
 export VERSION
 mkdir -p "$OUT"
+# The packages are not pinned, so record which versions went into this build.
+pacman -Q >"$OUT/packages.txt"
 sh /tmp/quick-sharun /usr/bin/oink
 # Without a GPU, WebKit's DMA-BUF renderer often leaves the window blank.
 echo '[ -r /dev/dri/renderD128 ] || export WEBKIT_DISABLE_DMABUF_RENDERER=1' \
