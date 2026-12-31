@@ -40,7 +40,7 @@
     box-shadow: 0 0 1px rgb(40 32 22 / .6), 0 8px 18px rgb(40 32 22 / .24), 0 24px 60px 8px rgb(40 32 22 / .5);
   }
   &[data-pages="one"] .cover { left: calc(var(--pw) * -0.0300); background-image: url(textures/oink/book-single.webp); }
-  & .cover::after { content: none; }
+  & .cover::before, & .cover::after { content: none; }
 
   & .page { padding-left: calc(var(--pw) * .11); background-color: var(--paper); background-blend-mode: multiply; }
   & .page.right::before { background-color: var(--paper); background-blend-mode: multiply; }

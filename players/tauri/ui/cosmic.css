@@ -48,6 +48,7 @@
     background: url(textures/cosmic/vellum.webp) 0 / 100% 100%;
     box-shadow: none;
     filter: brightness(.6) saturate(.7);
+    clip-path: none;
     transform: rotate(-.5deg);
   }
   & .cover::after { inset: 4px 5px 4px 50%; transform: rotate(.45deg) scaleX(-1); }

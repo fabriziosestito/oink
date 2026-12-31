@@ -11,6 +11,7 @@
   --paper: #f3dfb4;
   --title: Pirata, Garamond, serif;
   --sheet: url(textures/book/page.webp);
+  --edges: #cbb083 0 1.5px, #7d5f3b 1.5px 2.5px, #dcc598 2.5px 4px;
 }
 :root[data-look="eink"] {
   --ink: #161616;
@@ -52,13 +53,17 @@ button:disabled { cursor: default; opacity: .4; }
   box-shadow: 0 5px 10px rgb(10 3 0 / .7), 0 26px 60px 12px rgb(10 3 0 / .75);
 }
 [data-pages="one"] .cover { background-image: url(textures/book/cover-single.webp); }
-.cover::after {
+.cover::before, .cover::after {
   content: "";
   position: absolute;
   inset: 23px 29px 21px;
   border-radius: 3px;
-  background: repeating-linear-gradient(90deg, #cbb083 0 1.5px, #7d5f3b 1.5px 2.5px, #dcc598 2.5px 4px);
+  background: repeating-linear-gradient(90deg, var(--edges));
   box-shadow: 0 1px 4px rgb(0 0 0 / .6);
+}
+.cover::after {
+  background: repeating-linear-gradient(var(--edges));
+  clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 40px, calc(100% - 40px) calc(100% - 40px), 100% 100%, 0 100%, 40px calc(100% - 40px), 40px 40px);
 }
 :is([data-look="eink"], [data-full="true"]) .cover { display: none; }
 
