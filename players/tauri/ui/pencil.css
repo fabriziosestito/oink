@@ -12,6 +12,7 @@
   --paper: #f7f6f2;
   --title: Fredericka, Averia, serif;
   --sheet: url(textures/pencil/page.webp);
+  --edges: #f2f1ec 0 2px, #2b2b2b 2px 3px, #d6d5d0 3px 5px;
 }
 
 [data-look="pencil"] {
@@ -36,7 +37,7 @@
   & #book { line-height: 1.4; }
   & .cover { background-image: url(textures/pencil/cover.webp); border-radius: 12px; box-shadow: 0 12px 30px 4px rgb(0 0 0 / .6); }
   &[data-pages="one"] .cover { background-image: url(textures/pencil/cover-single.webp); }
-  & .cover::after { background: repeating-linear-gradient(90deg, #f2f1ec 0 2px, #2b2b2b 2px 3px, #d6d5d0 3px 5px); box-shadow: 0 0 0 1.5px #1c1c1c; }
+  & .cover::before { box-shadow: 0 0 0 1.5px #1c1c1c; }
 
   & .page { padding-left: calc(var(--pw) * .125); }
   & .page::after { background: linear-gradient(270deg, rgb(0 0 0 / .34), rgb(0 0 0 / .1) 4%, transparent 9%); }
