@@ -55,6 +55,12 @@ macOS.
 If the AppImage does not start because the system has no FUSE, add
 `--appimage-extract-and-run`.
 
+If the window stays blank, turn off the DMA-BUF renderer of WebKit:
+
+```sh
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./oink-x86_64.AppImage
+```
+
 ## Add a game
 
 1. Pack the game into one file:

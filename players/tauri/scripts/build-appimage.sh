@@ -39,5 +39,6 @@ export VERSION
 mkdir -p "$OUT"
 sh /tmp/quick-sharun /usr/bin/oink
 # Without a GPU, WebKit's DMA-BUF renderer often leaves the window blank.
-echo 'WEBKIT_DISABLE_DMABUF_RENDERER=1' >>"$APPDIR/.env"
+echo '[ -r /dev/dri/renderD128 ] || export WEBKIT_DISABLE_DMABUF_RENDERER=1' \
+    >"$APPDIR/bin/webkit-dmabuf.hook"
 sh /tmp/quick-sharun --make-appimage
