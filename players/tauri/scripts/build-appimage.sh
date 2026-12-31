@@ -9,6 +9,10 @@ TOOLS="https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/$QUICK_
 cd "$(dirname "$0")/../../.."
 OUT="$PWD/target/appimage"
 
+# The container runs as root. Give the files back to the owner of the checkout.
+OWNER="$(stat -c %u:%g Makefile)"
+trap 'chown -f "$OWNER" target; chown -Rf "$OWNER" "$OUT" players/tauri/gen players/tauri/ui/dice' EXIT
+
 pacman -Syu --noconfirm --needed base-devel rust webkit2gtk-4.1 bubblewrap \
     xdg-dbus-proxy glib-networking hyphen-en patchelf strace wget xorg-server-xvfb
 wget -q "$TOOLS/get-debloated-pkgs.sh" -O /tmp/get-debloated-pkgs
@@ -37,7 +41,3 @@ sh /tmp/quick-sharun /usr/bin/oink
 # Without a GPU, WebKit's DMA-BUF renderer often leaves the window blank.
 echo 'WEBKIT_DISABLE_DMABUF_RENDERER=1' >>"$APPDIR/.env"
 sh /tmp/quick-sharun --make-appimage
-
-OWNER="$(stat -c %u:%g Makefile)"
-chown "$OWNER" target
-chown -R "$OWNER" "$OUT" players/tauri/gen players/tauri/ui/dice
