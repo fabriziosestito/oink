@@ -25,9 +25,10 @@
     position: fixed;
     z-index: -1;
     pointer-events: none;
-    left: calc(var(--side) * .06);
+    --loot: min(calc(var(--side) * .84), 24vh);
+    left: calc(var(--side) - var(--loot) * 1.12);
     bottom: 5%;
-    width: calc(var(--side) * .84);
+    width: var(--loot);
     aspect-ratio: 620 / 1130;
     background: url(textures/pencil/loot.webp) center / contain no-repeat;
     filter: drop-shadow(5px 7px 3px rgb(0 0 0 / .55));

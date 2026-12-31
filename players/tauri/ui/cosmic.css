@@ -22,10 +22,11 @@
   & body::before {
     content: "";
     position: fixed;
-    right: calc(var(--side) * -.06);
+    --crystal: min(calc(var(--side) * 1.36), 32vh);
+    right: calc(var(--side) - var(--crystal) * .78);
     bottom: 2%;
     z-index: 1;
-    width: calc(var(--side) * 1.36);
+    width: var(--crystal);
     aspect-ratio: 552 / 578;
     pointer-events: none;
     background: url(textures/cosmic/crystal.webp) center / contain no-repeat;
