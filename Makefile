@@ -213,6 +213,7 @@ tauri-package:
 	cd players/tauri && cargo tauri build
 
 ARCH_IMAGE := ghcr.io/pkgforge-dev/archlinux@sha256:e10cafa19eee3d416be0ee4a23bf5d921736cfdd442af1aa1809dfa8290902af
+UBUNTU_IMAGE := ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
 
 tauri-appimage:
 	docker run --rm -v "$(CURDIR)":/oink $(ARCH_IMAGE) sh /oink/players/tauri/scripts/build-appimage.sh
@@ -220,23 +221,25 @@ tauri-appimage:
 # WebKit starts its own sandbox, which the default seccomp profile blocks.
 tauri-appimage-test:
 	docker run --rm --security-opt seccomp=unconfined \
-		-v "$(CURDIR)/target/appimage/oink-$$(uname -m | sed s/arm64/aarch64/).AppImage":/oink.AppImage:ro \
-		-v "$(CURDIR)/players/tauri/scripts/test-appimage.sh":/test.sh:ro \
-		ubuntu:20.04 sh /test.sh
+		--mount type=bind,src="$(CURDIR)/target/appimage/oink-$$(uname -m | sed s/arm64/aarch64/).AppImage",dst=/oink.AppImage,readonly \
+		--mount type=bind,src="$(CURDIR)/players/tauri/scripts/test-appimage.sh",dst=/test.sh,readonly \
+		$(UBUNTU_IMAGE) sh /test.sh
 
 # Static Linux binary of the terminal player. ARCH is x86_64 or aarch64.
 ARCH ?= $(shell uname -m | sed s/arm64/aarch64/)
 MUSL_TARGET := $(ARCH)-unknown-linux-musl
+DEBIAN_IMAGE := debian:11@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9
+ALPINE_IMAGE := alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 cli-static:
 	rustup target add $(MUSL_TARGET)
 	RUSTFLAGS="-C linker=rust-lld" cargo build --release --locked -p oink-cli --target $(MUSL_TARGET)
 
 cli-static-test:
-	for image in debian:11 alpine:3.22; do \
+	for image in $(DEBIAN_IMAGE) $(ALPINE_IMAGE); do \
 		docker run --rm --platform linux/$(ARCH) \
-			-v "$(CURDIR)/target/$(MUSL_TARGET)/release/oink":/oink:ro \
-			-v "$(CURDIR)/examples/high-pass":/game:ro \
+			--mount type=bind,src="$(CURDIR)/target/$(MUSL_TARGET)/release/oink",dst=/oink,readonly \
+			--mount type=bind,src="$(CURDIR)/examples/high-pass",dst=/game,readonly \
 			$$image /oink run /game --seed 7 --choices 1,1,1,1,1,1,1 || exit 1; \
 	done
 
