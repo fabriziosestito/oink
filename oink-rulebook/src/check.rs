@@ -10,7 +10,7 @@
 
 use crate::dice::Dice;
 use crate::model::{Degrees, DiceProfile, Die, Direction, Keep, Rulebook};
-use crate::modifiers::{apply_entity, Breakdown};
+use crate::modifiers::{apply_entity, Breakdown, BreakdownEntry};
 use crate::state::Character;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -21,6 +21,8 @@ pub use crate::model::Outcome;
 pub enum CheckError {
     UnknownAbility(String),
     UnknownPool(String),
+    /// A rule from outside the rulebook failed.
+    Hook(String),
 }
 
 impl fmt::Display for CheckError {
@@ -28,6 +30,7 @@ impl fmt::Display for CheckError {
         match self {
             CheckError::UnknownAbility(id) => write!(f, "unknown ability `{id}`"),
             CheckError::UnknownPool(id) => write!(f, "unknown dice profile `{id}`"),
+            CheckError::Hook(problem) => write!(f, "{problem}"),
         }
     }
 }
@@ -115,6 +118,21 @@ impl<'a> CheckRequest<'a> {
 pub struct Checks<'a> {
     rulebook: &'a Rulebook,
     character: &'a Character,
+    hooks: Option<&'a dyn CheckHooks>,
+}
+
+/// Rules from outside the rulebook that take part in the checks of the hero.
+pub trait CheckHooks {
+    /// The carried items that give no modifiers and no weapon damage now.
+    fn inactive_items(&self, character: &Character) -> Result<BTreeSet<String>, String>;
+
+    /// Extra contributions. Each one joins the breakdown under its source.
+    fn modifiers(
+        &self,
+        character: &Character,
+        ability: &str,
+        tags: &BTreeSet<String>,
+    ) -> Result<Vec<BreakdownEntry>, String>;
 }
 
 impl<'a> Checks<'a> {
@@ -122,7 +140,13 @@ impl<'a> Checks<'a> {
         Self {
             rulebook,
             character,
+            hooks: None,
         }
+    }
+
+    pub fn with_hooks(mut self, hooks: Option<&'a dyn CheckHooks>) -> Self {
+        self.hooks = hooks;
+        self
     }
 
     /// The full modifier list for a check, sources included.
@@ -179,7 +203,16 @@ impl<'a> Checks<'a> {
                 );
             }
         }
+        let inactive = match self.hooks {
+            Some(hooks) => hooks
+                .inactive_items(self.character)
+                .map_err(CheckError::Hook)?,
+            None => BTreeSet::new(),
+        };
         for id in self.character.item_ids() {
+            if inactive.contains(id) {
+                continue;
+            }
             if let Some(item) = self.rulebook.items.get(id) {
                 apply_entity(
                     &mut breakdown,
@@ -203,6 +236,14 @@ impl<'a> Checks<'a> {
                     ability,
                     &check_tags,
                 );
+            }
+        }
+        if let Some(hooks) = self.hooks {
+            let extra = hooks
+                .modifiers(self.character, ability, &check_tags)
+                .map_err(CheckError::Hook)?;
+            for entry in extra {
+                breakdown.push(entry.source, entry.value);
             }
         }
         breakdown.push("one-off", modifier);

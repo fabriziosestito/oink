@@ -4,7 +4,7 @@ use oink_bundle::Archive;
 use oink_core::data::GameData;
 use oink_core::markup::Run;
 use oink_core::oink_rulebook::{DiceRoll, Die, RollKind, Rulebook};
-use oink_core::{CheckRecord, CombatAction, Engine, Event};
+use oink_core::{CheckRecord, CombatAction, Component, Engine, Event, ExtensionPage};
 use oink_ui::config::{BarConfig, CharacterConfig, TextStyle, UiConfig};
 use oink_ui::content::{Header, Log, Panel, Scene, Tone};
 use oink_ui::map::{LegendMark, MapView};
@@ -46,6 +46,8 @@ pub struct Page {
     pub map: Option<Map>,
     pub sheet: Vec<Group>,
     pub items: Vec<Item>,
+    /// The inventory page, when an extension draws it.
+    pub inventory: Option<Component>,
     pub log: Vec<String>,
 }
 
@@ -236,6 +238,12 @@ impl Story {
         Ok(())
     }
 
+    pub fn extension_input(&mut self, action: &str) -> Result<(), String> {
+        self.engine
+            .extension_input(ExtensionPage::Inventory, action)
+            .map_err(refused)
+    }
+
     pub fn save(&self) -> Result<Save, String> {
         let engine = self
             .engine
@@ -322,12 +330,17 @@ impl Story {
     }
 
     pub fn page(&self) -> Page {
+        let (inventory, warning) = match self.engine.extension_page(ExtensionPage::Inventory) {
+            Ok(page) => (page, None),
+            Err(error) => (None, Some(error.to_string())),
+        };
         let picture = self.picture();
         let missing_picture_alt = (picture.is_none() && self.scene.mode == "image")
             .then(|| self.scene.alt.clone())
             .flatten();
         Page {
-            warning: None,
+            warning,
+            inventory,
             title: self.title.clone(),
             speaker: self.speaker(),
             style: self.style(),
@@ -616,8 +629,11 @@ impl Story {
 }
 
 fn engine_of(archive: &Archive, data: GameData) -> Result<Engine, String> {
-    Engine::from_json(&archive.story_json, data)
-        .map_err(|error| format!("The story does not load: {error}"))
+    Engine::from_json(
+        &archive.story_json,
+        data.with_scripts(archive.scripts.clone()),
+    )
+    .map_err(|error| format!("The story does not load: {error}"))
 }
 
 pub fn title_of(archive: &Archive, configured: &str) -> String {

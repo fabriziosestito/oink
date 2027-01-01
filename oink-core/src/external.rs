@@ -57,7 +57,8 @@ pub(crate) fn bind_external_functions(
             };
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let checks = Checks::new(&state.rulebook, &state.character);
+            let checks =
+                Checks::new(&state.rulebook, &state.character).with_hooks(state.extensions.hooks());
             let result = checks
                 .active(state.dice.as_mut(), &request)
                 .map_err(external_error)?;
@@ -84,7 +85,8 @@ pub(crate) fn bind_external_functions(
             };
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let checks = Checks::new(&state.rulebook, &state.character);
+            let checks =
+                Checks::new(&state.rulebook, &state.character).with_hooks(state.extensions.hooks());
             let result = checks.passive(&request).map_err(external_error)?;
             let pool = state.rulebook.dice.default.clone();
             state.checks.push(CheckRecord {
@@ -120,7 +122,8 @@ pub(crate) fn bind_external_functions(
                 pool: None,
             };
             let guard = state.borrow();
-            let checks = Checks::new(&guard.rulebook, &guard.character);
+            let checks =
+                Checks::new(&guard.rulebook, &guard.character).with_hooks(guard.extensions.hooks());
             let result = checks.passive(&request).map_err(external_error)?;
             int_result(result.value)
         })?;
@@ -139,7 +142,8 @@ pub(crate) fn bind_external_functions(
                 pool: None,
             };
             let guard = state.borrow();
-            let checks = Checks::new(&guard.rulebook, &guard.character);
+            let checks =
+                Checks::new(&guard.rulebook, &guard.character).with_hooks(guard.extensions.hooks());
             let breakdown = checks
                 .breakdown(request.ability, request.tags, request.modifier)
                 .map_err(external_error)?;
@@ -699,11 +703,12 @@ pub(crate) fn bind_external_functions(
             let id = arg_string(args, 0);
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let result = oink_rulebook::spell::cast(
+            let result = oink_rulebook::spell::cast_with_hooks(
                 &state.rulebook,
                 &mut state.character,
                 &id,
                 state.dice.as_mut(),
+                state.extensions.hooks(),
             )
             .map_err(external_error)?;
             let spell = &state.rulebook.spells[&id];

@@ -229,9 +229,10 @@ impl Library {
 
     pub fn page(&self) -> Result<Page, String> {
         let open = self.open.as_ref().ok_or_else(no_game)?;
+        let page = open.story.page();
         Ok(Page {
-            warning: open.warning.clone(),
-            ..open.story.page()
+            warning: open.warning.clone().or(page.warning),
+            ..page
         })
     }
 

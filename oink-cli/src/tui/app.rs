@@ -5,7 +5,9 @@
 
 use oink_core::markup::{self, Run};
 use oink_core::oink_rulebook::{Character, Item, Rulebook};
-use oink_core::{CheckRecord, CombatAction, Combatant, Engine, EngineError, Event, DEFAULT_MODE};
+use oink_core::{
+    CheckRecord, CombatAction, Combatant, Engine, EngineError, Event, ExtensionPage, DEFAULT_MODE,
+};
 use oink_ui::{
     reader::{self, ReaderNotice},
     BarConfig, CharacterConfig, Log, MapConfig, MapView, Pager, Panel, Stat, StatKind, TextStyle,
@@ -15,6 +17,7 @@ use ratatui::layout::{Position, Rect};
 use std::collections::{BTreeMap, VecDeque};
 use unicode_width::UnicodeWidthStr;
 
+use super::extension::ExtensionView;
 use super::theme::Marks;
 use crate::saves::{Saves, SlotState};
 
@@ -109,6 +112,8 @@ pub struct PickList {
 pub enum Action {
     Up,
     Down,
+    Left,
+    Right,
     /// A choice by 0-based index, from a number key.
     Pick(usize),
     /// Take the highlighted choice, or leave the cover and ending screens.
@@ -272,6 +277,8 @@ pub struct App {
     pub button_areas: Vec<(View, Rect)>,
     /// The open panel, paged by the view.
     pub panel_pager: Pager,
+    /// The inventory page, when an extension draws it.
+    pub extension: Option<ExtensionView>,
     /// The session log behind the log panel.
     pub log: Log,
     pub quit: bool,
@@ -374,6 +381,7 @@ impl App {
             choice_areas: Vec::new(),
             button_areas: Vec::new(),
             panel_pager: Pager::new(Vec::new(), 0),
+            extension: None,
             log: Log::new(LOG_ENTRIES),
             quit: false,
             menu_selection: 0,
@@ -503,6 +511,9 @@ impl App {
                 }
                 _ => {}
             },
+            Screen::Panel(View::Inventory) if self.extension.is_some() => {
+                self.update_extension(action);
+            }
             Screen::Panel(view) => match action {
                 Action::Close => self.screen = self.panel_return,
                 Action::Open(view) => self.open_panel(view),
@@ -682,6 +693,10 @@ impl App {
                     self.panel_return = self.screen;
                 }
                 self.item_detail = None;
+                if view == View::Inventory {
+                    self.extension = None;
+                    self.read_extension();
+                }
                 self.screen = Screen::Panel(view);
             }
             View::Menu => {
@@ -695,6 +710,69 @@ impl App {
                 self.screen = Screen::Menu;
             }
             View::Reader => {}
+        }
+    }
+
+    /// Read the inventory page of the extension again. When the script fails,
+    /// the reader gets the plain inventory and a notice.
+    fn read_extension(&mut self) {
+        match self.engine.extension_page(ExtensionPage::Inventory) {
+            Ok(Some(page)) => match &mut self.extension {
+                Some(view) => view.replace_page(page),
+                None => self.extension = Some(ExtensionView::new(page)),
+            },
+            Ok(None) => self.extension = None,
+            Err(error) => {
+                self.extension = None;
+                self.notice = Some(error.to_string());
+            }
+        }
+    }
+
+    fn update_extension(&mut self, action: Action) {
+        let Some(view) = &mut self.extension else {
+            return;
+        };
+        match action {
+            Action::Close => self.screen = self.panel_return,
+            Action::Open(view) => self.open_panel(view),
+            Action::Up => view.move_focus(0, -1),
+            Action::Down => view.move_focus(0, 1),
+            Action::Left => view.move_focus(-1, 0),
+            Action::Right => view.move_focus(1, 0),
+            Action::ScrollUp(rows) => view.scroll_by(-i32::from(rows)),
+            Action::ScrollDown(rows) => view.scroll_by(i32::from(rows)),
+            Action::PageUp => view.scroll_by(-10),
+            Action::PageDown => view.scroll_by(10),
+            Action::Hover(position) => {
+                view.focus_at(position);
+            }
+            Action::Click(position) => {
+                if view.focus_at(position) {
+                    self.send_focus();
+                } else if let Some(view) = self.button_at(position) {
+                    self.open_panel(view);
+                }
+            }
+            Action::Confirm => self.send_focus(),
+            _ => {}
+        }
+    }
+
+    fn send_focus(&mut self) {
+        let Some(action) = self
+            .extension
+            .as_ref()
+            .and_then(|view| view.focus().map(str::to_string))
+        else {
+            return;
+        };
+        match self
+            .engine
+            .extension_input(ExtensionPage::Inventory, &action)
+        {
+            Ok(()) => self.read_extension(),
+            Err(error) => self.notice = Some(error.to_string()),
         }
     }
 

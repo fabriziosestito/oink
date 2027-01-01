@@ -519,6 +519,7 @@ Inside.
             config: "title: Têst".to_string(),
             rulebook: RULEBOOK.to_string(),
             story: Story::Ink(STORY.to_string()),
+            scripts: Default::default(),
         }
     }
 
@@ -679,6 +680,7 @@ A goblin blocks the path.
             config: "title: Spells".to_string(),
             rulebook: COMBAT_RULEBOOK.to_string(),
             story: Story::Ink(COMBAT_STORY.to_string()),
+            scripts: Default::default(),
         }
     }
 
@@ -757,6 +759,7 @@ A goblin blocks the path.
             config: "title: Triggers".to_string(),
             rulebook: COMBAT_RULEBOOK.to_string(),
             story: Story::Ink(TRIGGER_STORY.to_string()),
+            scripts: Default::default(),
         }
     }
 

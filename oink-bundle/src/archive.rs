@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+#[cfg(feature = "fs")]
 use std::path::Path;
 
 use base64::Engine as _;
@@ -19,8 +20,11 @@ use crate::game;
 
 /// The `format` field of every envelope.
 pub const FORMAT: &str = "oink-bundle";
-/// The envelope version this crate writes and accepts.
+/// The envelope version of a game without extensions.
 pub const VERSION: u64 = 1;
+/// The envelope version of a game with extensions. An older player would
+/// ignore the scripts and play by other rules, so it must refuse the file.
+pub const EXTENSIONS_VERSION: u64 = 2;
 /// Content limit in bytes, before base64. The Cobalt shelf download
 /// limit is 32 MiB and base64 adds one third, so 24 MiB stays inside it
 /// even after escaping. The serialized envelope is checked against
@@ -40,6 +44,8 @@ pub struct Archive {
     pub story_json: String,
     /// Pictures by bundle-relative path, for example `art/door.png`.
     pub images: BTreeMap<String, Vec<u8>>,
+    /// Extension scripts by bundle-relative path.
+    pub scripts: BTreeMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -102,6 +108,7 @@ impl Archive {
             + self.rulebook.len()
             + self.story_json.len()
             + self.images.values().map(Vec::len).sum::<usize>()
+            + self.scripts.values().map(String::len).sum::<usize>()
     }
 
     /// A stable fingerprint of the story and the rulebook.
@@ -110,11 +117,17 @@ impl Archive {
     /// does not identify those definitions, because a push replaces a file
     /// under the same name. This fingerprint is FNV-1a over the compiled
     /// story and the rulebook, so it stays the same across builds and
-    /// changes when either definition changes. The config is not included:
-    /// presentation has no effect on saved state.
+    /// changes when either definition changes. The extension scripts join it,
+    /// because they own a part of the saved state. The config is not
+    /// included: presentation has no effect on saved state.
     pub fn fingerprint(&self) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for bytes in [self.story_json.as_bytes(), self.rulebook.as_bytes()] {
+        let definitions = [&self.story_json, &self.rulebook];
+        for bytes in definitions
+            .into_iter()
+            .chain(self.scripts.values())
+            .map(|text| text.as_bytes())
+        {
             for byte in bytes {
                 hash ^= u64::from(*byte);
                 hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -143,12 +156,25 @@ impl Archive {
             .collect();
         let mut root = Map::new();
         root.insert("format".into(), Value::String(FORMAT.into()));
-        root.insert("version".into(), Value::from(VERSION));
+        let version = if self.scripts.is_empty() {
+            VERSION
+        } else {
+            EXTENSIONS_VERSION
+        };
+        root.insert("version".into(), Value::from(version));
         root.insert("title".into(), Value::String(self.title.clone()));
         root.insert("config".into(), Value::String(self.config.clone()));
         root.insert("rulebook".into(), Value::String(self.rulebook.clone()));
         root.insert("story_json".into(), Value::String(self.story_json.clone()));
         root.insert("images".into(), Value::Object(images));
+        if !self.scripts.is_empty() {
+            let scripts = self
+                .scripts
+                .iter()
+                .map(|(path, source)| (path.clone(), Value::String(source.clone())))
+                .collect();
+            root.insert("scripts".into(), Value::Object(scripts));
+        }
         let text = serde_json::to_string(&Value::Object(root))
             .map_err(|error| ArchiveError::Invalid(error.to_string()))?;
         check_archive_size(&text)?;
@@ -171,8 +197,20 @@ impl Archive {
         if field("format")? != FORMAT {
             return Err(ArchiveError::Invalid(format!("format is not {FORMAT}")));
         }
-        if root.get("version").and_then(Value::as_u64) != Some(VERSION) {
-            return Err(ArchiveError::Invalid(format!("version is not {VERSION}")));
+        let version = root.get("version").and_then(Value::as_u64);
+        if !matches!(version, Some(VERSION | EXTENSIONS_VERSION)) {
+            return Err(ArchiveError::Invalid(format!(
+                "version is not {VERSION} or {EXTENSIONS_VERSION}"
+            )));
+        }
+        let mut scripts = BTreeMap::new();
+        if let Some(map) = root.get("scripts").and_then(Value::as_object) {
+            for (path, source) in map {
+                let source = source
+                    .as_str()
+                    .ok_or_else(|| ArchiveError::Invalid(format!("script {path} is not text")))?;
+                scripts.insert(path.clone(), source.to_owned());
+            }
         }
         let mut images = BTreeMap::new();
         if let Some(map) = root.get("images").and_then(Value::as_object) {
@@ -193,6 +231,7 @@ impl Archive {
             rulebook: field("rulebook")?,
             story_json: field("story_json")?,
             images,
+            scripts,
         };
         let bytes = archive.content_bytes();
         if bytes > MAX_CONTENT {
@@ -211,6 +250,7 @@ impl Archive {
             &self.config,
             &self.rulebook,
             &Story::Json(self.story_json.clone()),
+            &self.scripts,
             seed,
         )
     }
@@ -218,12 +258,7 @@ impl Archive {
 
 /// A picture path must be relative and stay inside the bundle.
 fn check_image_path(name: &str) -> Result<(), ArchiveError> {
-    let bad = name.is_empty()
-        || name.contains('\\')
-        || Path::new(name)
-            .components()
-            .any(|part| !matches!(part, std::path::Component::Normal(_)));
-    if bad {
+    if !crate::bundle::stays_inside(name) {
         return Err(ArchiveError::UnsafePath(name.to_owned()));
     }
     Ok(())
@@ -348,6 +383,9 @@ impl Archive {
                 scan_yaml_images(&value, &mut references);
             }
         }
+        for extension in crate::bundle::extensions(&bundle.config) {
+            references.extend(extension.pictures);
+        }
         match &bundle.story {
             Story::Ink(_) => scan_ink_images(&story_text, &mut references),
             Story::Json(_) => scan_json_images(&story_text, &mut references).map_err(|error| {
@@ -370,6 +408,7 @@ impl Archive {
             rulebook: bundle.rulebook,
             story_json,
             images,
+            scripts: bundle.scripts,
         })
     }
 }
@@ -410,6 +449,7 @@ mod tests {
             rulebook: "resources: {}\n".into(),
             story_json: "{}".into(),
             images: BTreeMap::from([("art/pic.png".to_owned(), vec![1, 2, 3])]),
+            scripts: BTreeMap::new(),
         }
     }
 
@@ -434,7 +474,7 @@ mod tests {
         assert!(error.to_string().contains("format"), "{error}");
 
         let mut root: Value = serde_json::from_str(&text).unwrap();
-        root["version"] = Value::from(VERSION + 1);
+        root["version"] = Value::from(EXTENSIONS_VERSION + 1);
         let error = Archive::decode(&root.to_string()).unwrap_err();
         assert!(error.to_string().contains("version"), "{error}");
     }
@@ -619,6 +659,38 @@ mod tests {
                 "art/k-calm.png".to_owned()
             ])
         );
+    }
+
+    #[test]
+    fn only_an_archive_with_scripts_needs_a_newer_player() {
+        let plain = archive();
+        let root: Value = serde_json::from_str(&plain.encode().unwrap()).unwrap();
+        assert_eq!(root["version"], VERSION);
+
+        let mut extended = archive();
+        extended
+            .scripts
+            .insert("bag.rhai".into(), "fn view(s, h) {}".into());
+        let text = extended.encode().unwrap();
+        let root: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(root["version"], EXTENSIONS_VERSION);
+        let back = Archive::decode(&text).unwrap();
+        assert_eq!(back.scripts, extended.scripts);
+        assert_ne!(back.fingerprint(), plain.fingerprint());
+    }
+
+    #[cfg(not(feature = "extensions"))]
+    #[test]
+    fn a_player_without_extensions_refuses_the_game() {
+        let mut extended = archive();
+        extended
+            .config
+            .push_str("extensions: [{ id: bag, script: bag.rhai }]\n");
+        extended.scripts.insert("bag.rhai".into(), String::new());
+        extended.story_json =
+            r#"{"inkVersion":21,"root":[["done",null],"done",null],"listDefs":{}}"#.into();
+        let error = extended.load(None).err().unwrap().to_string();
+        assert!(error.contains("extension"), "{error}");
     }
 
     #[cfg(feature = "fs")]

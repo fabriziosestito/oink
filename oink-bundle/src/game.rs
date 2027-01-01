@@ -1,5 +1,6 @@
 //! Engine setup shared by every player.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use oink_core::data::GameData;
@@ -16,9 +17,10 @@ pub fn load_parts(
     config: &str,
     rulebook: &str,
     story: &Story,
+    scripts: &BTreeMap<String, String>,
     seed: Option<u64>,
 ) -> Result<Engine, Box<dyn Error>> {
-    let data = GameData::from_yaml(config, rulebook)?;
+    let data = GameData::from_yaml(config, rulebook)?.with_scripts(scripts.clone());
     for warning in &data.warnings {
         eprintln!("warning: {warning}");
     }
@@ -34,5 +36,11 @@ pub fn load_parts(
 
 /// Parse the bundle, print its warnings to stderr, and build the engine.
 pub fn load(bundle: &Bundle, seed: Option<u64>) -> Result<Engine, Box<dyn Error>> {
-    load_parts(&bundle.config, &bundle.rulebook, &bundle.story, seed)
+    load_parts(
+        &bundle.config,
+        &bundle.rulebook,
+        &bundle.story,
+        &bundle.scripts,
+        seed,
+    )
 }

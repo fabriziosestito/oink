@@ -2,6 +2,7 @@
 
 use crate::combat::{self, CombatAction, CombatTrigger, Combatant, Fight};
 use crate::data::GameData;
+use crate::extension::{Component, ExtensionPage, Extensions, SavedStates};
 use crate::external::bind_external_functions;
 use crate::tags::{
     alt_from_tags, at_from_tags, dice_from_tags, image_from_tags, map_from_tags, mode_from_tags,
@@ -326,6 +327,7 @@ pub(crate) struct RuleState {
     /// them into the new fight.
     pub(crate) pending_triggers: Vec<CombatTrigger>,
     pub(crate) map_marks: MapMarks,
+    pub(crate) extensions: Extensions,
 }
 
 pub(crate) type Shared = Rc<RefCell<RuleState>>;
@@ -367,6 +369,8 @@ struct SavePayload {
     pending_triggers: Vec<CombatTrigger>,
     #[serde(default, skip_serializing_if = "MapMarks::is_empty")]
     map_marks: MapMarks,
+    #[serde(default, skip_serializing_if = "SavedStates::is_empty")]
+    extensions: SavedStates,
 }
 
 /// A 64-bit FNV-1a hash of the save payload.
@@ -408,6 +412,7 @@ impl Engine {
         let mut story = Story::new(story_json)?;
         let rulebook = Rc::clone(&data.rulebook);
         let character = Character::from_starting(&rulebook);
+        let extensions = Extensions::load(&data, &character)?;
         let state: Shared = Rc::new(RefCell::new(RuleState {
             rulebook,
             character,
@@ -420,6 +425,7 @@ impl Engine {
             fight_over: false,
             pending_triggers: Vec::new(),
             map_marks: MapMarks::default(),
+            extensions,
         }));
         bind_external_functions(&mut story, &state)?;
         let story_variable_names = collect_story_variable_names(story_json)?;
@@ -574,6 +580,7 @@ impl Engine {
             fight_over: state.fight_over,
             pending_triggers: state.pending_triggers.clone(),
             map_marks: state.map_marks.clone(),
+            extensions: state.extensions.save(),
         };
         let checksum = save_checksum(&payload)?;
         let file = SaveFile {
@@ -617,7 +624,12 @@ impl Engine {
             fight_over,
             pending_triggers,
             map_marks,
+            extensions,
         } = payload;
+        self.state
+            .borrow()
+            .extensions
+            .restore(&extensions, &character)?;
         self.story.load_state(&story)?;
         self.story_snapshot = read_story_variables(&self.story, &self.story_variable_names);
         {
@@ -648,6 +660,12 @@ impl Engine {
     /// call returns the combat screen again instead of pumping the paused
     /// knot. A fight that just ended shows its last round once more.
     pub fn start(&mut self) -> Result<Event, EngineError> {
+        let event = self.start_story()?;
+        self.update_extensions()?;
+        Ok(event)
+    }
+
+    fn start_story(&mut self) -> Result<Event, EngineError> {
         if self.state.borrow().combat.is_some() {
             return self.combat_event();
         }
@@ -661,6 +679,12 @@ impl Engine {
     /// picks one action of the combat menu instead. On the last screen of
     /// a finished fight, any pick hands the story back.
     pub fn choose(&mut self, index: usize) -> Result<Event, EngineError> {
+        let event = self.take_choice(index)?;
+        self.update_extensions()?;
+        Ok(event)
+    }
+
+    fn take_choice(&mut self, index: usize) -> Result<Event, EngineError> {
         if self.state.borrow().combat.is_some() {
             return self.combat_choose(index);
         }
@@ -675,13 +699,40 @@ impl Engine {
     /// Use one item of the inventory as the combat action. The call
     /// resolves the round, and a standing enemy answers.
     pub fn combat_use_item(&mut self, id: &str) -> Result<Event, EngineError> {
-        self.combat_with_arg(CombatAction::UseItem, Some(id))
+        let event = self.combat_with_arg(CombatAction::UseItem, Some(id))?;
+        self.update_extensions()?;
+        Ok(event)
+    }
+
+    fn update_extensions(&self) -> Result<(), EngineError> {
+        let state = self.state.borrow();
+        state.extensions.update(&state.character)
+    }
+
+    /// The page that an extension draws in place of `page`, or `None` when
+    /// the player draws it.
+    pub fn extension_page(&self, page: ExtensionPage) -> Result<Option<Component>, EngineError> {
+        let state = self.state.borrow();
+        state.extensions.page(page, &state.character)
+    }
+
+    /// Send one action of an extension page to its script. The page must
+    /// offer the action. Read the page again afterwards.
+    pub fn extension_input(
+        &mut self,
+        page: ExtensionPage,
+        action: &str,
+    ) -> Result<(), EngineError> {
+        let state = self.state.borrow();
+        state.extensions.input(page, &state.character, action)
     }
 
     /// Cast one spell as the combat action. The call pays the cost,
     /// resolves the spell check, and a standing enemy answers.
     pub fn combat_cast_spell(&mut self, id: &str) -> Result<Event, EngineError> {
-        self.combat_with_arg(CombatAction::Special, Some(id))
+        let event = self.combat_with_arg(CombatAction::Special, Some(id))?;
+        self.update_extensions()?;
+        Ok(event)
     }
 
     /// The consumables of the inventory, usable as combat actions. A
@@ -3552,6 +3603,7 @@ Outcome {combat_outcome()}, hp {enemy_hp()}, trigger "{combat_trigger()}".
             fight_over: false,
             pending_triggers: Vec::new(),
             map_marks: MapMarks::default(),
+            extensions: Extensions::load(&data, &Character::from_starting(&rulebook)).unwrap(),
         };
         let error = combat::register_trigger(&mut state, "gate", "rounds", 1, false).unwrap_err();
         assert!(error.to_string().contains("start_combat"), "{error}");

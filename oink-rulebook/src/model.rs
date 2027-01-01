@@ -215,6 +215,10 @@ pub struct Item {
     /// largest `damage` of the carried items is the player weapon damage.
     #[serde(default)]
     pub effects: Effects,
+    /// Free values for extensions, such as the size of the item in a bag.
+    /// The engine does not read them.
+    #[serde(default)]
+    pub data: BTreeMap<String, serde_json::Value>,
 }
 
 /// What an item applies when used, or a spell applies when it lands.

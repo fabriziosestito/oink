@@ -1,5 +1,6 @@
 import { call, listen } from './host.js';
 import { el, icons, marks, pieces } from './dom.js';
+import { extensionPage, picturesOf } from './extension.js';
 import { forgetGame, gamePicture, ownPicture } from './pictures.js';
 import { animated, change, choices, settings } from './settings.js';
 import { phosphors, SEPIA, themes } from './themes.js';
@@ -310,7 +311,9 @@ function panel(name) {
       ),
     map: mapBody,
     inventory: () =>
-      page.items.length
+      page.inventory
+        ? [extensionPage(page.inventory, { pictures: state.pictures, send: sendAction })]
+        : page.items.length
         ? page.items.map((item) =>
             el(
               'section',
@@ -462,8 +465,22 @@ function step(command, args) {
   });
 }
 
+function sendAction(action) {
+  return alone(async () => {
+    const page = await ask('extension_input', { action });
+    if (page === FAILED) return;
+    if (page.warning) toast(page.warning);
+    // The story did not move, so its dice do not roll again.
+    state.pictures = await loadPictures(page);
+    state.page = { ...page, rolls: [] };
+    paint();
+    const same = [...document.querySelectorAll('.extension [data-action]')].find((node) => node.dataset.action === action);
+    same?.focus({ preventScroll: true });
+  });
+}
+
 async function loadPictures(page) {
-  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image)].filter(Boolean);
+  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image), ...(page.inventory ? picturesOf(page.inventory) : [])].filter(Boolean);
   const pictures = {};
   for (const name of new Set(names)) pictures[name] = await gamePicture(name, pictureStyle()).catch(() => null);
   return pictures;

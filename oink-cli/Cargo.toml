@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 oink-core = { path = "../oink-core" }
-oink-bundle = { path = "../oink-bundle" }
+oink-bundle = { path = "../oink-bundle", features = ["extensions"] }
 oink-ui = { path = "../oink-ui", default-features = false }
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png", "pnm"] }

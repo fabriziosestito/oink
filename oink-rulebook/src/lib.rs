@@ -14,7 +14,9 @@ pub mod names;
 pub mod spell;
 pub mod state;
 
-pub use check::{CheckError, CheckRequest, CheckResult, Checks, DiceRoll, PassiveResult, RollKind};
+pub use check::{
+    CheckError, CheckHooks, CheckRequest, CheckResult, Checks, DiceRoll, PassiveResult, RollKind,
+};
 pub use dice::{parse_notation, Dice, DicePoolError, SeededDice, SystemDice};
 pub use loader::{LoadError, Loaded};
 pub use model::Outcome;

@@ -1,0 +1,15 @@
+# The Armoury: a small game that shows an extension. The script draws the
+# inventory as a backpack with slots, and only worn gear counts in checks.
+title: "The Armoury"
+
+extensions:
+  - id: backpack
+    script: extensions/backpack.rhai
+    replaces: inventory
+
+ui:
+  top_bar:
+    buttons: [inventory, sheet, log, menu]
+  bottom_bar:
+    stats:
+      - { type: resource, name: health }

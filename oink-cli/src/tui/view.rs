@@ -101,6 +101,11 @@ pub fn draw(
     match app.screen {
         Screen::Cover => draw_cover(frame, column, app, theme, cover),
         Screen::Panel(View::Map) => draw_map(frame, column, app, theme, &mut composed.map),
+        Screen::Panel(View::Inventory) if app.extension.is_some() => {
+            if let Some(view) = &mut app.extension {
+                view.draw(frame.buffer_mut(), column, theme);
+            }
+        }
         Screen::Panel(view) => draw_panel(frame, column, app, theme, view),
         Screen::Menu => draw_menu(frame, column, app, theme),
         Screen::Item => draw_item(frame, column, app, theme, image),
@@ -166,6 +171,12 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
         Screen::Page => &[
             "1-9 pick · ↑↓ move · Enter choose · q quit",
             "1-9 · ↑↓ · Enter · q",
+            "q",
+        ],
+        Screen::Panel(View::Inventory) if app.extension.is_some() => &[
+            "arrows move · Enter select · Backspace back · q quit",
+            "arrows · Enter · Backspace · q",
+            "Backspace · q",
             "q",
         ],
         Screen::Panel(View::Inventory) => &[

@@ -4,6 +4,7 @@
 
 mod app;
 mod dice;
+mod extension;
 mod faces;
 mod map;
 mod text;
@@ -222,7 +223,18 @@ fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
 /// hovered record and the pick row belong to it: entering, switching, or
 /// leaving a record, and moving the combat pick highlight, must repaint,
 /// or the debug tooltip and the highlighted row never show.
-fn highlight(app: &App) -> (Screen, usize, usize, usize, usize, Option<usize>) {
+#[allow(clippy::type_complexity)]
+fn highlight(
+    app: &App,
+) -> (
+    Screen,
+    usize,
+    usize,
+    usize,
+    usize,
+    Option<usize>,
+    Option<String>,
+) {
     (
         app.screen,
         app.selected,
@@ -230,6 +242,9 @@ fn highlight(app: &App) -> (Screen, usize, usize, usize, usize, Option<usize>) {
         app.item_selection,
         app.pick_selection,
         app.hovered,
+        app.extension
+            .as_ref()
+            .and_then(|view| view.focus().map(str::to_string)),
     )
 }
 
@@ -387,6 +402,8 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::Enter | KeyCode::Char(' ') => Some(Action::Confirm),
         KeyCode::Up | KeyCode::Char('k') => Some(Action::Up),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::Down),
+        KeyCode::Left => Some(Action::Left),
+        KeyCode::Right => Some(Action::Right),
         KeyCode::PageUp => Some(Action::PageUp),
         KeyCode::PageDown => Some(Action::PageDown),
         KeyCode::Home => Some(Action::ScrollTop),
