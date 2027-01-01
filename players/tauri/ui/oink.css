@@ -62,7 +62,6 @@
 
   & .medal { color: var(--ink); background-color: var(--paper); background-image: url(textures/oink/button.webp); background-blend-mode: multiply; box-shadow: none; }
   & .medal[aria-pressed="true"] { color: #fff; background: url(textures/oink/button-on.webp) center / 100% 100% no-repeat; box-shadow: none; }
-  & .shade { background: #26262a; }
 
   & #dice { position: fixed; background: rgb(40 40 46 / .42); }
   & .card { background: url(textures/oink/card.webp) 15% 50% / 116% 104% var(--paper); background-blend-mode: multiply; background-clip: padding-box; border: 7px solid #a49c8f; outline: 1px solid var(--line); outline-offset: -15px; box-shadow: 0 0 0 1px rgb(40 32 22 / .6), inset 0 0 0 1px rgb(40 32 22 / .45), 0 18px 44px 4px rgb(40 32 22 / .5); filter: none; }

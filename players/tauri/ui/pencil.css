@@ -58,7 +58,6 @@
 
   & .medal { color: var(--ink); background-image: url(textures/pencil/button.webp); box-shadow: none; }
   & .medal[aria-pressed="true"] { color: var(--ink); background-color: transparent; background-blend-mode: normal; box-shadow: none; filter: invert(1); }
-  & .shade { background: #000; }
 
   & #dice { position: fixed; background: rgb(0 0 0 / .5); }
   & dialog::backdrop { background: rgb(0 0 0 / .5); }

@@ -58,11 +58,11 @@ export async function turn({ stage, left, right, spread, forward, change }) {
       angle += step;
       node.style.transform = `rotateY(${step}deg)`;
       const slope = Math.sin((Math.min(180, Math.abs(angle)) * Math.PI) / 180);
-      faces.front.lastChild.style.opacity = slope * 0.32;
+      faces.front.firstChild.style.filter = `brightness(${1 - slope * 0.32})`;
       const over = Math.abs(angle) > 90;
       faces.front.hidden = over;
       faces.back.hidden = !over;
-      faces.back.lastChild.style.opacity = slope * 0.24;
+      faces.back.firstChild.style.filter = `brightness(${1 - slope * 0.24})`;
     });
     shadow.style.opacity = lift * 0.6;
     if (!spread) flight.style.opacity = Math.min(1, (1 - at) / (1 - FADE_FROM));
@@ -104,9 +104,7 @@ function face(side, page, step, offset) {
   node.style.transformOrigin = `${step / 2}px 50%`;
   const copy = page.cloneNode(true);
   copy.style.left = `${offset}px`;
-  const shade = document.createElement('div');
-  shade.className = 'shade';
-  node.append(copy, shade);
+  node.append(copy);
   return node;
 }
 
