@@ -5,8 +5,8 @@
 //! number under it. A plain board of equal squares becomes a Cobalt grid, where
 //! the squares themselves take the tap.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -36,9 +36,9 @@ pub const PLAIN_PAGE: &str = "plain-page";
 const LONGEST_LABEL: usize = 60;
 /// Longer captions of a board get a part of their own, which can turn the page.
 const LONGEST_CAPTION: usize = 300;
-/// The labels and the pictures of pieces that one page draws anew. Each one takes
-/// time on a reader. A label beyond them stands below its board.
-const MOST_NEW: usize = 150;
+/// The labels and the pictures that the pieces of one page draw, because each one
+/// takes time on a reader. A label beyond them stands below its board.
+const MOST_DRAWN: usize = 150;
 const MAX_CACHED_PIXELS: usize = 8 * 1024 * 1024;
 /// How much a picture outside a board grows.
 const LARGEST_PIXEL: f32 = 3.0;
@@ -121,6 +121,8 @@ struct Spot {
     selected: bool,
     dim: bool,
     number: Option<usize>,
+    /// The label can stand in the piece.
+    drawn: bool,
 }
 
 #[derive(Debug, Clone, Hash)]
@@ -147,9 +149,6 @@ pub struct Art {
     decoded: RefCell<Images>,
     scaled: RefCell<Scaled>,
     labels: RefCell<BTreeMap<(String, i32), Rc<Picture>>>,
-    /// What the current page has drawn anew.
-    new_labels: Cell<usize>,
-    new_pictures: Cell<usize>,
 }
 
 impl Art {
@@ -159,8 +158,6 @@ impl Art {
 
     /// Start again when the pictures of old labels fill too much memory.
     pub fn trim(&self) {
-        self.new_labels.set(0);
-        self.new_pictures.set(0);
         let pixels = |picture: &Rc<Picture>| picture.grey().len();
         if self.labels.borrow().values().map(pixels).sum::<usize>() > MAX_CACHED_PIXELS {
             self.labels.borrow_mut().clear();
@@ -196,16 +193,9 @@ impl Art {
         height: u32,
     ) -> Option<Rc<Picture>> {
         let source = self.decoded(images, name)?;
-        let key = (name.to_owned(), width, height);
-        if !self.scaled.borrow().contains_key(&key) {
-            if self.new_pictures.get() >= MOST_NEW {
-                return None;
-            }
-            self.new_pictures.set(self.new_pictures.get() + 1);
-        }
         self.scaled
             .borrow_mut()
-            .entry(key)
+            .entry((name.to_owned(), width, height))
             .or_insert_with(|| {
                 source
                     .prepare(width, height, FitMode::ContainEnlarging)
@@ -213,11 +203,6 @@ impl Art {
                     .map(Rc::new)
             })
             .clone()
-    }
-
-    fn can_draw(&self, text: &str, width: i32) -> bool {
-        self.new_labels.get() < MOST_NEW
-            || self.labels.borrow().contains_key(&(text.to_owned(), width))
     }
 
     /// The ink of `text`, wrapped to `width`.
@@ -229,7 +214,6 @@ impl Art {
         if let Some(label) = self.labels.borrow().get(&key) {
             return Rc::clone(label);
         }
-        self.new_labels.set(self.new_labels.get() + 1);
         let metrics = DisplayMetrics {
             width: width + 2 * metrics.screen_margin(),
             height: metrics.tenth_mm(400),
@@ -288,6 +272,8 @@ pub fn parts(page: &Component, images: &BTreeMap<String, Vec<u8>>, art: &Art) ->
         art,
         parts: Vec::new(),
         numbers: 0,
+        labels: 0,
+        pictures: BTreeSet::new(),
     };
     reader.read(page);
     reader.parts
@@ -298,6 +284,8 @@ struct Reader<'a> {
     art: &'a Art,
     parts: Vec<Part>,
     numbers: usize,
+    labels: usize,
+    pictures: BTreeSet<(String, u16, u16)>,
 }
 
 impl Reader<'_> {
@@ -396,10 +384,7 @@ impl Reader<'_> {
                         width: piece.width,
                         height: piece.height,
                         label: piece.label.clone(),
-                        image: piece
-                            .image
-                            .clone()
-                            .filter(|name| self.art.decoded(self.images, name).is_some()),
+                        image: self.piece_picture(piece),
                         selected: piece.selected,
                         dim: piece.dim,
                         number: piece.action.as_ref().map(|action| {
@@ -412,6 +397,10 @@ impl Reader<'_> {
                             });
                             self.numbers
                         }),
+                        drawn: {
+                            self.labels += usize::from(!piece.label.is_empty());
+                            self.labels <= MOST_DRAWN
+                        },
                     })
                     .collect(),
             })
@@ -422,6 +411,18 @@ impl Reader<'_> {
             keys,
             framed: true,
         });
+    }
+
+    /// The picture of a piece, when it loads and the page can draw one more.
+    fn piece_picture(&mut self, piece: &Piece) -> Option<String> {
+        let name = piece.image.clone()?;
+        self.art.decoded(self.images, &name)?;
+        let picture = (name.clone(), piece.width, piece.height);
+        if self.pictures.len() >= MOST_DRAWN && !self.pictures.contains(&picture) {
+            return None;
+        }
+        self.pictures.insert(picture);
+        Some(name)
     }
 
     fn picture(&mut self, image: &str, alt: &str) {
@@ -449,6 +450,7 @@ impl Reader<'_> {
                     selected: false,
                     dim: false,
                     number: None,
+                    drawn: false,
                 }],
             }],
             keys: Vec::new(),
@@ -725,7 +727,10 @@ impl Spot {
     /// The label, when it fits in the piece.
     fn ink(&self, metrics: DisplayMetrics, art: &Art, unit: f32) -> Option<Rc<Picture>> {
         let frame = Frame::of(self, unit, 0.0, 0).inset(PADDING);
-        if self.label.trim().is_empty() || (self.number.is_some() && self.small(metrics, frame)) {
+        if !self.drawn
+            || self.label.trim().is_empty()
+            || (self.number.is_some() && self.small(metrics, frame))
+        {
             return None;
         }
         // Draw only a label that has a chance, because drawing takes time.
@@ -733,9 +738,6 @@ impl Spot {
         if i64::from(width) * i64::from(height) / 2
             > i64::from(frame.width) * i64::from(frame.height)
         {
-            return None;
-        }
-        if !art.can_draw(&self.label, frame.width) {
             return None;
         }
         let ink = art.label(metrics, &self.label, frame.width);
@@ -1455,6 +1457,34 @@ mod tests {
             matches!(pages.as_slice(), [page] if page.len() == 1),
             "{pages:?}"
         );
+    }
+
+    #[test]
+    fn a_numbered_board_looks_the_same_at_each_view() {
+        let pieces = (0..100)
+            .map(|n| Piece {
+                action: None,
+                ..piece(n % 10, n / 10, &(n + 1).to_string())
+            })
+            .collect();
+        let board = Component::Board {
+            columns: 10,
+            rows: 10,
+            pieces,
+        };
+        let art = Art::default();
+        let mut views = Vec::new();
+        for _ in 0..2 {
+            art.trim();
+            let parts = parts(&board, &BTreeMap::new(), &art);
+            let [Part::Drawing(placed)] = &spread_captions(parts, CLARA_BW_METRICS, &art)[..]
+            else {
+                panic!("one drawing without captions")
+            };
+            assert!(placed.captions(CLARA_BW_METRICS, &art).len() <= 1);
+            views.push(placed.paint(CLARA_BW_METRICS, &BTreeMap::new(), &art));
+        }
+        assert!(views[0] == views[1]);
     }
 
     #[test]

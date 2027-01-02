@@ -153,15 +153,11 @@ pub fn paginate(
                 continue;
             };
             let from = cursors.get(&index).copied().unwrap_or(0);
-            let start = block.text[from..]
-                .find(text.as_str())
-                .map(|at| from + at)
-                .unwrap_or(from);
-            let end = start + text.len();
-            cursors.insert(index, end.min(block.text.len()));
+            let (start, end) = place(&block.text, from, &text);
+            cursors.insert(index, end);
             pieces.push(Block {
                 spans: rebase(&block.spans, start, end),
-                text,
+                text: block.text[start..end].to_owned(),
             });
         }
         if !pieces.is_empty() {
@@ -169,6 +165,26 @@ pub fn paginate(
         }
     }
     out
+}
+
+/// Where a piece stands in its block, at or after `from`. The paginator breaks
+/// lines at spaces, so the spaces of the two can differ.
+fn place(text: &str, from: usize, piece: &str) -> (usize, usize) {
+    let mut letters = text[from..]
+        .char_indices()
+        .filter(|(_, letter)| !letter.is_whitespace())
+        .map(|(at, letter)| (from + at, from + at + letter.len_utf8()));
+    let count = piece
+        .chars()
+        .filter(|letter| !letter.is_whitespace())
+        .count();
+    let Some((start, mut end)) = letters.next().filter(|_| count > 0) else {
+        return (from, from);
+    };
+    if let Some((_, last)) = letters.take(count - 1).last() {
+        end = last;
+    }
+    (start, end)
 }
 
 /// The spans of one block that fall inside `start..end`, moved to a piece.
@@ -205,6 +221,27 @@ mod tests {
                 },
             })
             .collect()
+    }
+
+    #[test]
+    fn a_long_text_with_double_spaces_and_accents_loses_nothing() {
+        for gap in [" ", "  ", "  ·  "] {
+            for length in 200..260 {
+                let words = ["città", "è", "perché", "salì", "“no”", "più"];
+                let text: String = (0..length)
+                    .map(|n| format!("{}{gap}", words[n * n % words.len()]))
+                    .collect();
+                let blocks = [Block::plain(text.as_str())];
+                let pages = paginate(CLARA_BW_METRICS, &blocks, true, 0, 0);
+                let letters = |text: &str| text.split_whitespace().collect::<String>();
+                let shown: String = pages
+                    .iter()
+                    .flatten()
+                    .map(|block| letters(&block.text))
+                    .collect();
+                assert_eq!(shown, letters(&text));
+            }
+        }
     }
 
     #[test]
