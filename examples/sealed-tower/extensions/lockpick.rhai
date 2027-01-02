@@ -10,16 +10,21 @@
 fn pins() { 4 }
 fn highest() { 3 }
 
-// The story passes the number of tries. A good eye adds more.
+// The story passes the number of tries. A good eye adds two.
 fn start(state, hero, argument) {
-    let tries = parse_int(argument) + hero.abilities.sight;
+    let tries = parse_int(argument);
+    let log = [];
+    if roll_check("sight", 9, "lock", 0).success {
+        tries += 2;
+        log.push("You see how the lock is built, and get two more tries.");
+    }
     let secret = [];
     let heights = [];
     for pin in 0..pins() {
         secret.push(roll(highest()));
         heights.push(1);
     }
-    #{ secret: secret, heights: heights, tries: tries, most: tries, log: [] }
+    #{ secret: secret, heights: heights, tries: tries, most: tries, log: log }
 }
 
 fn view(state, hero) {

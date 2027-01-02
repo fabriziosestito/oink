@@ -147,7 +147,15 @@ fn a_wrong_script_reports_its_id_and_its_problem() {
             "fn init(hero) { 1 } fn view(s, h) { text(\"\") }",
             "object map",
         ),
-        ("fn view(s, h) { loop {} }", "Too many operations"),
+        ("fn view(s, h) { loop {} }", "view() takes too many steps"),
+        (
+            "fn view(s, h) { let f = Fn(\"a\"); f.curry(1) }",
+            "property",
+        ),
+        (
+            "fn view(s, h) { let n = 1; text(\"\" + [1].map(|i| i + n)) }",
+            "Variable not found: n",
+        ),
         (
             "fn view(s, h) { let t = text(\"\"); t.colour = 1; t }",
             "unknown field `colour`",
@@ -598,4 +606,184 @@ Hall.
     }
     let outside = format!("{:?}", engine.choose(1).unwrap());
     assert!(outside.contains("Outside."), "{outside}");
+}
+
+/// Runs a page of one script, with one button, until `input` returns.
+fn press(script: &str) -> Result<(), EngineError> {
+    let page = format!("fn view(s, h) {{ button(\"Go\", \"go\") }}\n{script}");
+    let mut engine = engine(&page)?;
+    engine.start()?;
+    engine.extension_input("gear", None, "go")?;
+    let save = engine.snapshot()?;
+    engine.restore(&save).map(|_| ())
+}
+
+#[test]
+fn a_hostile_script_fails_and_does_not_take_the_player_with_it() {
+    let long = format!("fn init(h) {{ #{{}} }} // {}", "x".repeat(70_000));
+    let variables: String = (0..200).map(|n| format!("let v{n} = 0;")).collect();
+    let many = format!("fn input(s, h, a) {{ {variables} s }}");
+    for (script, problem) in [
+        (
+            "fn input(s, h, a) { let d = []; for i in 0..3000 { d = [take(d)]; } s }",
+            "",
+        ),
+        (
+            "fn input(s, h, a) { let d = #{}; for i in 0..40 { d = #{ d: d }; } s.d = d; s }",
+            "nests more than",
+        ),
+        (
+            "fn input(s, h, a) { let d = []; d.pad(2000, 7); loop { let c = d; c.sort(); } }",
+            "too many steps",
+        ),
+        (
+            "fn check_modifiers(s, h, c) { for i in 0..50000 {} [] }
+             fn input(s, h, a) { loop { roll_check(\"might\", 9, \"\", 0); } }",
+            "too many steps",
+        ),
+        (
+            "fn f(n) { f(n + 1) } fn input(s, h, a) { f(0) }",
+            "Stack overflow",
+        ),
+        (many.as_str(), "Too many variables"),
+        (long.as_str(), "larger than 64 KB"),
+    ] {
+        match press(script) {
+            Ok(()) => assert!(problem.is_empty(), "{problem} did not stop the script"),
+            Err(error) => assert!(error.to_string().contains(problem), "{problem}: {error}"),
+        }
+    }
+}
+
+#[test]
+fn the_deepest_calls_fit_a_small_stack() {
+    let sum = "(1 + ".repeat(19);
+    let close = ")".repeat(19);
+    let script = format!(
+        "fn f(n) {{ if n == 0 {{ 1 }} else {{ {sum} f(n - 1) {close} }} }}
+         fn check_modifiers(s, h, c) {{ f(14); [] }}
+         fn g(n) {{ if n == 0 {{ roll_check(\"might\", 9, \"\", 0); 1 }} else {{ {sum} g(n - 1) {close} }} }}
+         fn input(s, h, a) {{ g(13); s }}"
+    );
+    // The 3DS has the smallest stack, 2 MB. A debug build needs far more.
+    let megabytes = if cfg!(debug_assertions) { 8 } else { 2 };
+    std::thread::Builder::new()
+        .stack_size(megabytes * 1024 * 1024)
+        .spawn(move || press(&script).unwrap())
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn a_short_script_with_nested_switches_loads_at_once() {
+    let nested = format!(
+        "{}0{}",
+        "switch n { -1 => 0, _ => ".repeat(24),
+        " }".repeat(24)
+    );
+    let start = std::time::Instant::now();
+    let _ = engine(&format!("fn init(h) {{ let n = 1; {nested}; #{{}} }}"));
+    assert!(start.elapsed().as_secs() < 2);
+}
+
+#[test]
+fn a_page_holds_as_many_parts_as_the_reference_says() {
+    let script = "fn view(s, h) {
+        let pieces = [];
+        for n in 0..576 {
+            let it = piece(n % 24, n / 24, 1, 1, \"\" + n);
+            it.action = \"go\";
+            it.dim = true;
+            pieces.push(it);
+        }
+        board(24, 24, pieces)
+    }";
+    let engine = engine(script).unwrap();
+    let page = engine.extension_page("gear", None).unwrap();
+    assert_eq!(page.actions().len(), 576);
+}
+
+#[test]
+fn a_page_action_that_fails_later_changes_nothing() {
+    let script = r#"
+fn init(hero) { #{ n: 0 } }
+fn update(state, hero) { if hero.resources.health.value < 10 { throw "boom"; } state }
+fn view(state, hero) { button("Go", "go") }
+fn input(state, hero, action) { state.n = roll(100); damage_resource("health", 1); state }
+"#;
+    let mut engine = engine(script).unwrap();
+    engine.start().unwrap();
+    engine.set_seed(3);
+    let before = engine.snapshot().unwrap();
+    let error = engine.extension_input("gear", None, "go").unwrap_err();
+    assert!(error.to_string().contains("boom"), "{error}");
+    assert_eq!(engine.snapshot().unwrap(), before);
+}
+
+#[test]
+fn a_fight_action_that_a_script_breaks_changes_nothing() {
+    let story = r#"
+EXTERNAL start_combat(enemy)
+EXTERNAL add_item(id)
+~ add_item("tonic")
+Den.
+~ start_combat("wolf")
++ [On]
+    -> END
+"#;
+    let script = r#"
+fn update(state, hero) {
+    if !hero.items.some(|it| it.id == "tonic") { throw "boom"; }
+    state
+}
+"#;
+    let mut engine = game_from(story, script);
+    engine.start().unwrap();
+    engine.take_changes();
+    let before = engine.snapshot().unwrap();
+    assert!(engine.combat_use_item("tonic").is_err());
+    assert_eq!(engine.snapshot().unwrap(), before);
+    assert_eq!(engine.character().item_count("tonic"), 1);
+    assert!(engine.take_changes().is_empty());
+}
+
+#[test]
+fn a_failed_step_keeps_the_last_check_of_the_story() {
+    let story = r#"
+EXTERNAL start_extension(id, argument)
+EXTERNAL roll_check(ability, difficulty, tags, modifier)
+EXTERNAL check_margin()
+{ roll_check("might", 8, "", 0): Yes. | No. }
++ [Play]
+    ~ start_extension("cards", "")
+    + + [On]
+    - - -> END
++ [Look]
+    Margin {check_margin()}.
+    -> END
+"#;
+    let script =
+        "fn start(s, h, a) { throw \"torn\" } fn view(s, h) { text(\"\") } fn input(s, h, a) { s }";
+    let mut engine = game_from(story, script);
+    engine.start().unwrap();
+    engine.choose(0).unwrap_err();
+    let event = format!("{:?}", engine.choose(1).unwrap());
+    assert!(event.contains("Margin"), "{event}");
+}
+
+#[test]
+fn only_input_ends_a_game_and_a_state_is_the_same_after_a_load() {
+    let script = r#"
+fn start(state, hero, argument) { #{ first: "abc"[0] } }
+fn update(state, hero) { state.outcome = "early"; state }
+fn view(state, hero) { column([text(type_of(state.first)), button("Go", "go")]) }
+fn input(state, hero, action) { state }
+"#;
+    let mut engine = game(script);
+    let before = page_lines(&engine.start().unwrap());
+    let after = page_lines(&engine.play_extension("go").unwrap());
+    assert_eq!(before, after);
+    let save = engine.snapshot().unwrap();
+    assert_eq!(page_lines(&engine.restore(&save).unwrap()), before);
 }

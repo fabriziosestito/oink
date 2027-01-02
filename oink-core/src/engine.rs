@@ -652,11 +652,15 @@ impl Engine {
             running,
             extension_outcome,
         } = payload;
-        self.state
-            .borrow()
-            .extensions
-            .restore(&extensions, &character)?;
+        let states = {
+            let state = self.state.borrow();
+            if let Some(running) = &running {
+                state.extensions.check_running(&running.id)?;
+            }
+            state.extensions.read(&extensions, &character)?
+        };
         self.story.load_state(&story)?;
+        self.state.borrow().extensions.put(states);
         self.story_snapshot = read_story_variables(&self.story, &self.story_variable_names);
         {
             let mut state = self.state.borrow_mut();
@@ -676,9 +680,12 @@ impl Engine {
                 None => Box::new(SystemDice::new()),
             };
         }
+        if self.state.borrow().running.is_some() {
+            return self.extension_event();
+        }
         let event = match event {
+            Some(Event::Extension { .. }) | None => self.current_event()?,
             Some(event) => event,
-            None => self.current_event()?,
         };
         self.last_event = Some(event.clone());
         Ok(event)
@@ -717,25 +724,32 @@ impl Engine {
 
     /// Run a step of a game with extensions. When the step fails, return to the
     /// state before it, so a broken script does not stop the story half way.
-    fn or_step_back(
+    fn or_step_back<T>(
         &mut self,
-        step: impl FnOnce(&mut Self) -> Result<Event, EngineError>,
-    ) -> Result<Event, EngineError> {
+        step: impl FnOnce(&mut Self) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
         if self.state.borrow().extensions.is_empty() {
             return step(self);
         }
         let before = self.snapshot()?;
-        let (changes, checks) = {
+        let (changes, checks, last_check) = {
             let state = self.state.borrow();
-            (state.changes.clone(), state.checks.clone())
+            (
+                state.changes.clone(),
+                state.checks.clone(),
+                state.last_check.clone(),
+            )
         };
-        let result = step(self);
-        if result.is_err() && self.restore(&before).is_ok() {
+        step(self).map_err(|error| {
+            if let Err(lost) = self.restore(&before) {
+                return EngineError::Story(format!("{error}. The step cannot be undone: {lost}"));
+            }
             let mut state = self.state.borrow_mut();
             state.changes = changes;
             state.checks = checks;
-        }
-        result
+            state.last_check = last_check;
+            error
+        })
     }
 
     /// Send one action of an [`Event::Extension`] page to its script. The
@@ -826,9 +840,11 @@ impl Engine {
     /// Use one item of the inventory as the combat action. The call
     /// resolves the round, and a standing enemy answers.
     pub fn combat_use_item(&mut self, id: &str) -> Result<Event, EngineError> {
-        let event = self.combat_with_arg(CombatAction::UseItem, Some(id))?;
-        self.update_extensions()?;
-        Ok(event)
+        self.or_step_back(|engine| {
+            let event = engine.combat_with_arg(CombatAction::UseItem, Some(id))?;
+            engine.update_extensions()?;
+            Ok(event)
+        })
     }
 
     fn update_extensions(&self) -> Result<(), EngineError> {
@@ -860,8 +876,18 @@ impl Engine {
 
     /// Send one action of an extension page to its script. The page must
     /// offer the action. Read the page and the changes again afterwards.
-    /// It fails while the story has the same extension open.
+    /// It fails while the story has the same extension open. After an error
+    /// nothing has changed.
     pub fn extension_input(
+        &mut self,
+        id: &str,
+        map: Option<&PageMap>,
+        action: &str,
+    ) -> Result<(), EngineError> {
+        self.or_step_back(|engine| engine.send_to_page(id, map, action))
+    }
+
+    fn send_to_page(
         &mut self,
         id: &str,
         map: Option<&PageMap>,
@@ -897,9 +923,11 @@ impl Engine {
     /// Cast one spell as the combat action. The call pays the cost,
     /// resolves the spell check, and a standing enemy answers.
     pub fn combat_cast_spell(&mut self, id: &str) -> Result<Event, EngineError> {
-        let event = self.combat_with_arg(CombatAction::Special, Some(id))?;
-        self.update_extensions()?;
-        Ok(event)
+        self.or_step_back(|engine| {
+            let event = engine.combat_with_arg(CombatAction::Special, Some(id))?;
+            engine.update_extensions()?;
+            Ok(event)
+        })
     }
 
     /// The consumables of the inventory, usable as combat actions. A

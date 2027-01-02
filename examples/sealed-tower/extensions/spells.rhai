@@ -55,7 +55,11 @@ fn input(state, hero, action) {
 }
 
 fn check_modifiers(state, hero, check) {
-    spells()
-        .filter(|it| it.id in state.ready && it.ability == check.ability)
-        .map(|it| #{ source: it.name, value: 1 })
+    let bonuses = [];
+    for it in spells() {
+        if it.id in state.ready && it.ability == check.ability {
+            bonuses.push(#{ source: it.name, value: 1 });
+        }
+    }
+    bonuses
 }

@@ -4,7 +4,7 @@ fn init(hero) { #{ held: "" } }
 
 // The story can take the held item away.
 fn update(state, hero) {
-    if !hero.items.some(|item| item.id == state.held) { state.held = ""; }
+    if !(state.held in hero.items.map(|item| item.id)) { state.held = ""; }
     state
 }
 

@@ -65,7 +65,8 @@ and `input`.
 | `check_modifiers(state, hero, check)` | A list of `#{ source, value }` | In each check of the hero |
 
 The scripts can also use the functions of Rhai for text, lists, and maps. They have no
-decimal numbers.
+decimal numbers. A function in a call, such as `list.filter(|item| item.count > 1)`,
+sees only its own arguments. Use a `for` loop when it needs another variable.
 
 The state is an object map, such as `#{ worn: [] }`. It can hold text, integers,
 booleans, lists, and maps. The engine saves it with the game. Only `init`,
@@ -102,7 +103,7 @@ same rolls.
 
 | Function | Returns | Behavior |
 | --- | --- | --- |
-| `roll(sides)` | The number | Rolls one die of any size |
+| `roll(sides)` | The number | Rolls one die of 1 to 65535 sides |
 | `roll_check(ability, difficulty, tags, modifier)` | A map | Makes a check of the hero, with the same arguments as [`roll_check` in Ink](ink-api.md#checks) |
 | `spend_resource(id, amount)` | `true` or `false` | Pays the full amount, or changes nothing and returns `false` |
 | `damage_resource(id, amount)` | The new value | Takes the amount, and stops at the minimum |
@@ -123,7 +124,7 @@ call. The player does not show this check, so put its result on the page.
 
 A change counts at once, but the `hero` argument keeps its old values until the
 next call. The player logs each change like one from the story. When `start` or
-`input` fails, all its changes are undone.
+`input` fails, or the `update` after it, all the changes are undone.
 
 A page of `ui.pages` can change the character only while the story waits for a
 choice. When `hero.busy` is `true`, each function that changes the character fails, so
@@ -149,7 +150,7 @@ EXTERNAL extension_outcome()
 
 === side_door ===
 The side door has an old lock.
-~ start_extension("lockpick", "5")
+~ start_extension("lockpick", "3")
 + [Play]
     { extension_outcome() == "open":
         The door swings open.
@@ -161,7 +162,7 @@ The side door has an old lock.
 
 The script ends the game when `input` sets `state.outcome` to a text. The story
 goes on at once, so show a result in the story or behind a button. The engine
-removes the outcome before the next `start`. The text of the knot stays above the page
+takes the outcome out of the state, and ignores one that another function sets. The text of the knot stays above the page
 until the script ends. While the game runs, its page must
 offer at least one action.
 
@@ -181,9 +182,9 @@ fn view(state, hero) {
 fn input(state, hero, action) {
     state.tries -= 1;
     if action == "guess:" + state.secret {
-        state.outcome = "won";
+        state.outcome = "open";
     } else if state.tries == 0 {
-        state.outcome = "lost";
+        state.outcome = "shut";
     }
     state
 }
@@ -223,8 +224,8 @@ player decides how it looks.
 
 A board has 1 to 24 columns and rows. `piece(x, y, width, height, label)` puts a
 piece of any size on it, so a grid, a deck of cards, and a figure with slots are
-all boards. A later piece covers an earlier one, and a piece that is fully
-covered is not selectable. Optional fields are `action`,
+all boards. A later piece covers an earlier one. The reader cannot select a piece that one
+later piece covers completely. Optional fields are `action`,
 `image`, `selected`, and `dim`:
 
 ```js
@@ -268,12 +269,25 @@ names a picture that `oink pack` leaves out.
 
 ## Limits and errors
 
-A call can use 500,000 script steps and 32 nested calls. A text holds at most
-16 KB, and a list or a map holds at most 2048 entries. A page holds at most 600
-parts, in at most 8 levels. Numbers are 32-bit integers.
+| Limit | Value |
+| --- | --- |
+| Script file | 64 KB |
+| One call, with the checks that it makes | 500,000 steps and 5 seconds |
+| Calls inside each other | 16 |
+| Variables in one function | 64 |
+| One text, and all the text of a page | 16 KB |
+| A list | 2048 entries |
+| A map | 6000 fields, with the maps inside it |
+| Lists and maps inside each other in the state | 32 levels |
+| A page | 600 parts in 8 levels |
+| A number | 32 bits |
+
+An expression with very many levels does not load. Divide it into variables.
 
 An error names the extension and the problem. A script that does not load stops
 the game at the start. When `view` fails on a standard page, the player shows the error and
-its own page. A new page shows the error. When a check function fails, the check fails as a story error. When `input`
+its own page. A new page shows the error. When `input`
 fails in a minigame, the player shows the error and the game stays where it was. When
-`start` fails, the player shows the error and the story stays at the choice before it.
+`start`, `update`, or a check function fails in a step of the story, the player shows
+the error and the story stays at the choice before it. `oink run --plain` stops at
+the first error.

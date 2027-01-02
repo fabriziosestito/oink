@@ -1,5 +1,6 @@
 //! The Sealed Tower example: its extensions, its archive, and its rules together.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use oink_bundle::Archive;
@@ -130,33 +131,57 @@ fn the_documented_minigame_runs() {
     let data = oink_core::data::GameData::from_yaml(config, "{}")
         .unwrap()
         .with_scripts([("game.rhai".to_string(), script.to_string())].into());
-    let mut engine = Engine::new(&story, data).unwrap();
-    let mut event = engine.start().unwrap();
-    for number in 1..=5 {
-        if matches!(event, Event::Extension { .. }) {
-            event = engine.play_extension(&format!("guess:{number}")).unwrap();
-        }
-    }
-    let Event::TheEnd { text, .. } = event else {
-        panic!("expected the ending, got {event:?}")
-    };
-    assert!(text[0].starts_with("The door"), "{text:?}");
+    let endings: BTreeSet<String> = (1..=20)
+        .map(|seed| {
+            let mut engine = Engine::new(&story, data.clone()).unwrap();
+            engine.set_seed(seed);
+            let mut event = engine.start().unwrap();
+            for number in 1..=3 {
+                if matches!(event, Event::Extension { .. }) {
+                    event = engine.play_extension(&format!("guess:{number}")).unwrap();
+                }
+            }
+            let Event::TheEnd { text, .. } = event else {
+                panic!("expected the ending, got {event:?}")
+            };
+            text[0].clone()
+        })
+        .collect();
+    let both = ["The door stays shut.", "The door swings open."];
+    assert_eq!(endings, both.map(str::to_owned).into());
 }
 
-/// Play the lock with every guess that still fits the earlier answers.
+fn right_pins(a: &[i32; 4], b: &[i32; 4]) -> usize {
+    a.iter().zip(b).filter(|(a, b)| a == b).count()
+}
+
+/// The guess that leaves the fewest secrets after its worst answer.
+fn best_guess(all: &[[i32; 4]], left: &[[i32; 4]]) -> [i32; 4] {
+    let worst = |guess: &[i32; 4]| {
+        let mut answers = [0; 5];
+        for secret in left {
+            answers[right_pins(guess, secret)] += 1;
+        }
+        (answers.into_iter().max(), !left.contains(guess))
+    };
+    *all.iter().min_by_key(|guess| worst(guess)).unwrap()
+}
+
+/// Play the lock with the best guess each time.
 #[test]
 fn the_lock_can_be_solved_from_its_answers() {
-    for seed in 1..=5 {
+    for seed in 1..=20 {
         let mut engine = packed().load(Some(seed)).unwrap();
         begin(&mut engine);
         engine.choose(1).unwrap();
         let mut event = engine.choose(3).unwrap();
         let mut heights = [1; 4];
-        let mut guesses: Vec<[i32; 4]> = (0..81)
+        let all: Vec<[i32; 4]> = (0..81)
             .map(|n| [n / 27 % 3 + 1, n / 9 % 3 + 1, n / 3 % 3 + 1, n % 3 + 1])
             .collect();
+        let mut left = all.clone();
         while matches!(event, Event::Extension { .. }) {
-            let guess = guesses[guesses.len() / 2];
+            let guess = best_guess(&all, &left);
             for pin in 0..4 {
                 while heights[pin] != guess[pin] {
                     engine.play_extension(&format!("push:{pin}")).unwrap();
@@ -171,9 +196,7 @@ fn the_lock_can_be_solved_from_its_answers() {
                     .and_then(|line| line.rsplit(' ').next())
                     .and_then(|count| count.parse().ok())
                     .unwrap_or_else(|| panic!("{told}"));
-                guesses.retain(|other| {
-                    (0..4).filter(|pin| other[*pin] == guess[*pin]).count() == right
-                });
+                left.retain(|other| right_pins(other, &guess) == right);
             }
         }
         assert!(

@@ -83,6 +83,10 @@ These points cause most of the errors:
   character. `hero` keeps its old values until the next call.
 - **A statement outside a function never runs**, so a top level `const` does not
   exist. Use a function: `fn size() { 5 }`.
+- **A `|item|` function sees only its own arguments.** `list.filter(|item| item.id == wanted)`
+  fails, because `wanted` is outside it. Use a `for` loop.
+- **Only `input` can end a game.** The engine ignores an outcome that another
+  function sets.
 - **There are only integers.** `7 / 2` is 3, and `1.5` is an error.
 - **A missing key gives `()`.** Compare with `()` before you read a field of it.
 - **The loop counter comes second:** `for (item, index) in list`.

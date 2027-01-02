@@ -48,7 +48,8 @@ pub struct GameData {
 }
 ```
 
-These are the public names. `GameData` holds the fixed definitions, not the
+These are the public names. `Config::from_yaml(text)` parses the configuration
+alone. `GameData` holds the fixed definitions, not the
 live character. The `Rc` shares one `Rulebook` allocation within a thread.
 `GameData::with_scripts(scripts)` adds the source of each
 [extension](extensions.md), keyed by its path in the config. `Bundle` and

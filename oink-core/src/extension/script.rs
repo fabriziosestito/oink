@@ -7,21 +7,31 @@ use oink_rulebook::{
     BreakdownEntry, Character, CheckHooks, CheckRequest, Checks, CreationPointKind, Dice, Rulebook,
     SeededDice, StateChange,
 };
-use rhai::{Array, CallFnOptions, Dynamic, EvalAltResult, FuncArgs, Map, Scope, AST};
+use rhai::{
+    Array, CallFnOptions, Dynamic, EvalAltResult, FuncArgs, Map, OptimizationLevel, Scope, AST,
+};
 use serde_json::{json, Value};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 /// Counted in script steps and not in time, so a script that is too slow
-/// fails at the same point on every device.
+/// fails at the same point on every device. A call shares its steps with the
+/// checks that it makes.
 const MAX_OPERATIONS: u64 = 500_000;
-const MAX_CALL_LEVELS: usize = 32;
-/// Rhai picks a lower limit for a debug build, so a script could load in one
-/// build and fail in the other.
-const MAX_EXPRESSION_DEPTH: usize = 64;
+/// Stops a script whose few steps each copy or sort a large list.
+const MAX_TIME: Duration = Duration::from_secs(5);
+const MAX_SOURCE: usize = 64 * 1024;
+const MAX_CALL_LEVELS: usize = 16;
+const MAX_EXPRESSION_DEPTH: usize = 48;
+const MAX_VARIABLES: usize = 64;
 const MAX_TEXT: usize = 16 * 1024;
-const MAX_ENTRIES: usize = 2048;
+const MAX_LIST: usize = 2048;
+/// Enough fields for a page with the most parts.
+const MAX_FIELDS: usize = 6000;
+/// A save must load again, and the JSON reader stops at 128 levels.
+const MAX_DATA_DEPTH: usize = 32;
 /// The state field that ends an extension the story opened.
 const OUTCOME: &str = "outcome";
 
@@ -45,6 +55,38 @@ struct Table {
     turn: RefCell<Option<Turn>>,
     /// The scripts, whose own rules count in a check that a script makes.
     extensions: OnceCell<Weak<Extensions>>,
+    budget: Rc<Budget>,
+}
+
+/// What is left of the steps and the time of the running call.
+#[derive(Default)]
+struct Budget {
+    steps: Cell<u64>,
+    /// Set while a call runs. The calls inside it do not start a new budget.
+    since: Cell<Option<Instant>>,
+}
+
+impl Budget {
+    fn run<T>(&self, work: impl FnOnce() -> T) -> T {
+        if self.since.get().is_some() {
+            return work();
+        }
+        self.steps.set(0);
+        self.since.set(Some(Instant::now()));
+        let answer = work();
+        self.since.set(None);
+        answer
+    }
+
+    fn step(&self) -> bool {
+        let steps = self.steps.get() + 1;
+        self.steps.set(steps);
+        steps <= MAX_OPERATIONS
+            && self
+                .since
+                .get()
+                .is_none_or(|since| !steps.is_multiple_of(16) || since.elapsed() <= MAX_TIME)
+    }
 }
 
 /// One call that may roll the dice and change the character.
@@ -77,6 +119,7 @@ impl Extensions {
             rulebook: Rc::clone(&data.rulebook),
             turn: RefCell::default(),
             extensions: OnceCell::new(),
+            budget: Rc::default(),
         });
         let runtime = runtime(&table);
         let mut scripts: Vec<Script> = Vec::new();
@@ -89,6 +132,12 @@ impl Extensions {
                 .scripts
                 .get(&config.script)
                 .ok_or_else(|| fail(format!("the game has no script {}", config.script)))?;
+            if source.len() > MAX_SOURCE {
+                return Err(fail(format!(
+                    "the script is larger than {} KB",
+                    MAX_SOURCE / 1024
+                )));
+            }
             let ast = runtime
                 .compile(source)
                 .map_err(|error| fail(error.to_string()))?;
@@ -131,8 +180,7 @@ impl Extensions {
         let mut states = Vec::new();
         for script in self.scripts.iter().filter(|script| script.has("update")) {
             let state = self.call(script, "update", (script.state(), hero.clone()))?;
-            script.check_state(&state)?;
-            states.push((script, state));
+            states.push((script, without_outcome(script.saved_form(&state)?)));
         }
         for (script, state) in states {
             *script.state.borrow_mut() = state;
@@ -185,7 +233,7 @@ impl Extensions {
         let arguments = (before, self.hero(character), argument.to_string());
         let (state, effects) =
             self.take_turn(script, "start", arguments, character, false, dice)?;
-        script.check_state(&state)?;
+        let state = script.saved_form(&state)?;
         if script.outcome(&state)?.is_some() {
             return Err(script.failure("start() set an outcome before the reader could play"));
         }
@@ -220,7 +268,7 @@ impl Extensions {
         let hero = self.hero(character);
         let (state, effects) = self.answer(script, hero, character, false, action, dice)?;
         let outcome = script.outcome(&state)?;
-        let before = script.state.replace(state);
+        let before = script.state.replace(without_outcome(state));
         if outcome.is_none() {
             if let Err(error) = self.playing(id, &effects.character) {
                 *script.state.borrow_mut() = before;
@@ -267,8 +315,7 @@ impl Extensions {
         }
         let arguments = (script.state(), hero, action.to_string());
         let (state, effects) = self.take_turn(script, "input", arguments, character, busy, dice)?;
-        script.check_state(&state)?;
-        Ok((state, effects))
+        Ok((script.saved_form(&state)?, effects))
     }
 
     /// Call a function that may roll the dice and change the character. The
@@ -318,6 +365,17 @@ impl Extensions {
         saved: &SavedStates,
         character: &Character,
     ) -> Result<(), EngineError> {
+        let states = self.read(saved, character)?;
+        self.put(states);
+        Ok(())
+    }
+
+    /// The states of a save, before they replace the current ones.
+    pub(crate) fn read(
+        &self,
+        saved: &SavedStates,
+        character: &Character,
+    ) -> Result<Vec<Dynamic>, EngineError> {
         let mut states = Vec::new();
         for script in &self.scripts {
             let state = match saved.get(&script.config.id) {
@@ -325,13 +383,19 @@ impl Extensions {
                 None if script.has("init") => self.call(script, "init", (self.hero(character),))?,
                 None => Map::new().into(),
             };
-            script.check_state(&state)?;
-            states.push(state);
+            states.push(script.saved_form(&state)?);
         }
+        Ok(states)
+    }
+
+    pub(crate) fn put(&self, states: Vec<Dynamic>) {
         for (script, state) in self.scripts.iter().zip(states) {
             *script.state.borrow_mut() = state;
         }
-        Ok(())
+    }
+
+    pub(crate) fn check_running(&self, id: &str) -> Result<(), EngineError> {
+        self.playable(id).map(|_| ())
     }
 
     fn view(&self, script: &Script, hero: Dynamic) -> Result<Component, EngineError> {
@@ -353,9 +417,23 @@ impl Extensions {
         // The statements outside the functions never run, so a script has no
         // hidden state beside the value that the engine saves.
         let options = CallFnOptions::new().eval_ast(false);
-        self.runtime
-            .call_fn_with_options(options, &mut Scope::new(), &script.ast, function, arguments)
-            .map_err(|error| script.failure(format!("{function}() failed: {error}")))
+        self.table
+            .budget
+            .run(|| {
+                self.runtime.call_fn_with_options(
+                    options,
+                    &mut Scope::new(),
+                    &script.ast,
+                    function,
+                    arguments,
+                )
+            })
+            .map_err(|error| match error.unwrap_inner() {
+                EvalAltResult::ErrorTerminated(..) => {
+                    script.failure(format!("{function}() takes too many steps"))
+                }
+                _ => script.failure(format!("{function}() failed: {error}")),
+            })
     }
 
     /// The character for a page, with the sign that it cannot change now and
@@ -438,6 +516,23 @@ impl Extensions {
 
 impl CheckHooks for Extensions {
     fn inactive_items(&self, character: &Character) -> Result<BTreeSet<String>, String> {
+        self.table.budget.run(|| self.ask_items(character))
+    }
+
+    fn modifiers(
+        &self,
+        character: &Character,
+        ability: &str,
+        tags: &BTreeSet<String>,
+    ) -> Result<Vec<BreakdownEntry>, String> {
+        self.table
+            .budget
+            .run(|| self.ask_modifiers(character, ability, tags))
+    }
+}
+
+impl Extensions {
+    fn ask_items(&self, character: &Character) -> Result<BTreeSet<String>, String> {
         let mut inactive = BTreeSet::new();
         let asked: Vec<&Script> = self
             .scripts
@@ -469,7 +564,7 @@ impl CheckHooks for Extensions {
         Ok(inactive)
     }
 
-    fn modifiers(
+    fn ask_modifiers(
         &self,
         character: &Character,
         ability: &str,
@@ -518,7 +613,9 @@ impl Script {
             .map_err(|kind| self.failure(format!("the outcome must be a text, not {kind}")))
     }
 
-    fn check_state(&self, state: &Dynamic) -> Result<(), EngineError> {
+    /// The state as a save gives it back, so a loaded game goes on in the same
+    /// way.
+    fn saved_form(&self, state: &Dynamic) -> Result<Dynamic, EngineError> {
         if !state.is_map() {
             return Err(self.failure(format!(
                 "the state must be an object map, not {}. End the function with the state",
@@ -526,7 +623,7 @@ impl Script {
             )));
         }
         to_json(state)
-            .map(|_| ())
+            .map(|state| to_dynamic(&state))
             .map_err(|error| self.failure(format!("the state cannot be saved: {error}")))
     }
 
@@ -810,13 +907,20 @@ fn register_rules(runtime: &mut rhai::Engine, table: &Rc<Table>) {
 fn runtime(table: &Rc<Table>) -> rhai::Engine {
     let mut runtime = rhai::Engine::new();
     register_rules(&mut runtime, table);
-    runtime.set_max_operations(MAX_OPERATIONS);
+    // The optimizer needs exponential time for some short scripts.
+    runtime.set_optimization_level(OptimizationLevel::None);
+    let budget = Rc::clone(&table.budget);
+    runtime.on_progress(move |_| (!budget.step()).then_some(Dynamic::UNIT));
+    runtime.set_max_variables(MAX_VARIABLES);
     runtime.set_max_call_levels(MAX_CALL_LEVELS);
     runtime.set_max_expr_depths(MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_DEPTH);
     runtime.set_max_string_size(MAX_TEXT);
-    runtime.set_max_array_size(MAX_ENTRIES);
-    runtime.set_max_map_size(MAX_ENTRIES);
+    runtime.set_max_array_size(MAX_LIST);
+    runtime.set_max_map_size(MAX_FIELDS);
     runtime.disable_symbol("eval");
+    // A chain of curried functions has no limit, and dropping a long one
+    // overflows the stack.
+    runtime.disable_symbol("curry");
     runtime.on_print(|_| {});
     runtime.on_debug(|_, _, _| {});
 
@@ -946,6 +1050,14 @@ fn to_dynamic(value: &Value) -> Dynamic {
 }
 
 fn to_json(value: &Dynamic) -> Result<Value, String> {
+    to_json_within(value, MAX_DATA_DEPTH)
+}
+
+fn to_json_within(value: &Dynamic, levels: usize) -> Result<Value, String> {
+    let inside = |value: &Dynamic| match levels.checked_sub(1) {
+        Some(levels) => to_json_within(value, levels),
+        None => Err(format!("it nests more than {MAX_DATA_DEPTH} levels")),
+    };
     if value.is_unit() {
         return Ok(Value::Null);
     }
@@ -962,12 +1074,12 @@ fn to_json(value: &Dynamic) -> Result<Value, String> {
         return Ok(text.as_str().into());
     }
     if let Ok(items) = value.as_array_ref() {
-        return items.iter().map(to_json).collect();
+        return items.iter().map(inside).collect();
     }
     if let Ok(fields) = value.as_map_ref() {
         return fields
             .iter()
-            .map(|(name, value)| Ok((name.to_string(), to_json(value)?)))
+            .map(|(name, value)| Ok((name.to_string(), inside(value)?)))
             .collect::<Result<serde_json::Map<_, _>, String>>()
             .map(Value::Object);
     }

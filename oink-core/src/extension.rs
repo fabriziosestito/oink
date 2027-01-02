@@ -412,11 +412,17 @@ impl Extensions {
         SavedStates::new()
     }
 
-    pub(crate) fn restore(
+    pub(crate) fn read(
         &self,
         _saved: &SavedStates,
         _character: &Character,
     ) -> Result<(), EngineError> {
         Ok(())
+    }
+
+    pub(crate) fn put(&self, _states: ()) {}
+
+    pub(crate) fn check_running(&self, id: &str) -> Result<(), EngineError> {
+        Err(EngineError::Story(format!("unknown extension `{id}`")))
     }
 }

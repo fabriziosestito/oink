@@ -14,6 +14,12 @@ pub struct Config {
     pub extensions: Vec<ExtensionConfig>,
 }
 
+impl Config {
+    pub fn from_yaml(text: &str) -> Result<Self, DataError> {
+        Ok(serde_yaml::from_str(text)?)
+    }
+}
+
 /// The engine config plus the loaded rulebook, shared with bound functions.
 #[derive(Debug, Clone)]
 pub struct GameData {
@@ -55,7 +61,7 @@ impl From<LoadError> for DataError {
 
 impl GameData {
     pub fn from_yaml(config: &str, rulebook: &str) -> Result<Self, DataError> {
-        let config: Config = serde_yaml::from_str(config)?;
+        let config = Config::from_yaml(config)?;
         let loaded = Rulebook::load(rulebook)?;
         Ok(Self {
             config,

@@ -53,7 +53,7 @@ The door of the sealed tower gives way. Your rod and your bow are in your backpa
 
 === side_door ===
 The side door has an old lock with four pins.
-~ start_extension("lockpick", "5")
+~ start_extension("lockpick", "6")
 + [Play]
     { extension_outcome() == "open":
         ~ add_item("spellbook")

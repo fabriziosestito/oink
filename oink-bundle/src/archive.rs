@@ -122,10 +122,20 @@ impl Archive {
     /// included: presentation has no effect on saved state.
     pub fn fingerprint(&self) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let definitions = [&self.story_json, &self.rulebook];
-        for bytes in definitions
+        let ids: Vec<String> = oink_core::data::Config::from_yaml(&self.config)
+            .map(|config| config.extensions)
+            .unwrap_or_default()
             .into_iter()
-            .chain(self.scripts.values())
+            .flat_map(|extension| [extension.id, extension.script])
+            .collect();
+        let scripts = self
+            .scripts
+            .iter()
+            .flat_map(|(path, source)| [path, source]);
+        for bytes in [&self.story_json, &self.rulebook]
+            .into_iter()
+            .chain(&ids)
+            .chain(scripts)
             .map(|text| text.as_bytes())
         {
             for byte in bytes {
@@ -204,6 +214,11 @@ impl Archive {
             )));
         }
         let mut scripts = BTreeMap::new();
+        if version == Some(VERSION) && root.get("scripts").is_some() {
+            return Err(ArchiveError::Invalid(format!(
+                "a file with scripts needs version {EXTENSIONS_VERSION}"
+            )));
+        }
         if let Some(map) = root.get("scripts").and_then(Value::as_object) {
             for (path, source) in map {
                 let source = source
@@ -677,6 +692,25 @@ mod tests {
         let back = Archive::decode(&text).unwrap();
         assert_eq!(back.scripts, extended.scripts);
         assert_ne!(back.fingerprint(), plain.fingerprint());
+
+        let mut old = root;
+        old["version"] = Value::from(VERSION);
+        let error = Archive::decode(&old.to_string()).unwrap_err();
+        assert!(error.to_string().contains("scripts"), "{error}");
+    }
+
+    #[test]
+    fn swapped_extension_ids_change_the_fingerprint() {
+        let with = |first: &str, second: &str| {
+            let mut extended = archive();
+            extended.config.push_str(&format!(
+                "extensions: [{{ id: {first}, script: a.rhai }}, {{ id: {second}, script: b.rhai }}]\n"
+            ));
+            extended.scripts.insert("a.rhai".into(), "fn a() {}".into());
+            extended.scripts.insert("b.rhai".into(), "fn b() {}".into());
+            extended.fingerprint()
+        };
+        assert_ne!(with("bag", "map"), with("map", "bag"));
     }
 
     #[cfg(not(feature = "extensions"))]

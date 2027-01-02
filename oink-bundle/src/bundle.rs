@@ -122,7 +122,7 @@ impl Bundle {
 /// does not parse, so this returns an empty list for it.
 #[cfg(feature = "fs")]
 pub(crate) fn extensions(config: &str) -> Vec<oink_core::extension::ExtensionConfig> {
-    serde_yaml::from_str::<oink_core::data::Config>(config)
+    oink_core::data::Config::from_yaml(config)
         .map(|config| config.extensions)
         .unwrap_or_default()
 }
