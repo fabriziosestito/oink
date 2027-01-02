@@ -652,6 +652,15 @@ unsafe fn push_story_block(rig: &Rig, lines: &mut Vec<PageLine>, block: &Block) 
     }
 }
 
+/// Adds the reason why the last action failed.
+unsafe fn push_error(rig: &Rig, lines: &mut Vec<PageLine>, error: Option<&str>) {
+    let Some(error) = error else { return };
+    lines.push(PageLine::plain("", false));
+    for line in wrap(rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
+        lines.push(PageLine::plain(line, false));
+    }
+}
+
 /// `wrap_pieces` with the width taken per line: the inventory list narrows
 /// the first lines beside the thumbnail, then returns to the full column.
 unsafe fn wrap_pieces_with(
@@ -1529,20 +1538,16 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             });
             match drawn {
                 Some((story, Ok(page))) => {
-                    let laid_out = extension::Page::new(&rig, page, Vec::new(), &|name| {
+                    let mut after = Vec::new();
+                    for block in &story.page_notes {
+                        after.push(PageLine::plain("", false));
+                        push_story_block(&rig, &mut after, block);
+                    }
+                    push_error(&rig, &mut after, scene_error.as_deref());
+                    let laid_out = extension::Page::new(&rig, &page, &[], &after, &|name| {
                         story.has_picture(name)
                     });
                     current_lines.clone_from(&laid_out.lines);
-                    for block in &story.page_notes {
-                        current_lines.push(PageLine::plain("", false));
-                        push_story_block(&rig, &mut current_lines, block);
-                    }
-                    if let Some(error) = scene_error.as_ref() {
-                        current_lines.push(PageLine::plain("", false));
-                        for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
-                            current_lines.push(PageLine::plain(line, false));
-                        }
-                    }
                     extension_page = Some(laid_out);
                 }
                 Some((_, Err(error))) => {
@@ -1628,21 +1633,17 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     let page = story
                         .as_ref()
                         .and_then(|story| Some((story, story.scene.extension.clone()?)));
+                    let mut after = Vec::new();
+                    push_error(&rig, &mut after, scene_error.as_deref());
                     if let Some((story, page)) = page {
-                        let before = std::mem::take(&mut current_lines);
-                        let laid_out = extension::Page::new(&rig, page, before, &|name| {
-                            story.has_picture(name)
-                        });
+                        let laid_out =
+                            extension::Page::new(&rig, &page, &current_lines, &after, &|name| {
+                                story.has_picture(name)
+                            });
                         current_lines.clone_from(&laid_out.lines);
                         extension_page = Some(laid_out);
-                    }
-                    if let Some(error) = scene_error.as_ref() {
-                        current_lines.push(PageLine::plain("", false));
-                        for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
-                            current_lines.push(PageLine::plain(line, false));
-                        }
-                    }
-                    if extension_page.is_none() {
+                    } else {
+                        current_lines.append(&mut after);
                         scene_lines = Some(current_lines.clone());
                     }
                 }
@@ -3208,6 +3209,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             );
         }
 
+        if let Some(shown) = extension_page.as_mut() {
+            shown.set_turns(page, pages);
+        }
         scene_begin(bottom, 240, 320);
         C2D_ViewReset();
         draw_paper(paper_tex.as_ref(), 240.0, 320.0);

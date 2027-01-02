@@ -70,7 +70,8 @@ cache.
 - An extension page puts the pieces of its boards, its buttons, and its lists on
   the touch page, and its text, bars, and pictures on the reading page. A game can
   add up to two views, each with a tab before Saves. A page with more than the
-  touch page holds gets More and Back.
+  touch page holds gets More and Back, and a long text gets Next page and Previous
+  page below them.
 - The Saves view is a framed dialog with Bookmarks and Settings. Bookmarks
   holds three save slots on the SD card, plus the autosave the player writes
   on every scene change. A tap saves into a slot, a filled slot offers Load,

@@ -11,9 +11,9 @@ use crate::c2d::*;
 use crate::story::{self, Look, Mark};
 use crate::{
     dotted_line, draw_picture_in, draw_span, fit_text, push_block, rect_solid, row_lines,
-    small_name, wrap_pieces, Action, Face, PageBlock, PageLine, Rig, Span, BODY, INK, LINE_H,
-    MUTED_INK, PAPER, PROSE_MAX_W, ROW_BOTTOM, ROW_MAX_LINES, ROW_TEXT_X, ROW_TOP, ROW_X0, ROW_X1,
-    RULE, SCALE, SCALE_HINT, WASH,
+    small_name, wrap_pieces, Action, Face, PageBlock, PageLine, Rig, Span, BODY, INK,
+    LINES_PER_PAGE, LINE_H, MUTED_INK, PAPER, PROSE_MAX_W, ROW_BOTTOM, ROW_MAX_LINES, ROW_TEXT_X,
+    ROW_TOP, ROW_X0, ROW_X1, RULE, SCALE, SCALE_HINT, WASH,
 };
 
 const WIDTH: f32 = ROW_X1 - ROW_X0;
@@ -38,6 +38,8 @@ const MIN_LABEL_SCALE: f32 = 0.33;
 pub struct Page {
     pub lines: Vec<PageLine>,
     screens: Vec<Vec<Target>>,
+    /// The keys that turn the reading page, below every touch page.
+    turns: Vec<Target>,
     actions: Vec<String>,
 }
 
@@ -196,18 +198,41 @@ fn join_boards(parts: &mut Vec<Part>, start: usize) {
 }
 
 impl Page {
-    /// Lays out the page. `lines` are the lines that stand before it, and
-    /// `has_picture` tells which pictures the game carries.
+    /// Lays out the page. `before` and `after` are the lines around it on the
+    /// reading page, and `has_picture` tells which pictures the game carries.
     pub unsafe fn new(
+        rig: &Rig,
+        component: &Component,
+        before: &[PageLine],
+        after: &[PageLine],
+        has_picture: &dyn Fn(&str) -> bool,
+    ) -> Self {
+        let lay_out = |turns| {
+            let mut page =
+                Self::lay_out(rig, component.clone(), before.to_vec(), has_picture, turns);
+            page.lines.extend_from_slice(after);
+            page
+        };
+        let page = lay_out(false);
+        if page.lines.len() > LINES_PER_PAGE {
+            return lay_out(true);
+        }
+        page
+    }
+
+    /// `turns` keeps room for the keys that turn the reading page.
+    unsafe fn lay_out(
         rig: &Rig,
         component: Component,
         mut lines: Vec<PageLine>,
         has_picture: &dyn Fn(&str) -> bool,
+        turns: bool,
     ) -> Self {
+        let page_height = if turns { HEIGHT - PAGER_H } else { HEIGHT };
         let mut parts = Vec::new();
         flatten(component, &mut parts);
         let board_room =
-            HEIGHT - rows_height(rig, &parts).clamp(LINE_H + ROW_PAD * 2.0 + GAP, MAX_ROWS_H);
+            page_height - rows_height(rig, &parts).clamp(LINE_H + ROW_PAD * 2.0 + GAP, MAX_ROWS_H);
         let mut actions = Vec::new();
         let mut groups: Vec<Group> = Vec::new();
         let mut title: Option<String> = None;
@@ -287,9 +312,19 @@ impl Page {
         }
         Self {
             lines,
-            screens: into_screens(groups),
+            screens: into_screens(groups, page_height),
+            turns: Vec::new(),
             actions,
         }
+    }
+
+    /// Shows the keys for the other pages of the reading page.
+    pub fn set_turns(&mut self, page: usize, pages: usize) {
+        self.turns = pager(
+            ROW_BOTTOM - PAGER_H,
+            (page > 0).then_some(("← Previous page", Action::PageBack)),
+            (page + 1 < pages).then_some(("Next page →", Action::PageForward)),
+        );
     }
 
     pub fn action(&self, index: usize) -> Option<&str> {
@@ -304,7 +339,7 @@ impl Page {
     /// loader.
     pub fn pictures(&self, screen: usize) -> Vec<(&str, (u32, u32))> {
         self.targets(screen)
-            .iter()
+            .into_iter()
             .filter_map(|target| match &target.shape {
                 Shape::Piece { piece, .. } => {
                     Some((piece.image.as_deref()?, target.rect.picture_size()))
@@ -314,15 +349,16 @@ impl Page {
             .collect()
     }
 
-    fn targets(&self, screen: usize) -> &[Target] {
-        self.screens.get(screen).map_or(&[], Vec::as_slice)
+    fn targets(&self, screen: usize) -> Vec<&Target> {
+        let shown = self.screens.get(screen).into_iter().flatten();
+        shown.chain(&self.turns).collect()
     }
 
     /// The action under a tap. A later piece covers an earlier one, also when
     /// it has no action.
     pub fn hit(&self, screen: usize, at: (f32, f32)) -> Option<Action> {
         self.targets(screen)
-            .iter()
+            .into_iter()
             .rev()
             .find(|target| target.rect.holds(at))
             .and_then(|target| target.action)
@@ -616,13 +652,13 @@ unsafe fn piece_label(rig: &Rig, text: &str, rect: Rect) -> Label {
 
 /// Fills the touch pages from the top. A page that is not the only one keeps
 /// a line for the keys that turn it.
-fn into_screens(groups: Vec<Group>) -> Vec<Vec<Target>> {
+fn into_screens(groups: Vec<Group>, height: f32) -> Vec<Vec<Target>> {
     let total = groups.iter().map(|group| group.height).sum::<f32>()
         + GAP * groups.len().saturating_sub(1) as f32;
-    let room = if total <= HEIGHT {
-        HEIGHT
+    let room = if total <= height {
+        height
     } else {
-        HEIGHT - PAGER_H
+        height - PAGER_H
     };
     let mut screens: Vec<Vec<Target>> = Vec::new();
     let mut y = 0.0;
@@ -642,31 +678,38 @@ fn into_screens(groups: Vec<Group>) -> Vec<Vec<Target>> {
     }
     let last = screens.len().saturating_sub(1);
     for (index, screen) in screens.iter_mut().enumerate() {
-        let keys = [
-            (index > 0, "← Back", Action::LessParts, ROW_X0),
-            (
-                index < last,
-                "More →",
-                Action::MoreParts,
-                ROW_X0 + WIDTH / 2.0,
-            ),
-        ];
-        for (shown, text, action, x) in keys {
-            if shown {
-                screen.push(Target {
-                    rect: Rect {
-                        x,
-                        y: ROW_BOTTOM - PAGER_H,
-                        w: WIDTH / 2.0,
-                        h: PAGER_H,
-                    },
-                    shape: Shape::Pager(text),
-                    action: Some(action),
-                });
-            }
-        }
+        screen.extend(pager(
+            ROW_TOP + height - PAGER_H,
+            (index > 0).then_some(("← Back", Action::LessParts)),
+            (index < last).then_some(("More →", Action::MoreParts)),
+        ));
     }
     screens
+}
+
+/// Two keys side by side.
+fn pager(
+    y: f32,
+    back: Option<(&'static str, Action)>,
+    next: Option<(&'static str, Action)>,
+) -> Vec<Target> {
+    let w = WIDTH / 2.0;
+    let key = |key: Option<(&'static str, Action)>, x| {
+        key.map(|(text, action)| Target {
+            rect: Rect {
+                x,
+                y,
+                w,
+                h: PAGER_H,
+            },
+            shape: Shape::Pager(text),
+            action: Some(action),
+        })
+    };
+    [key(back, ROW_X0), key(next, ROW_X0 + w)]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 unsafe fn fill(rect: Rect, z: f32, color: u32) {

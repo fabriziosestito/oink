@@ -135,7 +135,8 @@ screen and tap on the bottom screen.
 
 The views are Text, Sheet, Map, Inventory, Log, and Saves. A game can add up to two
 views of its own, before Saves. The touch page turns the reading page and the library
-list with the `Next page →` and `← Previous page` rows.
+list with the `Next page →` and `← Previous page` rows. On the page of an extension,
+these two stand side by side at the foot of the touch page.
 
 The values of the game's bottom bar show in a thin line at the foot of the
 text, with the page number of a long scene at the right. The values of its
