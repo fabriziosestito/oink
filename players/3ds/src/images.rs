@@ -15,7 +15,7 @@
 //! drive citro3d's texture init and upload.
 
 use core::ffi::{c_int, c_uint, c_void};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::c2d::*;
 
@@ -253,11 +253,12 @@ impl Cache {
 
     /// Drops the pictures with `mark` in their name that are not `shown`, when
     /// there are more than `most`.
-    pub fn trim(&mut self, mark: char, most: usize, shown: &dyn Fn(&str) -> bool) {
+    pub fn trim(&mut self, mark: char, most: usize, shown: &dyn Fn() -> BTreeSet<String>) {
         let marked = self.images.keys().filter(|name| name.contains(mark));
         if marked.count() > most {
+            let shown = shown();
             self.images
-                .retain(|name, _| !name.contains(mark) || shown(name));
+                .retain(|name, _| !name.contains(mark) || shown.contains(name));
         }
     }
 

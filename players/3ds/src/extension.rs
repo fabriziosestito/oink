@@ -428,7 +428,13 @@ fn space(lines: &mut Vec<PageLine>) {
 unsafe fn push_text(rig: &Rig, lines: &mut Vec<PageLine>, text: &str, look: Look, heading: bool) {
     space(lines);
     let look = if heading { story::BOLD } else { look };
-    lines.extend(text_lines(rig, text, look, heading));
+    for line in text.split('\n') {
+        if line.trim().is_empty() {
+            lines.push(PageLine::plain("", false));
+        } else {
+            lines.extend(text_lines(rig, line, look, heading));
+        }
+    }
 }
 
 unsafe fn text_lines(rig: &Rig, text: &str, look: Look, heading: bool) -> Vec<PageLine> {
@@ -528,6 +534,9 @@ unsafe fn place_boards(
         }
         let titled = board.title.is_some();
         if let Some(text) = board.title {
+            if w < WIDTH && rig.width(Face::Body, &text, SCALE) > w {
+                push_text(rig, lines, &text, Look::default(), true);
+            }
             group.targets.push(title_target(text, x, y, w));
         }
         let top = if titled || (side_by_side && has_title) {

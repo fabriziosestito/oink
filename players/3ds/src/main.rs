@@ -47,6 +47,10 @@ extern "C" {
     fn osGetTime() -> u64;
 }
 
+/// Counts the memory, so a script of a game cannot take all of it.
+#[global_allocator]
+static MEMORY: oink_core::memory::Counted = oink_core::memory::Counted;
+
 /// The stack of the main thread, which libctru reads. The scripts of a game can
 /// need up to 4 MB.
 #[no_mangle]
@@ -3211,10 +3215,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         if let Some(page) = extension_page.as_ref().filter(|_| !dice_shown) {
             // The last frame is complete here, so the GPU reads none of them.
             let shown = page.pictures(extension_screen);
-            picture_cache.trim(SMALL, MAX_SMALL, &|small| {
-                shown
-                    .iter()
-                    .any(|(name, size)| small_name(name, *size) == small)
+            picture_cache.trim(SMALL, MAX_SMALL, &|| {
+                let names = shown.iter().map(|(name, size)| small_name(name, *size));
+                names.collect()
             });
             for (name, size) in shown {
                 ensure_small_picture(name, size, story.as_ref(), &mut picture_cache, &mut pending);
