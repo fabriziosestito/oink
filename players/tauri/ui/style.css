@@ -348,6 +348,7 @@ legend { float: left; width: 6em; flex: none; }
 .extension p {
   margin: 0.1em 0;
   text-indent: 0;
+  white-space: pre-line;
 }
 
 .extension .row {

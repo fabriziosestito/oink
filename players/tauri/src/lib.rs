@@ -16,6 +16,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::{FilePath, FsExt};
 
+/// Counts the memory, so a script of a game cannot take all of it.
+#[global_allocator]
+static MEMORY: oink_core::memory::Counted = oink_core::memory::Counted;
+
 type Job = Box<dyn FnOnce(&mut Library) + Send>;
 
 struct LibraryThread(Mutex<Sender<Job>>);
