@@ -484,11 +484,14 @@ function sendAction(command, args) {
       return;
     }
     if (page.warning) toast(page.warning);
+    const controls = () => [...document.querySelectorAll('.extension [data-action]')];
+    const place = controls().findIndex((node) => node.dataset.action === args.action);
     // The story did not move, so its dice do not roll again.
     state.pictures = await loadPictures(page);
     state.page = { ...page, rolls: [] };
     paint();
-    const same = [...document.querySelectorAll('.extension [data-action]')].find((node) => node.dataset.action === args.action);
+    const now = controls();
+    const same = now.find((node) => node.dataset.action === args.action) ?? now[Math.min(place, now.length - 1)];
     same?.focus({ preventScroll: true });
   });
 }

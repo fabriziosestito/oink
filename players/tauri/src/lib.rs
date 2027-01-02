@@ -23,7 +23,9 @@ struct LibraryThread(Mutex<Sender<Job>>);
 impl LibraryThread {
     fn start(folder: PathBuf, saves: PathBuf) -> Self {
         let (sender, jobs) = channel::<Job>();
-        thread::spawn(move || {
+        // A script can need more than the usual stack of a thread.
+        let player = thread::Builder::new().stack_size(16 * 1024 * 1024);
+        let started = player.spawn(move || {
             let demo = include_str!(concat!(env!("OUT_DIR"), "/demo.oink"));
             let mut library = Library::new(folder, saves, demo);
             for job in jobs {
@@ -33,6 +35,7 @@ impl LibraryThread {
                 }
             }
         });
+        started.expect("the thread of the game starts");
         Self(Mutex::new(sender))
     }
 
