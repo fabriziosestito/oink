@@ -17,7 +17,7 @@ export function extensionPage(page, { pictures, send }) {
       el('ul', { class: 'entries' }, entries.map(({ label, detail, action, selected }) => el('li', {}, el(action ? 'button' : 'div', { class: selected ? 'selected' : '', ...actionable(action, selected) }, el('span', {}, label), detail ? el('small', {}, detail) : null)))),
     row: ({ children }) => el('div', { class: 'row' }, children.map((child) => el('div', { style: room(breadth(child)) }, draw(child)))),
     column: ({ children }) => el('div', { class: 'column' }, children.map(draw)),
-    board: ({ columns, rows, pieces }) => el('div', { class: 'board', style: `--columns:${columns};--rows:${rows}` }, pieces.map(piece)),
+    board: ({ columns, rows, pieces }) => el('div', { class: 'board', style: `--columns:${columns};--rows:${rows}` }, pieces.map((it, index) => piece(it, pieces.slice(0, index).some((below) => overlap(it, below))))),
   };
 
   const drawing = (name, alt) => {
@@ -25,11 +25,11 @@ export function extensionPage(page, { pictures, send }) {
     return image ? el('img', { class: image.printed ? 'printed' : '', src: image.url, alt, decoding: 'sync', draggable: 'false' }) : null;
   };
 
-  const piece = ({ x, y, width, height, label, image, action, selected, dim }) =>
+  const piece = ({ x, y, width, height, label, image, action, selected, dim }, over) =>
     el(
       action ? 'button' : 'div',
       {
-        class: `piece ${dim ? 'dim' : ''} ${selected ? 'selected' : ''} ${label.length === 1 && height > 1 ? 'sign' : ''}`,
+        class: `piece ${over ? 'over' : ''} ${dim ? 'dim' : ''} ${selected ? 'selected' : ''} ${label.length === 1 && height > 1 ? 'sign' : ''}`,
         style: `grid-area:${y + 1} / ${x + 1} / span ${height} / span ${width}`,
         title: label,
         ...actionable(action, selected),
@@ -39,6 +39,8 @@ export function extensionPage(page, { pictures, send }) {
 
   return el('div', { class: 'extension' }, draw(page));
 }
+
+const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 const NARROWEST_CELL = 25;
 const BAR_COLUMNS = 6;

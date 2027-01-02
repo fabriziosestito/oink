@@ -386,8 +386,16 @@ legend { float: left; width: 6em; flex: none; }
   border-style: dotted;
 }
 
+.extension .piece.over {
+  background: var(--paper);
+}
+
 .extension button.piece:not(.dim) {
   background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.extension button.piece.over:not(.dim) {
+  background: color-mix(in srgb, currentColor 8%, var(--paper));
 }
 
 .extension .piece.sign {
@@ -449,4 +457,9 @@ legend { float: left; width: 6em; flex: none; }
   border-style: solid;
   outline: 1px solid currentColor;
   font-weight: 700;
+}
+
+.extension :is(.piece, .entries button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

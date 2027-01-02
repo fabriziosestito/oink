@@ -763,3 +763,75 @@ fn photo_of(kind: RollKind, die: Die, index: usize, face: u16) -> Option<String>
         .contains(&face)
         .then(|| format!("{prefix}_{face}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// The Sealed Tower after its creation page, with `from` replaced in the
+    /// script of one extension.
+    fn tower(script: &str, from: &str, to: &str) -> Story {
+        let mut archive = Archive::pack(Path::new("../../examples/sealed-tower")).unwrap();
+        let source = archive.scripts.get_mut(script).unwrap();
+        assert!(source.contains(from));
+        *source = source.replace(from, to);
+        let mut story = Story::open(archive, Some(7)).unwrap();
+        for action in ["preset:burglar", "done"] {
+            story.play_extension(action).unwrap();
+        }
+        story
+    }
+
+    #[test]
+    fn a_page_of_an_extension_takes_its_actions() {
+        let mut story = tower("extensions/backpack.rhai", "", "");
+        let before = story.page();
+        assert!(before.warning.is_none());
+        assert!(before.pages["spells"].title.is_some());
+        assert!(before.pages["inventory"].title.is_none());
+        story.extension_input("inventory", "take:rod").unwrap();
+        let after = story.page();
+        assert_ne!(
+            before.pages["inventory"].content,
+            after.pages["inventory"].content
+        );
+        assert!(story.extension_input("inventory", "take:moon").is_err());
+        assert!(story.extension_input("sheet", "take:rod").is_err());
+    }
+
+    #[test]
+    fn a_failed_view_leaves_the_plain_page_and_says_why() {
+        let view = "fn view(state, hero) {";
+        let story = tower(
+            "extensions/backpack.rhai",
+            view,
+            &format!("{view} throw \"torn\";"),
+        );
+        let page = story.page();
+        assert!(!page.pages.contains_key("inventory"));
+        assert!(page.warning.unwrap().contains("torn"));
+    }
+
+    #[test]
+    fn a_minigame_that_does_not_start_leaves_the_choices() {
+        let start = "fn start(state, hero, argument) {";
+        let mut story = tower(
+            "extensions/lockpick.rhai",
+            start,
+            &format!("{start} throw \"jammed\";"),
+        );
+        story.choose(1).unwrap();
+        let before = story.page();
+        let lock = before
+            .choices
+            .iter()
+            .position(|choice| format!("{choice:?}").contains("Pick the lock"))
+            .unwrap();
+        assert!(story.choose(lock).unwrap_err().contains("jammed"));
+        let after = story.page();
+        assert!(after.extension.is_none());
+        assert_eq!(before.choices.len(), after.choices.len());
+        story.choose(0).unwrap();
+    }
+}
