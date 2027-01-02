@@ -14,6 +14,9 @@ set -e
 . "$(dirname "$0")/tex3ds.sh"
 SRC=${1:-examples/high-pass}
 DST=${2:-players/3ds/romfs/art}
+# A path with a slash at the end would put wrong names into the index.
+SRC=${SRC%/}
+DST=${DST%/}
 rm -rf "$DST"
 mkdir -p "$DST"
 find "$SRC" -name '*.png' | while IFS= read -r png; do
