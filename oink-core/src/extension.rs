@@ -346,6 +346,10 @@ impl Extensions {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        true
+    }
+
     pub(crate) fn hooks(&self) -> Option<&dyn CheckHooks> {
         None
     }

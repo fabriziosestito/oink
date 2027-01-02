@@ -111,6 +111,10 @@ impl Extensions {
         Ok(extensions)
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.scripts.is_empty()
+    }
+
     pub(crate) fn hooks(&self) -> Option<&dyn CheckHooks> {
         self.scripts
             .iter()

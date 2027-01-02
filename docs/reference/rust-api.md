@@ -65,7 +65,7 @@ runtime. Without it, a game that declares an extension fails to load with
 | `Engine::new(source, data)` | `Result<Engine, EngineError>` | Compiles the source, loads the story, builds the character, and binds functions |
 | `Engine::from_json(json, data)` | `Result<Engine, EngineError>` | Loads precompiled story JSON with the same character and bindings |
 | `start(&mut self)` | `Result<Event, EngineError>` | Advances to the first choice or ending. It does not reset a used engine |
-| `choose(&mut self, index)` | `Result<Event, EngineError>` | Selects a zero-based choice and advances the story |
+| `choose(&mut self, index)` | `Result<Event, EngineError>` | Selects a zero-based choice and advances the story. In a game with extensions, an error leaves the engine where it was |
 | `character(&self)` | `Ref<'_, Character>` | Borrows the live character for reading |
 | `map_marks(&self)` | `Ref<'_, MapMarks>` | Borrows the map marks for reading |
 | `story_variables(&self)` | `BTreeMap<String, StoryValue>` | Returns the exposed Ink global variables, sorted by name |

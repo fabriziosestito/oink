@@ -564,3 +564,38 @@ fn one_script_can_be_a_page_and_a_game_of_the_story() {
     let save = engine.snapshot().unwrap();
     assert!(!save.contains("\"outcome\":"), "{save}");
 }
+
+#[test]
+fn a_script_that_fails_to_start_leaves_the_story_at_the_choice() {
+    let story = r#"
+EXTERNAL start_extension(id, argument)
+EXTERNAL add_item(id)
+Hall.
++ [Play]
+    ~ add_item("tonic")
+    ~ start_extension("gear", "")
+    + + [On]
+    - - Done.
+    -> END
++ [Leave]
+    Outside.
+    -> END
+"#;
+    let script =
+        "fn start(s, h, a) { throw \"torn\" } fn view(s, h) { text(\"\") } fn input(s, h, a) { s }";
+    let config = "title: T\nextensions: [{ id: gear, script: gear.rhai}]";
+    let data = GameData::from_yaml(config, RULEBOOK)
+        .unwrap()
+        .with_scripts(BTreeMap::from([("gear.rhai".into(), script.into())]));
+    let mut engine = Engine::new(story, data).unwrap();
+    let hall = format!("{:?}", engine.start().unwrap());
+    for _ in 0..2 {
+        let error = engine.choose(0).unwrap_err().to_string();
+        assert!(error.contains("torn"), "{error}");
+        assert_eq!(format!("{:?}", engine.last_event().unwrap()), hall);
+        assert_eq!(engine.character().item_count("tonic"), 0);
+        assert!(engine.take_changes().is_empty());
+    }
+    let outside = format!("{:?}", engine.choose(1).unwrap());
+    assert!(outside.contains("Outside."), "{outside}");
+}

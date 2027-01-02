@@ -1523,3 +1523,23 @@ fn a_failed_script_leads_to_the_plain_page() {
         crate::View::Panel(crate::Panel::Inventory)
     ));
 }
+
+#[test]
+fn a_minigame_that_does_not_start_leaves_the_choices_working() {
+    let mut tower = Tower::with(|archive| {
+        let script = archive.scripts.get_mut("extensions/lockpick.rhai").unwrap();
+        *script = script.replacen(
+            "fn start(state, hero, argument) {",
+            "fn start(state, hero, argument) { throw \"torn\";",
+            1,
+        );
+    });
+    tower.tap("part.preset:duellist");
+    tower.tap("part.done");
+    tower.choose("wardrobe");
+    tower.choose("lock");
+    let notice = format!("{:?}", tower.runner.app().notice);
+    assert!(notice.contains("torn"), "{notice}");
+    tower.choose("mirror");
+    assert!(tower.story().scene.extension.is_some());
+}

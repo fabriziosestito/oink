@@ -709,16 +709,43 @@ impl Engine {
     /// picks one action of the combat menu instead. On the last screen of
     /// a finished fight, any pick hands the story back.
     pub fn choose(&mut self, index: usize) -> Result<Event, EngineError> {
-        let event = self.take_choice(index)?;
-        self.settle(event)
+        self.or_step_back(|engine| {
+            let event = engine.take_choice(index)?;
+            engine.settle(event)
+        })
+    }
+
+    /// Run a step of a game with extensions. When the step fails, return to the
+    /// state before it, so a broken script does not stop the story half way.
+    fn or_step_back(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> Result<Event, EngineError>,
+    ) -> Result<Event, EngineError> {
+        if self.state.borrow().extensions.is_empty() {
+            return step(self);
+        }
+        let before = self.snapshot()?;
+        let (changes, checks) = {
+            let state = self.state.borrow();
+            (state.changes.clone(), state.checks.clone())
+        };
+        let result = step(self);
+        if result.is_err() && self.restore(&before).is_ok() {
+            let mut state = self.state.borrow_mut();
+            state.changes = changes;
+            state.checks = checks;
+        }
+        result
     }
 
     /// Send one action of an [`Event::Extension`] page to its script. The
     /// story goes on when the script sets an outcome. After an error the
     /// extension waits where it was.
     pub fn play_extension(&mut self, action: &str) -> Result<Event, EngineError> {
-        let event = self.send_to_extension(action)?;
-        self.settle(event)
+        self.or_step_back(|engine| {
+            let event = engine.send_to_extension(action)?;
+            engine.settle(event)
+        })
     }
 
     fn send_to_extension(&mut self, action: &str) -> Result<Event, EngineError> {

@@ -248,4 +248,5 @@ parts, in at most 8 levels. Numbers are 32-bit integers.
 An error names the extension and the problem. A script that does not load stops
 the game at the start. When `view` fails on a standard page, the player shows the error and
 its own page. A new page shows the error. When a check function fails, the check fails as a story error. When `input`
-fails in a minigame, the player shows the error and the game stays where it was.
+fails in a minigame, the player shows the error and the game stays where it was. When
+`start` fails, the player shows the error and the story stays at the choice before it.
