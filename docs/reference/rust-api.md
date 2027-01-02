@@ -633,9 +633,9 @@ tags as output tokens. The scan reads those tokens too, so a bundle with only
 `story.ink.json` keeps its pictures. A referenced picture that is missing is
 an error. Picture paths must stay inside the bundle.
 `Archive::fingerprint` returns a stable 64-bit hash of the story, the
-rulebook, and the scripts. A player uses the hash to refuse a save written against other
-definitions. The hash leaves out the config, because the presentation does
-not change the saved state.
+rulebook, the scripts, and the `id` and `script` of each extension. A player uses
+the hash to refuse a save written against other definitions. The hash leaves out the
+rest of the config, because the presentation does not change the saved state.
 `Archive::decode` checks the format, the version, the picture paths, and the
 content limit, and reports a failure as `ArchiveError`. Two limits apply. The
 raw content must stay at or under 24 MiB before base64. The serialized

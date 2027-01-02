@@ -44,6 +44,8 @@ pub enum BundleError {
     MissingStory(PathBuf),
     /// A script path is absolute or escapes the bundle directory.
     UnsafePath(String),
+    /// The configuration does not parse.
+    Config(String),
 }
 
 impl fmt::Display for BundleError {
@@ -55,6 +57,7 @@ impl fmt::Display for BundleError {
             BundleError::Read { path, source } => {
                 write!(f, "cannot read {}: {source}", path.display())
             }
+            BundleError::Config(problem) => write!(f, "config.yaml: {problem}"),
             BundleError::UnsafePath(path) => {
                 write!(f, "script path {path} must stay inside the bundle")
             }
@@ -95,7 +98,7 @@ impl Bundle {
             return Err(BundleError::MissingStory(dir.to_path_buf()));
         };
         let mut scripts = BTreeMap::new();
-        for extension in extensions(&config) {
+        for extension in extensions(&config)? {
             if !stays_inside(&extension.script) {
                 return Err(BundleError::UnsafePath(extension.script));
             }
@@ -118,13 +121,14 @@ impl Bundle {
     }
 }
 
-/// The extensions that the config declares. The engine reports a config that
-/// does not parse, so this returns an empty list for it.
+/// The extensions that the config declares.
 #[cfg(feature = "fs")]
-pub(crate) fn extensions(config: &str) -> Vec<oink_core::extension::ExtensionConfig> {
+pub(crate) fn extensions(
+    config: &str,
+) -> Result<Vec<oink_core::extension::ExtensionConfig>, BundleError> {
     oink_core::data::Config::from_yaml(config)
         .map(|config| config.extensions)
-        .unwrap_or_default()
+        .map_err(|error| BundleError::Config(error.to_string()))
 }
 
 /// Whether a path from a game is relative and stays inside the bundle.
@@ -178,6 +182,18 @@ mod tests {
             let error = Bundle::open(&dir).unwrap_err();
             assert!(matches!(error, BundleError::UnsafePath(_)), "{error}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_extension_entry_does_not_become_a_game_without_it() {
+        let dir = temp_dir("entry");
+        fs::write(dir.join(RULEBOOK), "resources: {}\n").unwrap();
+        fs::write(dir.join(STORY_JSON), "{}").unwrap();
+        let config = "title: T\nextensions: [{ id: bag, script: bag.rhai, picture: [] }]\n";
+        fs::write(dir.join(CONFIG), config).unwrap();
+        let error = Bundle::open(&dir).unwrap_err().to_string();
+        assert!(error.contains("picture"), "{error}");
         fs::remove_dir_all(&dir).unwrap();
     }
 

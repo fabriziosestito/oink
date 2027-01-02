@@ -118,8 +118,9 @@ impl Archive {
     /// under the same name. This fingerprint is FNV-1a over the compiled
     /// story and the rulebook, so it stays the same across builds and
     /// changes when either definition changes. The extension scripts join it,
-    /// because they own a part of the saved state. The config is not
-    /// included: presentation has no effect on saved state.
+    /// because they own a part of the saved state, with the `id` and the
+    /// `script` of each extension. The rest of the config is not included:
+    /// presentation has no effect on saved state.
     pub fn fingerprint(&self) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         let ids: Vec<String> = oink_core::data::Config::from_yaml(&self.config)
@@ -398,7 +399,7 @@ impl Archive {
                 scan_yaml_images(&value, &mut references);
             }
         }
-        for extension in crate::bundle::extensions(&bundle.config) {
+        for extension in crate::bundle::extensions(&bundle.config)? {
             references.extend(extension.pictures);
         }
         match &bundle.story {

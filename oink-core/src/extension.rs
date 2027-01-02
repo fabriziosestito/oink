@@ -16,9 +16,24 @@ use std::collections::BTreeMap;
 #[cfg(not(feature = "extensions"))]
 use std::rc::Rc;
 
+#[cfg(feature = "extensions")]
 const MAX_DEPTH: usize = 8;
+#[cfg(feature = "extensions")]
 const MAX_COMPONENTS: usize = 600;
+#[cfg(feature = "extensions")]
 const MAX_BOARD_SIDE: u16 = 24;
+#[cfg(feature = "extensions")]
+const MAX_BOARDS: usize = 24;
+#[cfg(feature = "extensions")]
+const MAX_ROW: usize = 24;
+#[cfg(feature = "extensions")]
+const MAX_LABEL: usize = 200;
+#[cfg(feature = "extensions")]
+const MAX_DETAIL: usize = 1000;
+#[cfg(feature = "extensions")]
+const MAX_PAGE_TEXT: usize = 16 * 1024;
+#[cfg(feature = "extensions")]
+const MAX_LINES: usize = 1000;
 
 /// One entry of the `extensions` list in `config.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -173,6 +188,63 @@ impl Component {
         }
     }
 
+    /// Replace the control characters, which some players cannot draw. Only a
+    /// text keeps its line breaks.
+    #[cfg(feature = "extensions")]
+    fn clean(&mut self) {
+        match self {
+            Self::Text { text, .. } => clean(text, true),
+            Self::Heading { text } => clean(text, false),
+            Self::Button { label, .. } | Self::Bar { label, .. } => clean(label, false),
+            Self::Picture { alt, .. } => clean(alt, false),
+            Self::List { entries } => {
+                for entry in entries {
+                    clean(&mut entry.label, false);
+                    clean(&mut entry.detail, false);
+                }
+            }
+            Self::Board { pieces, .. } => {
+                for piece in pieces {
+                    clean(&mut piece.label, false);
+                }
+            }
+            Self::Row { children } | Self::Column { children } => {
+                children.iter_mut().for_each(Self::clean);
+            }
+        }
+    }
+
+    /// The labels, the longer texts, and the actions of this part alone.
+    #[cfg(feature = "extensions")]
+    fn words(&self) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
+        let (mut labels, mut texts, mut actions) = (Vec::new(), Vec::new(), Vec::new());
+        match self {
+            Self::Text { text, .. } => texts.push(text.as_str()),
+            Self::Heading { text } => labels.push(text.as_str()),
+            Self::Bar { label, .. } => labels.push(label),
+            Self::Button { label, action } => {
+                labels.push(label);
+                actions.push(action.as_str());
+            }
+            Self::Picture { alt, .. } => labels.push(alt),
+            Self::List { entries } => {
+                for entry in entries {
+                    labels.push(&entry.label);
+                    texts.push(&entry.detail);
+                    actions.extend(entry.action.as_deref());
+                }
+            }
+            Self::Board { pieces, .. } => {
+                for piece in pieces {
+                    labels.push(&piece.label);
+                    actions.extend(piece.action.as_deref());
+                }
+            }
+            Self::Row { .. } | Self::Column { .. } => {}
+        }
+        (labels, texts, actions)
+    }
+
     /// Every action that the page offers, in drawing order.
     pub fn actions(&self) -> Vec<&str> {
         self.choices()
@@ -245,12 +317,12 @@ impl Component {
         }
     }
 
-    #[cfg_attr(not(feature = "extensions"), allow(dead_code))]
+    #[cfg(feature = "extensions")]
     fn validate(&self) -> Result<(), String> {
         if self.depth() > MAX_DEPTH {
             return Err(format!("the page nests more than {MAX_DEPTH} levels"));
         }
-        let mut count = 0;
+        let (mut count, mut boards, mut size, mut lines) = (0, 0, 0, 0);
         let mut problem = None;
         self.visit(&mut |component| {
             count += match component {
@@ -258,12 +330,21 @@ impl Component {
                 Self::Board { pieces, .. } => 1 + pieces.len(),
                 _ => 1,
             };
+            let (labels, texts, actions) = component.words();
+            for text in labels.iter().chain(&texts) {
+                size += text.len();
+                lines += text.matches('\n').count();
+            }
+            problem = problem
+                .take()
+                .or_else(|| words_problem(component, &labels, &texts, &actions));
             if let Self::Board {
                 columns,
                 rows,
                 pieces,
             } = component
             {
+                boards += 1;
                 problem = problem
                     .take()
                     .or_else(|| board_problem(*columns, *rows, pieces));
@@ -272,9 +353,19 @@ impl Component {
         if count > MAX_COMPONENTS {
             return Err(format!("the page has more than {MAX_COMPONENTS} parts"));
         }
+        if boards > MAX_BOARDS {
+            return Err(format!("the page has more than {MAX_BOARDS} boards"));
+        }
+        if size > MAX_PAGE_TEXT || lines > MAX_LINES {
+            return Err(format!(
+                "the page has more than {} KB or {MAX_LINES} lines of text",
+                MAX_PAGE_TEXT / 1024
+            ));
+        }
         problem.map_or(Ok(()), Err)
     }
 
+    #[cfg(feature = "extensions")]
     fn depth(&self) -> usize {
         match self {
             Self::Row { children } | Self::Column { children } => {
@@ -285,6 +376,46 @@ impl Component {
     }
 }
 
+#[cfg(feature = "extensions")]
+fn clean(text: &mut String, breaks: bool) {
+    if text.chars().any(char::is_control) {
+        *text = text
+            .chars()
+            .map(|letter| match letter {
+                '\n' if breaks => letter,
+                letter if letter.is_control() => ' ',
+                letter => letter,
+            })
+            .collect();
+    }
+}
+
+#[cfg(feature = "extensions")]
+fn words_problem(
+    component: &Component,
+    labels: &[&str],
+    details: &[&str],
+    actions: &[&str],
+) -> Option<String> {
+    let longer = |words: &[&str], most: usize| words.iter().any(|text| text.chars().count() > most);
+    if longer(labels, MAX_LABEL) {
+        return Some(format!("a label has more than {MAX_LABEL} characters"));
+    }
+    if matches!(component, Component::List { .. }) && longer(details, MAX_DETAIL) {
+        return Some(format!("a detail has more than {MAX_DETAIL} characters"));
+    }
+    if actions.iter().any(|action| action.is_empty()) {
+        return Some("an action is empty".to_string());
+    }
+    match component {
+        Component::Row { children } if children.len() > MAX_ROW => {
+            Some(format!("a row has more than {MAX_ROW} children"))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(feature = "extensions")]
 fn board_problem(columns: u16, rows: u16, pieces: &[Piece]) -> Option<String> {
     let sides = 1..=MAX_BOARD_SIDE;
     if !sides.contains(&columns) || !sides.contains(&rows) {
@@ -324,6 +455,18 @@ pub(crate) struct Effects {
     pub(crate) changed: bool,
 }
 
+/// What a script says about a failure, short enough for a message.
+#[cfg(feature = "extensions")]
+fn shortened(problem: &str) -> String {
+    const MOST: usize = 500;
+    let mut short: String = problem.chars().take(MOST).collect();
+    clean(&mut short, false);
+    if problem.chars().nth(MOST).is_some() {
+        short.push('…');
+    }
+    short
+}
+
 pub(crate) type SavedStates = BTreeMap<String, serde_json::Value>;
 
 /// The running extensions of one engine.
@@ -348,6 +491,10 @@ impl Extensions {
 
     pub(crate) fn is_empty(&self) -> bool {
         true
+    }
+
+    pub(crate) fn together<T>(&self, work: impl FnOnce() -> T) -> T {
+        work()
     }
 
     pub(crate) fn hooks(&self) -> Option<&dyn CheckHooks> {
@@ -416,11 +563,11 @@ impl Extensions {
         &self,
         _saved: &SavedStates,
         _character: &Character,
-    ) -> Result<(), EngineError> {
-        Ok(())
+    ) -> Result<Vec<()>, EngineError> {
+        Ok(Vec::new())
     }
 
-    pub(crate) fn put(&self, _states: ()) {}
+    pub(crate) fn put(&self, _states: Vec<()>) {}
 
     pub(crate) fn check_running(&self, id: &str) -> Result<(), EngineError> {
         Err(EngineError::Story(format!("unknown extension `{id}`")))

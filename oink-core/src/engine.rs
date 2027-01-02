@@ -589,10 +589,21 @@ impl Engine {
 
     /// Write the story, the character, and the dice to a JSON save file.
     pub fn snapshot(&self) -> Result<String, EngineError> {
+        let payload = self.payload()?;
+        let checksum = save_checksum(&payload)?;
+        let file = SaveFile {
+            version: SAVE_VERSION,
+            checksum,
+            payload,
+        };
+        serde_json::to_string(&file).map_err(|error| EngineError::Save(error.to_string()))
+    }
+
+    fn payload(&self) -> Result<SavePayload, EngineError> {
         let state = self.state.borrow();
         let story = self.story.save_state()?;
         let dice = state.dice.state();
-        let payload = SavePayload {
+        Ok(SavePayload {
             story,
             character: state.character.clone(),
             dice,
@@ -605,14 +616,7 @@ impl Engine {
             extensions: state.extensions.save(),
             running: state.running.clone(),
             extension_outcome: state.extension_outcome.clone(),
-        };
-        let checksum = save_checksum(&payload)?;
-        let file = SaveFile {
-            version: SAVE_VERSION,
-            checksum,
-            payload,
-        };
-        serde_json::to_string(&file).map_err(|error| EngineError::Save(error.to_string()))
+        })
     }
 
     /// Load a save file into this engine and return the scene it left.
@@ -638,6 +642,13 @@ impl Engine {
                 "save file is corrupted (checksum mismatch)".to_string(),
             ));
         }
+        self.or_step_back(|engine| {
+            engine.load(payload)?;
+            engine.event_after_load()
+        })
+    }
+
+    fn load(&mut self, payload: SavePayload) -> Result<(), EngineError> {
         let SavePayload {
             story,
             character,
@@ -680,10 +691,15 @@ impl Engine {
                 None => Box::new(SystemDice::new()),
             };
         }
+        self.last_event = event;
+        Ok(())
+    }
+
+    fn event_after_load(&mut self) -> Result<Event, EngineError> {
         if self.state.borrow().running.is_some() {
             return self.extension_event();
         }
-        let event = match event {
+        let event = match self.last_event.take() {
             Some(Event::Extension { .. }) | None => self.current_event()?,
             Some(event) => event,
         };
@@ -695,8 +711,10 @@ impl Engine {
     /// call returns the combat screen again instead of pumping the paused
     /// knot. A fight that just ended shows its last round once more.
     pub fn start(&mut self) -> Result<Event, EngineError> {
-        let event = self.start_story()?;
-        self.settle(event)
+        self.or_step_back(|engine| {
+            let event = engine.start_story()?;
+            engine.settle(event)
+        })
     }
 
     fn start_story(&mut self) -> Result<Event, EngineError> {
@@ -728,10 +746,11 @@ impl Engine {
         &mut self,
         step: impl FnOnce(&mut Self) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        if self.state.borrow().extensions.is_empty() {
+        let extensions = Rc::clone(&self.state.borrow().extensions);
+        if extensions.is_empty() {
             return step(self);
         }
-        let before = self.snapshot()?;
+        let before = self.payload()?;
         let (changes, checks, last_check) = {
             let state = self.state.borrow();
             (
@@ -740,8 +759,8 @@ impl Engine {
                 state.last_check.clone(),
             )
         };
-        step(self).map_err(|error| {
-            if let Err(lost) = self.restore(&before) {
+        extensions.together(|| step(self)).map_err(|error| {
+            if let Err(lost) = self.load(before) {
                 return EngineError::Story(format!("{error}. The step cannot be undone: {lost}"));
             }
             let mut state = self.state.borrow_mut();

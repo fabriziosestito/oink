@@ -110,7 +110,7 @@ same rolls.
 | `restore_resource(id, amount)` | The new value | Adds the amount, and stops at the maximum |
 | `add_item(id)` | Nothing | Adds one item |
 | `remove_item(id)` | Nothing | Removes all items with this ID |
-| `use_item(id)` | `true` or `false` | Uses one consumable: applies its effects and removes it. Returns `false` when the hero has none |
+| `use_item(id)` | `true` or `false` | Uses one consumable: applies its effects and removes it. Returns `false` when the item is not consumable or the hero has none |
 | `spend_point(kind, id)` | `true` or `false` | Spends one point of the kind `characteristic`, `ability`, or `perk`. Returns `false` when it cannot |
 | `apply_preset(id)` | `true` or `false` | Replaces the character with a preset of the rulebook |
 | `reset_character()` | Nothing | Starts the [creation](yaml.md#character-creation) again, with no items |
@@ -163,7 +163,8 @@ The side door has an old lock.
 The script ends the game when `input` sets `state.outcome` to a text. The story
 goes on at once, so show a result in the story or behind a button. The engine
 takes the outcome out of the state, and ignores one that another function sets. The text of the knot stays above the page
-until the script ends. While the game runs, its page must
+until the script ends. Tags on this knot have no effect. Put `# map:`, `# image:`,
+and `# dice: overlay` on the scene before it. While the game runs, its page must
 offer at least one action.
 
 ```js
@@ -272,17 +273,22 @@ names a picture that `oink pack` leaves out.
 | Limit | Value |
 | --- | --- |
 | Script file | 64 KB |
-| One call, with the checks that it makes | 500,000 steps and 5 seconds |
-| Calls inside each other | 16 |
-| Variables in one function | 64 |
-| One text, and all the text of a page | 16 KB |
-| A list | 2048 entries |
-| A map | 6000 fields, with the maps inside it |
-| Lists and maps inside each other in the state | 32 levels |
-| A page | 600 parts in 8 levels |
+| Extensions in a game | 16 |
+| One choice or one tap, for all the scripts together | 500,000 steps and 5 seconds |
+| Calls inside each other | 12 |
+| Variables in one function | 32 |
+| One value | 128 KB of text, 2048 list entries, and 6000 map fields, with everything inside it |
+| The state | 64 KB, and 32 lists or maps inside each other |
+| A page | 600 parts, 8 levels, 24 boards, 16 KB and 1000 lines of text |
+| A row | 24 children |
+| A label, a heading, and the `alt` of a picture | 200 characters |
+| The `detail` of an entry | 1000 characters |
 | A number | 32 bits |
 
-An expression with very many levels does not load. Divide it into variables.
+An expression with very many levels does not load. Divide it into variables. An
+action must not be empty. A line break in a label becomes a space, because only
+`text(text)` has more than one line. `hero` counts as one value, with the
+descriptions of all its items.
 
 An error names the extension and the problem. A script that does not load stops
 the game at the start. When `view` fails on a standard page, the player shows the error and

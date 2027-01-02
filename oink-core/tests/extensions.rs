@@ -661,18 +661,164 @@ fn the_deepest_calls_fit_a_small_stack() {
     let close = ")".repeat(19);
     let script = format!(
         "fn f(n) {{ if n == 0 {{ 1 }} else {{ {sum} f(n - 1) {close} }} }}
-         fn check_modifiers(s, h, c) {{ f(14); [] }}
+         fn check_modifiers(s, h, c) {{ f(10); [] }}
          fn g(n) {{ if n == 0 {{ roll_check(\"might\", 9, \"\", 0); 1 }} else {{ {sum} g(n - 1) {close} }} }}
-         fn input(s, h, a) {{ g(13); s }}"
+         fn input(s, h, a) {{ g(9); s }}"
     );
-    // The 3DS has the smallest stack, 2 MB. A debug build needs far more.
-    let megabytes = if cfg!(debug_assertions) { 8 } else { 2 };
+    on_a_small_stack(move || press(&script).unwrap());
+}
+
+#[test]
+fn a_chain_of_maps_fits_a_small_stack() {
+    let script = "fn copy(d) { let e = d; 0 }
+        fn input(s, h, a) { let d = #{}; for i in 0..5990 { d = #{ d: take(d) }; } copy(d); s }";
+    on_a_small_stack(move || {
+        let _ = press(script);
+    });
+}
+
+/// The 3DS has the smallest stack, 4 MB. A debug build needs far more.
+fn on_a_small_stack(work: impl FnOnce() + Send + 'static) {
+    let megabytes = if cfg!(debug_assertions) { 16 } else { 4 };
     std::thread::Builder::new()
         .stack_size(megabytes * 1024 * 1024)
-        .spawn(move || press(&script).unwrap())
+        .spawn(work)
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn a_page_that_a_player_cannot_show_is_refused() {
+    let list = |entry: &str| format!("fn view(s, h) {{ list([{entry}]) }}");
+    for (script, problem) in [
+        (
+            "fn view(s, h) { button(\"Go\", \"\") }".to_string(),
+            "an action is empty",
+        ),
+        (list("entry(\"Go\", \"\")"), "an action is empty"),
+        (
+            "fn view(s, h) { let t = \"\"; t.pad(201, \"x\"); button(t, \"go\") }".into(),
+            "more than 200 characters",
+        ),
+        (
+            "fn view(s, h) { let all = []; all.pad(25, text(\"\")); row(all) }".into(),
+            "more than 24 children",
+        ),
+        (
+            "fn view(s, h) { let all = []; all.pad(25, board(1, 1, [])); column(all) }".into(),
+            "more than 24 boards",
+        ),
+        (
+            "fn view(s, h) { let t = \"\"; t.pad(1100, \"\\n\"); text(t) }".into(),
+            "1000 lines",
+        ),
+        (
+            "fn view(s, h) { sleep(1); text(\"\") }".into(),
+            "sleep() is not available",
+        ),
+    ] {
+        let error = refused(&script);
+        assert!(error.contains(problem), "{problem}: {error}");
+    }
+    let error = refused("fn view(s, h) { let t = \"\"; t.pad(9000, \"x\"); throw t }");
+    assert!(error.chars().count() < 600, "{error}");
+
+    let odd = "fn view(s, h) { column([text(\"a\\tb\\nc\"), button(\"d\\ne\\x00\", \"go\")]) }";
+    let page = engine(odd).unwrap().extension_page("gear", None).unwrap();
+    assert_eq!(page.lines(), ["a b\nc"]);
+    assert_eq!(page.choices()[0].0, "d e ");
+}
+
+#[test]
+fn a_save_that_does_not_load_leaves_the_game_as_it_was() {
+    let script = GAME.replace(
+        "fn view(state, hero) {",
+        "fn view(state, hero) { if state.left == 3 { throw \"torn\" }",
+    );
+    let mut first = game(GAME);
+    first.start().unwrap();
+    let save = first.snapshot().unwrap();
+    assert!(save.contains("\"left\":3"), "{save}");
+
+    let story = GAME_STORY.replace("\"3\"", "\"2\"");
+    assert_ne!(story, GAME_STORY);
+    let mut second = game_from(&story, &script);
+    let before = page_lines(&second.start().unwrap());
+    let kept = second.snapshot().unwrap();
+    assert!(second
+        .restore(&save)
+        .unwrap_err()
+        .to_string()
+        .contains("torn"));
+    assert_eq!(second.snapshot().unwrap(), kept);
+    assert_eq!(page_lines(second.last_event().unwrap()), before);
+    second.play_extension("roll").unwrap();
+}
+
+#[test]
+fn many_extensions_share_the_steps_of_one_choice() {
+    let config = |count: usize| {
+        let entries: Vec<String> = (0..count)
+            .map(|n| format!("{{ id: e{n}, script: a.rhai }}"))
+            .collect();
+        format!("title: T\nextensions: [{}]", entries.join(", "))
+    };
+    let load = |count: usize, script: &str| {
+        let data = GameData::from_yaml(&config(count), RULEBOOK)
+            .unwrap()
+            .with_scripts(BTreeMap::from([("a.rhai".into(), script.into())]));
+        Engine::new(STORY, data)
+    };
+    let error = load(17, "").err().unwrap().to_string();
+    assert!(error.contains("more than 16 extensions"), "{error}");
+    let slow = "fn update(s, h) { for i in 0..60000 { } s }";
+    assert!(load(1, slow).unwrap().start().is_ok());
+    let error = load(16, slow).unwrap().start().unwrap_err().to_string();
+    assert!(error.contains("too many steps"), "{error}");
+}
+
+#[test]
+fn a_backpack_with_long_descriptions_works() {
+    let items: String = (0..60)
+        .map(|n| {
+            format!(
+                "  i{n}: {{ name: N{n}, description: \"{}\" }}\n",
+                "word ".repeat(60)
+            )
+        })
+        .collect();
+    let starting: Vec<String> = (0..60).map(|n| format!("i{n}")).collect();
+    let rulebook = format!(
+        "items:\n{items}starting_character: {{ inventory: [{}] }}\n",
+        starting.join(", ")
+    );
+    let script =
+        "fn update(s, h) { let all = h.items; s.seen = all.filter(|i| i.count > 0).len(); s }
+        fn view(s, h) { text(\"\" + s.seen) }";
+    let data = GameData::from_yaml(
+        "title: T\nextensions: [{ id: gear, script: gear.rhai }]",
+        &rulebook,
+    )
+    .unwrap()
+    .with_scripts(BTreeMap::from([("gear.rhai".into(), script.into())]));
+    let mut engine = Engine::new("Hello.\n* [Go] -> END\n", data).unwrap();
+    engine.start().unwrap();
+    let page = engine.extension_page("gear", None).unwrap();
+    assert_eq!(page.lines(), ["60"]);
+}
+
+#[test]
+fn a_first_scene_that_fails_changes_nothing() {
+    let script = GAME.replace(
+        "fn start(state, hero, argument) {",
+        "fn start(state, hero, argument) { damage_resource(\"health\", 1); throw \"no\";",
+    );
+    let mut engine = game(&script);
+    let before = engine.character().resource("health");
+    assert!(engine.start().is_err());
+    assert_eq!(engine.character().resource("health"), before);
+    assert!(engine.start().unwrap_err().to_string().contains("no"));
 }
 
 #[test]

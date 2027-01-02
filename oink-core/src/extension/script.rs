@@ -1,6 +1,6 @@
 //! The Rhai scripts behind the extensions.
 
-use super::{Component, Effects, ExtensionConfig, PageMap, SavedStates};
+use super::{shortened, Component, Effects, ExtensionConfig, PageMap, SavedStates};
 use crate::data::GameData;
 use crate::engine::EngineError;
 use oink_rulebook::{
@@ -17,16 +17,21 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 /// Counted in script steps and not in time, so a script that is too slow
-/// fails at the same point on every device. A call shares its steps with the
-/// checks that it makes.
+/// fails at the same point on every device. All the calls of one step of the
+/// game share these steps.
 const MAX_OPERATIONS: u64 = 500_000;
 /// Stops a script whose few steps each copy or sort a large list.
 const MAX_TIME: Duration = Duration::from_secs(5);
 const MAX_SOURCE: usize = 64 * 1024;
-const MAX_CALL_LEVELS: usize = 16;
+/// The limits on one value, its levels, and the number of values decide how much
+/// memory and stack a script can take. A player needs a stack of 4 MB.
+const MAX_CALL_LEVELS: usize = 12;
 const MAX_EXPRESSION_DEPTH: usize = 48;
-const MAX_VARIABLES: usize = 64;
-const MAX_TEXT: usize = 16 * 1024;
+const MAX_VARIABLES: usize = 32;
+const MAX_EXTENSIONS: usize = 16;
+/// All the text in one value. The descriptions of a full backpack count too.
+const MAX_TEXT: usize = 128 * 1024;
+const MAX_STATE: usize = 64 * 1024;
 const MAX_LIST: usize = 2048;
 /// Enough fields for a page with the most parts.
 const MAX_FIELDS: usize = 6000;
@@ -108,7 +113,7 @@ pub(crate) struct Extensions {
 
 struct Script {
     config: ExtensionConfig,
-    ast: AST,
+    ast: Rc<AST>,
     functions: BTreeSet<String>,
     state: RefCell<Dynamic>,
 }
@@ -123,10 +128,28 @@ impl Extensions {
         });
         let runtime = runtime(&table);
         let mut scripts: Vec<Script> = Vec::new();
+        if data.config.extensions.len() > MAX_EXTENSIONS {
+            return Err(EngineError::Story(format!(
+                "the game has more than {MAX_EXTENSIONS} extensions"
+            )));
+        }
         for config in &data.config.extensions {
             let fail = |problem: String| failure(&config.id, problem);
             if scripts.iter().any(|script| script.config.id == config.id) {
                 return Err(fail("another extension has the same id".into()));
+            }
+            if let Some(same) = scripts
+                .iter()
+                .find(|script| script.config.script == config.script)
+            {
+                let (ast, functions) = (Rc::clone(&same.ast), same.functions.clone());
+                scripts.push(Script {
+                    config: config.clone(),
+                    ast,
+                    functions,
+                    state: RefCell::new(Dynamic::UNIT),
+                });
+                continue;
             }
             let source = data
                 .scripts
@@ -144,7 +167,7 @@ impl Extensions {
             let functions = functions(&ast).map_err(fail)?;
             scripts.push(Script {
                 config: config.clone(),
-                ast,
+                ast: Rc::new(ast),
                 functions,
                 state: RefCell::new(Dynamic::UNIT),
             });
@@ -162,6 +185,11 @@ impl Extensions {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.scripts.is_empty()
+    }
+
+    /// Let all the calls in `work` share one budget.
+    pub(crate) fn together<T>(&self, work: impl FnOnce() -> T) -> T {
+        self.table.budget.run(work)
     }
 
     pub(crate) fn hooks(&self) -> Option<&dyn CheckHooks> {
@@ -376,6 +404,14 @@ impl Extensions {
         saved: &SavedStates,
         character: &Character,
     ) -> Result<Vec<Dynamic>, EngineError> {
+        self.together(|| self.read_all(saved, character))
+    }
+
+    fn read_all(
+        &self,
+        saved: &SavedStates,
+        character: &Character,
+    ) -> Result<Vec<Dynamic>, EngineError> {
         let mut states = Vec::new();
         for script in &self.scripts {
             let state = match saved.get(&script.config.id) {
@@ -403,6 +439,7 @@ impl Extensions {
         let mut page: Component = to_json(&tree)
             .and_then(|tree| serde_json::from_value(tree).map_err(|error| error.to_string()))
             .map_err(|error| script.failure(format!("view() returned a wrong page: {error}")))?;
+        page.clean();
         page.validate().map_err(|error| script.failure(error))?;
         page.drop_covered_pieces();
         Ok(page)
@@ -622,9 +659,12 @@ impl Script {
                 state.type_name()
             )));
         }
-        to_json(state)
-            .map(|state| to_dynamic(&state))
-            .map_err(|error| self.failure(format!("the state cannot be saved: {error}")))
+        let state = to_json(state)
+            .map_err(|error| self.failure(format!("the state cannot be saved: {error}")))?;
+        if state.to_string().len() > MAX_STATE {
+            return Err(self.failure(format!("the state is larger than {} KB", MAX_STATE / 1024)));
+        }
+        Ok(to_dynamic(&state))
     }
 
     fn failure(&self, problem: impl std::fmt::Display) -> EngineError {
@@ -633,6 +673,7 @@ impl Script {
 }
 
 fn failure(id: &str, problem: impl std::fmt::Display) -> EngineError {
+    let problem = shortened(&problem.to_string());
     EngineError::Story(format!("extension `{id}`: {problem}"))
 }
 
@@ -921,6 +962,10 @@ fn runtime(table: &Rc<Table>) -> rhai::Engine {
     // A chain of curried functions has no limit, and dropping a long one
     // overflows the stack.
     runtime.disable_symbol("curry");
+    // Rhai has this function in every build, and it stops the whole player.
+    runtime.register_fn("sleep", |_: i32| -> Answer<()> {
+        Err("sleep() is not available".into())
+    });
     runtime.on_print(|_| {});
     runtime.on_debug(|_, _, _| {});
 
