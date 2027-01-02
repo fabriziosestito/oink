@@ -1,4 +1,4 @@
-//! Extensions: scripts in a game bundle that replace a page or change checks.
+//! Extensions: scripts in a game bundle that draw pages or change checks.
 //!
 //! A script never draws. It returns a tree of [`Component`] values, and each
 //! player draws them in its own way.
@@ -27,18 +27,31 @@ pub struct ExtensionConfig {
     pub id: String,
     /// The script, relative to the bundle directory.
     pub script: String,
-    /// The fixed page that the script draws instead of the player.
-    #[serde(default)]
-    pub replaces: Option<ExtensionPage>,
     /// Pictures that only the script names, so `oink pack` includes them.
     #[serde(default)]
     pub pictures: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ExtensionPage {
-    Inventory,
+/// The map that an extension page can show. The player builds it, because the
+/// maps belong to the `ui` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageMap {
+    pub id: String,
+    pub label: String,
+    /// The picture, relative to the bundle directory. Empty without one.
+    pub image: String,
+    pub here: Option<PageSpot>,
+    pub marked: Vec<PageSpot>,
+}
+
+/// One spot of a [`PageMap`]. A spot that the map does not name has no place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageSpot {
+    pub id: String,
+    pub label: String,
+    /// The place on the picture, in percent of its width and height.
+    pub x: Option<u8>,
+    pub y: Option<u8>,
 }
 
 /// One part of an extension page.
@@ -343,22 +356,24 @@ impl Extensions {
 
     pub(crate) fn page(
         &self,
-        _page: ExtensionPage,
+        id: &str,
         _character: &Character,
         _busy: bool,
-    ) -> Result<Option<Component>, EngineError> {
-        Ok(None)
+        _map: Option<&PageMap>,
+    ) -> Result<Component, EngineError> {
+        Err(EngineError::Story(format!("unknown extension `{id}`")))
     }
 
     pub(crate) fn input(
         &self,
-        _page: ExtensionPage,
+        id: &str,
         _character: &Character,
         _busy: bool,
+        _map: Option<&PageMap>,
         _action: &str,
         _dice: &mut Box<dyn Dice>,
     ) -> Result<Effects, EngineError> {
-        Err(EngineError::Story("no extension draws this page".into()))
+        Err(EngineError::Story(format!("unknown extension `{id}`")))
     }
 
     pub(crate) fn start(

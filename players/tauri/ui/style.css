@@ -415,17 +415,38 @@ legend { float: left; width: 6em; flex: none; }
 }
 
 .extension .entries {
-  margin: 0;
+  margin: 0.4em 0;
   padding: 0;
   list-style: none;
 }
 
-.extension .entries button {
-  border: 0;
-  padding: 0.1em 0;
-  background: none;
+.extension .entries li {
+  margin: 0 0 0.3em;
+  break-inside: avoid;
 }
 
-.extension .entries [aria-pressed='true'] {
+.extension .entries li > * {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 1em;
+  width: 100%;
+  padding: 0.25em 0.7em;
+  border: 1px dotted currentColor;
+  border-radius: 3px;
+  background: none;
+  text-align: left;
+}
+
+.extension .entries button {
+  border-style: solid;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.extension .entries .selected {
+  border-style: solid;
+  outline: 1px solid currentColor;
   font-weight: 700;
 }

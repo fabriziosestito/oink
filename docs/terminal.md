@@ -38,6 +38,7 @@ the game opens on its cover.
 | `i` | Open the inventory |
 | `l` | Open the log, which lists the last 50 notices with the newest first |
 | `m` | Open the save menu |
+| Tab | Open the next page of the bars |
 | Backspace | Close a panel |
 | `q`, Esc, or Ctrl-C | Quit |
 

@@ -149,8 +149,10 @@ function panelShown() {
   if (state.page.picture) return 'picture';
   const offered = state.page.buttons;
   if (state.page.map && offered.includes('map')) return 'map';
-  return offered.find((name) => name in PANELS) ?? 'sheet';
+  return offered.find((name) => titleOf(name)) ?? 'sheet';
 }
+
+const titleOf = (name) => state.page.pages[name]?.title ?? PANELS[name];
 
 function running(list, title) {
   const shown = values(list);
@@ -172,19 +174,19 @@ function menuButton() {
 
 function tabs() {
   const { page } = state;
-  const names = page.buttons.filter((name) => name in PANELS);
+  const names = page.buttons.filter(titleOf);
   const shown = panelShown() ?? 'story';
   const first = state.spread ? (page.picture ? [['picture', 'Picture']] : []) : [['story', 'Story']];
   return el(
     'nav',
     { class: 'tabs' },
-    [...first, ...names.map((name) => [name, PANELS[name]])].map(([name, label]) =>
+    [...first, ...names.map((name) => [name, titleOf(name)])].map(([name, label]) =>
       el('button', {
         class: 'medal',
         'aria-label': label,
         title: label,
         'aria-pressed': String(name === shown),
-        html: icons[name],
+        html: icons[page.pages[name]?.icon ?? name],
         onclick: () => showPanel(name),
       }),
     ),
@@ -226,7 +228,7 @@ function storyBody() {
       ]),
     );
   } else if (page.extension) {
-    body.push(extensionPage(page.extension, { pictures: state.pictures, send: (action) => sendAction('play_extension', action) }));
+    body.push(extensionPage(page.extension, { pictures: state.pictures, send: (action) => sendAction('play_extension', { action }) }));
   } else {
     body.push(state.pickingChoiceIndex === null ? storyChoices() : pickChoices());
   }
@@ -305,7 +307,12 @@ function panel(name) {
   if (name === 'picture') {
     return { kind: 'picture', body: [figure(page.picture.name, page.picture.alt, 'plate-page')] };
   }
-  const title = el('h2', {}, PANELS[name]);
+  const title = el('h2', {}, titleOf(name));
+  const drawn = page.pages[name];
+  if (drawn) {
+    const send = (action) => sendAction('extension_input', { page: name, action });
+    return { kind: name, body: [title, extensionPage(drawn.content, { pictures: state.pictures, send })] };
+  }
   const body = {
     sheet: () =>
       page.sheet.map((group) =>
@@ -313,9 +320,7 @@ function panel(name) {
       ),
     map: mapBody,
     inventory: () =>
-      page.inventory
-        ? [extensionPage(page.inventory, { pictures: state.pictures, send: (action) => sendAction('extension_input', action) })]
-        : page.items.length
+      page.items.length
         ? page.items.map((item) =>
             el(
               'section',
@@ -470,9 +475,9 @@ async function show(page, command) {
   release();
 }
 
-function sendAction(command, action) {
+function sendAction(command, args) {
   return alone(async () => {
-    const page = await ask(command, { action });
+    const page = await ask(command, args);
     if (page === FAILED) return;
     if (command === 'play_extension' && !page.extension) {
       await show(page, command);
@@ -483,13 +488,13 @@ function sendAction(command, action) {
     state.pictures = await loadPictures(page);
     state.page = { ...page, rolls: [] };
     paint();
-    const same = [...document.querySelectorAll('.extension [data-action]')].find((node) => node.dataset.action === action);
+    const same = [...document.querySelectorAll('.extension [data-action]')].find((node) => node.dataset.action === args.action);
     same?.focus({ preventScroll: true });
   });
 }
 
 async function loadPictures(page) {
-  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image), ...[page.inventory, page.extension].filter(Boolean).flatMap(picturesOf)].filter(Boolean);
+  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image), ...[...Object.values(page.pages).map(({ content }) => content), page.extension].filter(Boolean).flatMap(picturesOf)].filter(Boolean);
   const pictures = {};
   for (const name of new Set(names)) pictures[name] = await gamePicture(name, pictureStyle()).catch(() => null);
   return pictures;

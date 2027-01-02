@@ -1,13 +1,15 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use oink_bundle::Archive;
 use oink_core::data::GameData;
 use oink_core::markup::Run;
 use oink_core::oink_rulebook::{DiceRoll, Die, RollKind, Rulebook};
-use oink_core::{CheckRecord, CombatAction, Component, Engine, Event, ExtensionPage};
+use oink_core::{CheckRecord, CombatAction, Component, Engine, Event, PageMap};
 use oink_ui::config::{BarConfig, CharacterConfig, TextStyle, UiConfig};
 use oink_ui::content::{Header, Log, Panel, Scene, Tone};
-use oink_ui::map::{LegendMark, MapView};
+use oink_ui::map::{page_map, LegendMark, MapView};
+use oink_ui::pages::PageIcon;
 use oink_ui::reader::{self, NoticeKind, NoticeSubject};
 use serde::{Deserialize, Serialize};
 
@@ -46,11 +48,19 @@ pub struct Page {
     pub map: Option<Map>,
     pub sheet: Vec<Group>,
     pub items: Vec<Item>,
-    /// The inventory page, when an extension draws it.
-    pub inventory: Option<Component>,
+    /// The pages that extensions draw, by their name in the bars.
+    pub pages: BTreeMap<String, ExtensionPage>,
     /// The page of the extension that the story opened.
     pub extension: Option<Component>,
     pub log: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExtensionPage {
+    /// The title and the icon of a page that the player does not have itself.
+    pub title: Option<String>,
+    pub icon: Option<PageIcon>,
+    pub content: Component,
 }
 
 #[derive(Debug, Serialize)]
@@ -240,9 +250,15 @@ impl Story {
         Ok(())
     }
 
-    pub fn extension_input(&mut self, action: &str) -> Result<(), String> {
+    pub fn extension_input(&mut self, page: &str, action: &str) -> Result<(), String> {
+        let id = self
+            .ui
+            .pages
+            .extension(page)
+            .ok_or_else(|| format!("No extension draws the page {page}."))?;
+        let map = self.page_map();
         self.engine
-            .extension_input(ExtensionPage::Inventory, action)
+            .extension_input(id, map.as_ref(), action)
             .map_err(refused)?;
         self.note_changes();
         Ok(())
@@ -344,17 +360,14 @@ impl Story {
     }
 
     pub fn page(&self) -> Page {
-        let (inventory, warning) = match self.engine.extension_page(ExtensionPage::Inventory) {
-            Ok(page) => (page, None),
-            Err(error) => (None, Some(error.to_string())),
-        };
+        let (pages, warning) = self.extension_pages();
         let picture = self.picture();
         let missing_picture_alt = (picture.is_none() && self.scene.mode == "image")
             .then(|| self.scene.alt.clone())
             .flatten();
         Page {
             warning,
-            inventory,
+            pages,
             extension: self.scene.extension.clone(),
             title: self.title.clone(),
             speaker: self.speaker(),
@@ -381,6 +394,45 @@ impl Story {
             items: self.items(),
             log: self.log.entries().rev().map(str::to_owned).collect(),
         }
+    }
+
+    /// The pages that extensions draw, and the problem of a script. A standard
+    /// page with a problem is left out, so the reader gets the plain one.
+    fn extension_pages(&self) -> (BTreeMap<String, ExtensionPage>, Option<String>) {
+        let map = self.page_map();
+        let mut pages = BTreeMap::new();
+        let mut warning = None;
+        for name in self.ui.pages.names() {
+            let Some(id) = self.ui.pages.extension(name) else {
+                continue;
+            };
+            let new = self.ui.pages.new_page(name);
+            let content = match self.engine.extension_page(id, map.as_ref()) {
+                Ok(content) => content,
+                Err(error) if new.is_some() => Component::Text {
+                    text: error.to_string(),
+                    dim: true,
+                },
+                Err(error) => {
+                    warning = Some(error.to_string());
+                    continue;
+                }
+            };
+            pages.insert(
+                name.to_owned(),
+                ExtensionPage {
+                    title: new.map(|page| page.title.clone()),
+                    icon: new.map(|page| page.icon),
+                    content,
+                },
+            );
+        }
+        (pages, warning)
+    }
+
+    fn page_map(&self) -> Option<PageMap> {
+        let id = self.active_map.as_deref()?;
+        Some(page_map(&self.ui.maps, id, &self.engine.map_marks()))
     }
 
     fn character(&self, id: Option<&str>) -> Option<&CharacterConfig> {

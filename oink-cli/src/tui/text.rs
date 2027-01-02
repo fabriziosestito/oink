@@ -319,26 +319,17 @@ pub fn status_line(status: &Status, hints: &[&str], width: usize, theme: &Theme)
     line
 }
 
-/// The label drawn on a bar button for a fixed page.
-pub fn view_button_label(view: View) -> &'static str {
-    match view {
-        View::Sheet => "Sheet",
-        View::Map => "Map",
-        View::Inventory => "Inventory",
-        View::Log => "Log",
-        View::Menu => "Menu",
-        View::Reader => "",
-    }
-}
-
 /// The bar buttons as one line of padded labels, with the cell offset and
 /// width of each button so the view can record its click target.
-pub fn buttons_line(buttons: &[View], theme: &Theme) -> (Line<'static>, Vec<(View, usize, usize)>) {
+pub fn buttons_line(
+    buttons: &[(View, String)],
+    theme: &Theme,
+) -> (Line<'static>, Vec<(View, usize, usize)>) {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut areas = Vec::new();
     let mut x = 0;
-    for view in buttons {
-        let label = format!(" {} ", view_button_label(*view));
+    for (view, title) in buttons {
+        let label = format!(" {title} ");
         let width = label.chars().count();
         spans.push(Span::styled(label, theme.hint));
         areas.push((*view, x, width));
@@ -599,7 +590,14 @@ mod tests {
     #[test]
     fn the_bar_buttons_pad_their_labels_and_report_offsets() {
         let theme = Theme::colored();
-        let (line, areas) = buttons_line(&[View::Sheet, View::Map, View::Menu], &theme);
+        let (line, areas) = buttons_line(
+            &[
+                (View::Sheet, "Sheet".to_string()),
+                (View::Map, "Map".to_string()),
+                (View::Menu, "Menu".to_string()),
+            ],
+            &theme,
+        );
         assert_eq!(text(&line), " Sheet  Map  Menu ");
         assert_eq!(areas[0], (View::Sheet, 0, 7));
         assert_eq!(areas[1], (View::Map, 7, 5));

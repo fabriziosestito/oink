@@ -80,8 +80,8 @@ runtime. Without it, a game that declares an extension fails to load with
 | `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties the queue of check records |
 | `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, the map marks, and the last event as one JSON save |
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
-| `extension_page(&self, page)` | `Result<Option<Component>, EngineError>` | Returns the page that an extension draws, or `None` when the player draws its own |
-| `extension_input(&mut self, page, action)` | `Result<(), EngineError>` | Sends one action of that page to the extension. Read the page and `take_changes()` again after it |
+| `extension_page(&self, id, map)` | `Result<Component, EngineError>` | Returns the page of an extension. `map` is an `Option<&PageMap>`, which `oink_ui::page_map` builds |
+| `extension_input(&mut self, id, map, action)` | `Result<(), EngineError>` | Sends one action of that page to the extension. Read the page and `take_changes()` again after it |
 | `play_extension(&mut self, action)` | `Result<Event, EngineError>` | Sends one action of an `Event::Extension` page. After an error the extension waits where it was |
 | `last_event(&self)` | `Option<&Event>` | Returns the last event the story produced |
 
@@ -540,7 +540,9 @@ still shows each hit and the hit points.
 `Header::new` builds the flat bar values. `Panel::sheet`, `Panel::inventory`,
 and `Panel::log` wrap to a column count. `Pager` splits the lines into pages by
 row count and keeps the page breaks of the panel. `View` names the fixed pages
-a reader shows: `Sheet`, `Map`, `Inventory`, `Log`, and `Menu`.
+a reader shows: `Sheet`, `Map`, `Inventory`, `Log`, and `Menu`. `View::New` is a
+page that an extension adds. `UiConfig::pages` names the extension, the title, and
+the button of each page.
 
 The `map` module is always compiled too. It builds the map page and marks
 the map picture:

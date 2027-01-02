@@ -14,7 +14,7 @@ export function extensionPage(page, { pictures, send }) {
       el('div', { class: 'bar' }, el('span', {}, label), el('div', { class: 'life' }, el('div', { style: `width:${max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0}%` })), el('small', {}, `${value} / ${max}`)),
     picture: ({ image, alt }) => drawing(image, alt) ?? el('p', { class: 'dim' }, `[ ${alt || image} ]`),
     list: ({ entries }) =>
-      el('ul', { class: 'entries' }, entries.map(({ label, detail, action, selected }) => el('li', {}, el(action ? 'button' : 'span', actionable(action, selected), label, detail ? el('small', {}, detail) : null)))),
+      el('ul', { class: 'entries' }, entries.map(({ label, detail, action, selected }) => el('li', {}, el(action ? 'button' : 'div', { class: selected ? 'selected' : '', ...actionable(action, selected) }, el('span', {}, label), detail ? el('small', {}, detail) : null)))),
     row: ({ children }) => el('div', { class: 'row' }, children.map((child) => el('div', { style: room(breadth(child)) }, draw(child)))),
     column: ({ children }) => el('div', { class: 'column' }, children.map(draw)),
     board: ({ columns, rows, pieces }) => el('div', { class: 'board', style: `--columns:${columns};--rows:${rows}` }, pieces.map(piece)),

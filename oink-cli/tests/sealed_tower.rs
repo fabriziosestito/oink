@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use oink_bundle::Archive;
-use oink_core::{Component, Engine, Event, ExtensionPage};
+use oink_core::{Component, Engine, Event};
 
 fn packed() -> Archive {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/sealed-tower");
@@ -12,16 +12,11 @@ fn packed() -> Archive {
 }
 
 fn page(engine: &Engine) -> Component {
-    engine
-        .extension_page(ExtensionPage::Inventory)
-        .unwrap()
-        .expect("the extension draws the inventory")
+    engine.extension_page("backpack", None).unwrap()
 }
 
 fn send(engine: &mut Engine, action: &str) {
-    engine
-        .extension_input(ExtensionPage::Inventory, action)
-        .unwrap();
+    engine.extension_input("backpack", None, action).unwrap();
 }
 
 /// Start the game and spend one point on each ability.
@@ -305,4 +300,24 @@ fn the_reader_spends_the_points_and_takes_them_back() {
     engine.play_extension("done").unwrap();
     assert_eq!(engine.character().resource("health"), Some(12));
     assert!(engine.character().has_item("rod"));
+}
+
+#[test]
+fn a_ready_spell_counts_in_the_checks_and_costs_health() {
+    let mut engine = packed().load(Some(1)).unwrap();
+    begin(&mut engine);
+    engine.choose(1).unwrap();
+    let health = engine.character().resource("health").unwrap();
+    engine
+        .extension_input("spells", None, "ready:veil")
+        .unwrap();
+    assert_eq!(engine.character().resource("health"), Some(health - 1));
+    assert!(chances(&mut engine).contains("Veil +1"));
+
+    engine.extension_input("spells", None, "ready:owl").unwrap();
+    let text = chances(&mut engine);
+    assert!(
+        text.contains("Owl Eyes +1") && !text.contains("Veil"),
+        "{text}"
+    );
 }

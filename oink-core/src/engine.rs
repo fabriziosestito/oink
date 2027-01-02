@@ -2,7 +2,7 @@
 
 use crate::combat::{self, CombatAction, CombatTrigger, Combatant, Fight};
 use crate::data::GameData;
-use crate::extension::{Component, Effects, ExtensionPage, Extensions, Running, SavedStates};
+use crate::extension::{Component, Effects, Extensions, PageMap, Running, SavedStates};
 use crate::external::bind_external_functions;
 use crate::tags::{
     alt_from_tags, at_from_tags, dice_from_tags, image_from_tags, map_from_tags, mode_from_tags,
@@ -809,13 +809,17 @@ impl Engine {
         state.extensions.update(&state.character)
     }
 
-    /// The page that an extension draws in place of `page`, or `None` when
-    /// the player draws it.
-    pub fn extension_page(&self, page: ExtensionPage) -> Result<Option<Component>, EngineError> {
+    /// The page of the extension `id`, for a player that opens it from a bar.
+    /// `map` is the map of the scene, which the script can show.
+    pub fn extension_page(
+        &self,
+        id: &str,
+        map: Option<&PageMap>,
+    ) -> Result<Component, EngineError> {
         let state = self.state.borrow();
         state
             .extensions
-            .page(page, &state.character, self.is_busy(&state))
+            .page(id, &state.character, self.is_busy(&state), map)
     }
 
     /// Whether the rules wait for a fight or an extension, or the story is
@@ -829,19 +833,30 @@ impl Engine {
 
     /// Send one action of an extension page to its script. The page must
     /// offer the action. Read the page and the changes again afterwards.
+    /// It fails while the story has the same extension open.
     pub fn extension_input(
         &mut self,
-        page: ExtensionPage,
+        id: &str,
+        map: Option<&PageMap>,
         action: &str,
     ) -> Result<(), EngineError> {
         let changed = {
             let busy = self.is_busy(&self.state.borrow());
             let mut guard = self.state.borrow_mut();
             let state = &mut *guard;
+            if state
+                .running
+                .as_ref()
+                .is_some_and(|running| running.id == id)
+            {
+                return Err(EngineError::Story(format!(
+                    "the story has the extension `{id}` open"
+                )));
+            }
             let effects =
                 state
                     .extensions
-                    .input(page, &state.character, busy, action, &mut state.dice)?;
+                    .input(id, &state.character, busy, map, action, &mut state.dice)?;
             let changed = effects.changed;
             state.apply(effects);
             changed

@@ -117,6 +117,7 @@ fn play(
         bottom_bar: ui.bottom_bar,
         characters: ui.characters,
         maps: ui.maps,
+        pages: ui.pages,
         marks: theme.marks,
     };
     let mut app = App::new(
@@ -421,6 +422,7 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::Home => Some(Action::ScrollTop),
         KeyCode::End => Some(Action::ScrollBottom),
         KeyCode::Backspace => Some(Action::Close),
+        KeyCode::Tab => Some(Action::NextPage),
         KeyCode::Char('s') => Some(Action::Open(View::Sheet)),
         KeyCode::Char('a') => Some(Action::Open(View::Map)),
         KeyCode::Char('i') => Some(Action::Open(View::Inventory)),

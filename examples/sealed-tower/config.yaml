@@ -1,19 +1,20 @@
 # The Sealed Tower: a small game that shows extensions. One script draws the
-# inventory as a backpack with slots, and only worn gear counts in checks. The
-# story opens the others: the creation of the character, a lock to pick, and a
+# inventory as a backpack with slots, and only worn gear counts in checks.
+# Another adds a page of spells with its own button. The story opens the others: the creation of the character, a lock to pick, and a
 # duel with its own rules.
 title: "The Sealed Tower"
 
 extensions:
   - id: backpack
     script: extensions/backpack.rhai
-    replaces: inventory
     pictures:
       - art/slot-head.png
       - art/slot-body.png
       - art/slot-hand.png
       - art/slot-off-hand.png
       - art/slot-finger.png
+  - id: spells
+    script: extensions/spells.rhai
   - id: studies
     script: extensions/studies.rhai
   - id: lockpick
@@ -28,8 +29,12 @@ extensions:
     script: extensions/duel.rhai
 
 ui:
+  pages:
+    inventory: backpack
+    spells: { extension: spells, title: Spells, icon: star }
   top_bar:
-    buttons: [inventory, sheet, log, menu]
+    buttons: [inventory, spells, sheet, log, menu]
   bottom_bar:
+    buttons: []
     stats:
       - { type: resource, name: health }

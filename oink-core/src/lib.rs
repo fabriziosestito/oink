@@ -13,7 +13,7 @@ pub mod tags;
 
 pub use combat::{CombatAction, CombatTrigger, Combatant, Fight};
 pub use engine::{CheckRecord, Choice, Engine, EngineError, Event, MapMarks};
-pub use extension::{Component, ExtensionPage};
+pub use extension::{Component, PageMap, PageSpot};
 pub use oink_rulebook;
 pub use oink_rulebook::StoryValue;
 pub use tags::DEFAULT_MODE;

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use oink_core::MapMarks;
+use oink_core::{MapMarks, PageMap, PageSpot};
 
 use crate::config::MapConfig;
 
@@ -75,6 +75,28 @@ impl MapView {
             });
             (number, spot)
         })
+    }
+}
+
+/// The map `id` for the page of an extension, with the same places and marks
+/// as [`MapView`].
+pub fn page_map(maps: &BTreeMap<String, MapConfig>, id: &str, marks: &MapMarks) -> PageMap {
+    let config = maps.get(id);
+    let spot = |spot: &String| {
+        let found = config.and_then(|map| map.spots.get(spot));
+        PageSpot {
+            id: spot.clone(),
+            label: found.map_or(spot, |found| &found.label).clone(),
+            x: found.map(|found| found.x),
+            y: found.map(|found| found.y),
+        }
+    };
+    PageMap {
+        id: id.to_owned(),
+        label: config.map_or(id, |map| &map.label).to_owned(),
+        image: config.and_then(|map| map.image.clone()).unwrap_or_default(),
+        here: marks.at.as_ref().map(spot),
+        marked: marks.marked.iter().map(spot).collect(),
     }
 }
 

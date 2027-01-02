@@ -5,17 +5,17 @@ sidebar_position: 7
 
 # Extensions
 
-An extension is a script that travels inside the game. It can draw the
-inventory page, change what counts in a check, and run a minigame or a fight
-that the story opens. Extensions are written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
+An extension is a script that travels inside the game. It can draw a page,
+change what counts in a check, and run a minigame or a fight that the story
+opens. Extensions are written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
 player. A script cannot read files, use the network, or start programs.
 
 The terminal player and the desktop player run extensions. The Kobo player and
 the 3DS player refuse a game that has one, and say why.
 
 [`examples/sealed-tower`](https://github.com/fabriziosestito/oink/tree/main/examples/sealed-tower)
-is a complete example: a backpack with slots, where only worn gear counts, a
-lock that the reader picks, a duel with its own rules, and a page that creates
+is a complete example: a backpack with slots, where only worn gear counts, a new
+page of spells, a lock that the reader picks, a duel with its own rules, and a page that creates
 the character.
 
 ## Declaration
@@ -25,14 +25,20 @@ the character.
 extensions:
   - id: backpack
     script: extensions/backpack.rhai
-    replaces: inventory
+
+ui:
+  pages:
+    inventory: backpack
 ```
+
+The script does not say where its page appears. To show it as a standard page or
+behind a new button, name it in [`ui.pages`](ui.md#pages). The story can also
+open it, as in a [minigame](#minigames). One script can do both, with one state.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `id` | Required | Names the extension in saves and in error messages. Do not change it after a release |
 | `script` | Required | The script file, relative to the bundle directory |
-| `replaces` | Absent | The page that the script draws. The only value is `inventory`. One extension can replace a page |
 | `pictures` | Empty | Pictures that only the script names. `oink pack` adds them to the archive |
 
 A picture that the rulebook or the story already uses does not go in
@@ -41,8 +47,8 @@ A picture that the rulebook or the story already uses does not go in
 
 ## Functions
 
-The engine calls these functions. Each one is optional, but a script with
-`replaces` needs `view`, and a script that the story opens needs `start`, `view`,
+The engine calls these functions. Each one is optional, but a script in
+`ui.pages` needs `view`, and a script that the story opens needs `start`, `view`,
 and `input`.
 
 | Function | Returns | When it runs |
@@ -75,7 +81,12 @@ the character, call a [function of the rules](#dice-rules-and-changes):
 | `perks`, `conditions` | Lists of IDs |
 | `level` | The level |
 | `points` | The points to spend: `characteristic`, `ability`, and `perk` |
-| `busy` | `true` on a replaced page while a fight or an extension runs, and after the end of the story |
+| `busy` | `true` on a page of `ui.pages` while a fight or an extension runs, and after the end of the story |
+| `map` | On a page of `ui.pages`, the map of the scene: `id`, `label`, `image`, `here`, and `marked`. `()` when there is none, and in every other call |
+
+`here` is the spot of the character, or `()`. `marked` is the list of spots that
+the story marked. A spot has `id`, `label`, `x`, and `y`, as in
+[`maps`](ui.md#maps). `x` and `y` are `()` for a spot that the map does not name.
 
 ## Dice, rules, and changes
 
@@ -108,15 +119,15 @@ A change counts at once, but the `hero` argument keeps its old values until the
 next call. The player logs each change like one from the story. When `start` or
 `input` fails, all its changes are undone.
 
-A replaced page can change the character only while the story waits for a
+A page of `ui.pages` can change the character only while the story waits for a
 choice. When `hero.busy` is `true`, each function that changes the character fails, so
 leave out the button. The choices on the page of the story stay as they are until the
 next step.
 
 ## Minigames
 
-The story opens an extension and waits until the script ends it. An extension
-with `replaces` cannot be opened this way.
+The story opens an extension and waits until the script ends it. While it waits,
+the same extension in `ui.pages` shows its page but takes no action.
 
 | Ink function | Return value | Behavior |
 | --- | --- | --- |
@@ -233,6 +244,6 @@ A call can use 500,000 script steps and 32 nested calls. A text holds at most
 parts, in at most 8 levels. Numbers are 32-bit integers.
 
 An error names the extension and the problem. A script that does not load stops
-the game at the start. When `view` fails, the player shows the error and its
-normal inventory. When a check function fails, the check fails as a story error. When `input`
+the game at the start. When `view` fails on a standard page, the player shows the error and
+its own page. A new page shows the error. When a check function fails, the check fails as a story error. When `input`
 fails in a minigame, the player shows the error and the game stays where it was.

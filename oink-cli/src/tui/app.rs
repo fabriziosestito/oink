@@ -6,13 +6,14 @@
 use oink_core::markup::{self, Run};
 use oink_core::oink_rulebook::{Character, Item, Rulebook};
 use oink_core::{
-    CheckRecord, CombatAction, Combatant, Component, Engine, EngineError, Event, ExtensionPage,
+    CheckRecord, CombatAction, Combatant, Component, Engine, EngineError, Event, PageMap,
     DEFAULT_MODE,
 };
 use oink_ui::{
+    page_map,
     reader::{self, ReaderNotice},
-    BarConfig, CharacterConfig, Log, MapConfig, MapView, Pager, Panel, Stat, StatKind, TextStyle,
-    Tone, View, LOG_ENTRIES,
+    BarConfig, CharacterConfig, Log, MapConfig, MapView, Pager, PagesConfig, Panel, Stat, StatKind,
+    TextStyle, Tone, View, LOG_ENTRIES,
 };
 use ratatui::layout::{Position, Rect};
 use std::collections::{BTreeMap, VecDeque};
@@ -36,6 +37,8 @@ pub struct Presentation {
     pub characters: BTreeMap<String, CharacterConfig>,
     /// The maps of the fixed map page, keyed by id.
     pub maps: BTreeMap<String, MapConfig>,
+    /// The pages that extensions draw.
+    pub pages: PagesConfig,
     pub marks: Marks,
 }
 
@@ -49,6 +52,7 @@ impl Default for Presentation {
             bottom_bar: BarConfig::default(),
             characters: BTreeMap::new(),
             maps: BTreeMap::new(),
+            pages: PagesConfig::default(),
             marks: Marks::default(),
         }
     }
@@ -132,6 +136,8 @@ pub enum Action {
     Hover(Position),
     /// Open a fixed page: the sheet, map, inventory, log, or menu.
     Open(View),
+    /// Open the next page of the bars, so each page has a key.
+    NextPage,
     /// Leave the open page.
     Close,
     Quit,
@@ -280,7 +286,9 @@ pub struct App {
     pub button_areas: Vec<(View, Rect)>,
     /// The open panel, paged by the view.
     pub panel_pager: Pager,
-    /// The inventory page, when an extension draws it.
+    /// The pages that extensions draw.
+    pub pages: PagesConfig,
+    /// The open panel, when an extension draws it.
     pub extension: Option<ExtensionView>,
     /// The page of the extension that the story opened.
     pub story_extension: Option<ExtensionView>,
@@ -369,6 +377,7 @@ impl App {
             bottom_bar,
             characters,
             maps,
+            pages,
             marks,
         } = presentation;
         let event = engine.start()?;
@@ -386,6 +395,7 @@ impl App {
             choice_areas: Vec::new(),
             button_areas: Vec::new(),
             panel_pager: Pager::new(Vec::new(), 0),
+            pages,
             extension: None,
             story_extension: None,
             log: Log::new(LOG_ENTRIES),
@@ -445,6 +455,13 @@ impl App {
             self.quit = true;
             return Ok(());
         }
+        let action = match action {
+            Action::NextPage => match self.next_page() {
+                Some(view) => Action::Open(view),
+                None => return Ok(()),
+            },
+            action => action,
+        };
         match self.screen {
             Screen::Cover => {
                 if matches!(action, Action::Confirm | Action::Click(_)) {
@@ -518,7 +535,7 @@ impl App {
                 _ => {}
             },
             Screen::Extension => self.update_extension(action),
-            Screen::Panel(View::Inventory) if self.extension.is_some() => {
+            Screen::Panel(_) if self.extension.is_some() => {
                 self.update_extension(action);
             }
             Screen::Panel(view) => match action {
@@ -695,15 +712,13 @@ impl App {
 
     fn open_panel(&mut self, view: View) {
         match view {
-            View::Sheet | View::Map | View::Inventory | View::Log => {
+            View::Sheet | View::Map | View::Inventory | View::Log | View::New(_) => {
                 if !matches!(self.screen, Screen::Panel(_) | Screen::Menu | Screen::Item) {
                     self.panel_return = self.screen;
                 }
                 self.item_detail = None;
-                if view == View::Inventory {
-                    self.extension = None;
-                    self.read_extension();
-                }
+                self.extension = None;
+                self.read_extension(view);
                 self.screen = Screen::Panel(view);
             }
             View::Menu => {
@@ -720,32 +735,62 @@ impl App {
         }
     }
 
-    /// Read the inventory page of the extension again. When the script fails,
-    /// the reader gets the plain inventory and a notice.
-    fn read_extension(&mut self) {
-        match self.engine.extension_page(ExtensionPage::Inventory) {
-            Ok(Some(page)) => match &mut self.extension {
-                Some(view) => view.replace_page(page),
-                None => self.extension = Some(ExtensionView::new(page)),
+    /// Read the page of the extension again, when one draws `view`. When the
+    /// script fails, the reader gets the plain page and a notice. A new page
+    /// has no plain form, so it shows the problem.
+    fn read_extension(&mut self, view: View) {
+        let Some(id) = self.pages.extension(self.pages.name(view)) else {
+            return;
+        };
+        let page = match self.engine.extension_page(id, self.page_map().as_ref()) {
+            Ok(page) => page,
+            Err(error) if matches!(view, View::New(_)) => Component::Text {
+                text: error.to_string(),
+                dim: true,
             },
-            Ok(None) => self.extension = None,
             Err(error) => {
                 self.extension = None;
                 self.notice = Some(error.to_string());
+                return;
+            }
+        };
+        match &mut self.extension {
+            Some(view) => view.replace_page(page),
+            None => self.extension = Some(ExtensionView::new(page)),
+        }
+    }
+
+    fn page_map(&self) -> Option<PageMap> {
+        let id = self.active_map.as_deref()?;
+        Some(page_map(&self.maps, id, &self.engine.map_marks()))
+    }
+
+    /// The page after the open one, in the order of the bars.
+    fn next_page(&self) -> Option<View> {
+        let mut views: Vec<View> = Vec::new();
+        for (view, _) in self.top_buttons().into_iter().chain(self.bottom_buttons()) {
+            if view != View::Menu && !views.contains(&view) {
+                views.push(view);
             }
         }
+        let open = match self.screen {
+            Screen::Panel(view) => views.iter().position(|other| *other == view),
+            _ => None,
+        };
+        let next = open.map_or(0, |open| (open + 1) % views.len());
+        views.get(next).copied()
     }
 
     pub fn shown_extension(&self) -> Option<&ExtensionView> {
         match self.screen {
             Screen::Extension => self.story_extension.as_ref(),
-            Screen::Panel(View::Inventory) => self.extension.as_ref(),
+            Screen::Panel(_) => self.extension.as_ref(),
             _ => None,
         }
     }
 
-    /// The extension page on the screen: the inventory, or the one that the
-    /// story opened.
+    /// The extension page on the screen: a panel, or the one that the story
+    /// opened.
     fn open_extension(&mut self) -> Option<&mut ExtensionView> {
         match self.screen {
             Screen::Extension => self.story_extension.as_mut(),
@@ -775,21 +820,26 @@ impl App {
     }
 
     fn send_to_extension(&mut self, action: &str) {
-        let sent = if self.screen == Screen::Extension {
-            self.engine
+        let sent = match self.screen {
+            Screen::Panel(view) => self.send_to_page(view, action),
+            _ => self
+                .engine
                 .play_extension(action)
-                .map(|event| self.show(event))
-        } else {
-            self.engine
-                .extension_input(ExtensionPage::Inventory, action)
-                .map(|()| {
-                    self.log_changes();
-                    self.read_extension();
-                })
+                .map(|event| self.show(event)),
         };
         if let Err(error) = sent {
             self.notice = Some(error.to_string());
         }
+    }
+
+    fn send_to_page(&mut self, view: View, action: &str) -> Result<(), EngineError> {
+        let map = self.page_map();
+        if let Some(id) = self.pages.extension(self.pages.name(view)) {
+            self.engine.extension_input(id, map.as_ref(), action)?;
+            self.log_changes();
+            self.read_extension(view);
+        }
+        Ok(())
     }
 
     /// Log what a page changed, and show the new values in the bars.
@@ -1375,20 +1425,20 @@ impl App {
     }
 
     /// The fixed-page buttons of the bottom bar, in display order.
-    pub fn bottom_buttons(&self) -> Vec<View> {
-        self.bottom_bar
-            .buttons
-            .iter()
-            .filter_map(|name| button_view(name))
-            .collect()
+    pub fn bottom_buttons(&self) -> Vec<(View, String)> {
+        self.buttons(&self.bottom_bar)
     }
 
     /// The fixed-page buttons of the top bar, in display order.
-    pub fn top_buttons(&self) -> Vec<View> {
-        self.top_bar
-            .buttons
+    pub fn top_buttons(&self) -> Vec<(View, String)> {
+        self.buttons(&self.top_bar)
+    }
+
+    fn buttons(&self, bar: &BarConfig) -> Vec<(View, String)> {
+        bar.buttons
             .iter()
-            .filter_map(|name| button_view(name))
+            .filter_map(|name| self.pages.view(name))
+            .map(|view| (view, self.pages.title(view).to_string()))
             .collect()
     }
 
@@ -1623,18 +1673,6 @@ impl App {
         self.item_selection = 0;
         self.panel_items.clear();
         self.item_areas.clear();
-    }
-}
-
-/// The fixed page a button name opens.
-pub fn button_view(name: &str) -> Option<View> {
-    match name {
-        "sheet" => Some(View::Sheet),
-        "map" => Some(View::Map),
-        "inventory" => Some(View::Inventory),
-        "log" => Some(View::Log),
-        "menu" => Some(View::Menu),
-        _ => None,
     }
 }
 
@@ -3241,5 +3279,56 @@ starting_character:
             app.selected, 2,
             "the menu does not scroll past its last row"
         );
+    }
+
+    #[test]
+    fn the_tab_key_goes_through_the_pages_and_a_new_page_answers() {
+        let config = "title: T\nextensions: [{ id: count, script: c.rhai }, { id: bad, script: b.rhai }]\nui:\n  pages:\n    sheet: count\n    notes: { extension: count, title: Notes }\n    inventory: bad\n  top_bar: { buttons: [sheet, notes, inventory, menu] }\n  bottom_bar: { buttons: [] }\n";
+        let count = r#"
+fn init(hero) { #{ seen: 0 } }
+fn view(state, hero) { column([text("Seen " + state.seen), button("More", "more")]) }
+fn input(state, hero, action) { state.seen += 1; state }
+"#;
+        let data = GameData::from_yaml(config, "dice: { default: d, profiles: { d: { notation: 2d6, direction: over, degrees: margin, outcomes: [{ outcome: success }] } } }")
+            .unwrap()
+            .with_scripts(BTreeMap::from([
+                ("c.rhai".to_string(), count.to_string()),
+                (
+                    "b.rhai".to_string(),
+                    "fn view(s, h) { nothing() }".to_string(),
+                ),
+            ]));
+        let engine = Engine::new("Hello.\n+ [On]\n    -> END\n", data).unwrap();
+        let ui = oink_ui::UiConfig::from_config(config).unwrap();
+        let presentation = Presentation {
+            top_bar: ui.top_bar,
+            bottom_bar: ui.bottom_bar,
+            pages: ui.pages,
+            ..Presentation::default()
+        };
+        let mut app = App::new(engine, false, presentation, saves(), false).unwrap();
+
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Sheet));
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::New(0)));
+        app.send_to_extension("more");
+        assert_eq!(app.notice, None);
+        let Screen::Panel(view) = app.screen else {
+            panic!("the page closed")
+        };
+        assert_eq!(app.pages.title(view), "Notes");
+        let map = app.page_map();
+        let page = app.engine.extension_page("count", map.as_ref()).unwrap();
+        assert_eq!(page.lines(), ["Seen 1"]);
+
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Inventory));
+        assert!(app.extension.is_none(), "the plain inventory stays");
+        assert!(app.notice.as_deref().unwrap().contains("nothing"));
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Sheet));
+        app.update(Action::Close).unwrap();
+        assert_eq!(app.screen, Screen::Page);
     }
 }

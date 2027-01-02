@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use oink_core::data::GameData;
-use oink_core::{Component, Engine, EngineError, ExtensionPage};
+use oink_core::{Component, Engine, EngineError, PageMap, PageSpot};
 
 const RULEBOOK: &str = r#"
 dice:
@@ -64,7 +64,7 @@ fn check_modifiers(state, hero, check) {
 "#;
 
 fn engine(script: &str) -> Result<Engine, EngineError> {
-    let config = "title: T\nextensions: [{ id: gear, script: gear.rhai, replaces: inventory }]";
+    let config = "title: T\nextensions: [{ id: gear, script: gear.rhai}]";
     let data = GameData::from_yaml(config, RULEBOOK)
         .unwrap()
         .with_scripts(BTreeMap::from([("gear.rhai".into(), script.into())]));
@@ -79,8 +79,8 @@ fn text(event: oink_core::Event) -> String {
 }
 
 fn first_line(engine: &Engine) -> String {
-    match engine.extension_page(ExtensionPage::Inventory).unwrap() {
-        Some(Component::Column { children }) => match &children[0] {
+    match engine.extension_page("gear", None).unwrap() {
+        Component::Column { children } => match &children[0] {
             Component::Text { text, .. } => text.clone(),
             other => panic!("expected text, got {other:?}"),
         },
@@ -92,10 +92,7 @@ fn first_line(engine: &Engine) -> String {
 fn refused(script: &str) -> String {
     match engine(script) {
         Err(error) => error.to_string(),
-        Ok(engine) => engine
-            .extension_page(ExtensionPage::Inventory)
-            .unwrap_err()
-            .to_string(),
+        Ok(engine) => engine.extension_page("gear", None).unwrap_err().to_string(),
     }
 }
 
@@ -105,9 +102,7 @@ fn an_item_counts_only_while_the_script_says_so() {
     let packed = text(engine.start().unwrap());
     assert_eq!(packed, "Sum item rope (might) +1 = +1.");
 
-    engine
-        .extension_input(ExtensionPage::Inventory, "wear")
-        .unwrap();
+    engine.extension_input("gear", None, "wear").unwrap();
     let worn = text(engine.choose(0).unwrap());
     assert!(worn.contains("item sword (might) +3"), "{worn}");
     assert!(worn.contains("stance +1 = +5"), "{worn}");
@@ -126,9 +121,7 @@ fn the_script_follows_the_inventory() {
 fn a_save_keeps_the_state_of_the_script() {
     let mut played = engine(SCRIPT).unwrap();
     played.start().unwrap();
-    played
-        .extension_input(ExtensionPage::Inventory, "wear")
-        .unwrap();
+    played.extension_input("gear", None, "wear").unwrap();
     let save = played.snapshot().unwrap();
 
     let mut loaded = engine(SCRIPT).unwrap();
@@ -140,9 +133,7 @@ fn a_save_keeps_the_state_of_the_script() {
 #[test]
 fn an_action_that_the_page_does_not_offer_is_refused() {
     let mut engine = engine(SCRIPT).unwrap();
-    let error = engine
-        .extension_input(ExtensionPage::Inventory, "cheat")
-        .unwrap_err();
+    let error = engine.extension_input("gear", None, "cheat").unwrap_err();
     assert!(error.to_string().contains("cheat"), "{error}");
 }
 
@@ -218,12 +209,12 @@ fn input(state, hero, action) {
 "#;
 
 fn game(script: &str) -> Engine {
-    game_from(GAME_STORY, script, "")
+    game_from(GAME_STORY, script)
 }
 
-fn game_from(story: &str, script: &str, options: &str) -> Engine {
-    let config = format!("title: T\nextensions: [{{ id: cards, script: cards.rhai, {options} }}]");
-    let data = GameData::from_yaml(&config, RULEBOOK)
+fn game_from(story: &str, script: &str) -> Engine {
+    let config = "title: T\nextensions: [{ id: cards, script: cards.rhai }]";
+    let data = GameData::from_yaml(config, RULEBOOK)
         .unwrap()
         .with_scripts(BTreeMap::from([("cards.rhai".into(), script.into())]));
     let mut engine = Engine::new(story, data).unwrap();
@@ -305,31 +296,26 @@ fn a_failed_action_leaves_the_extension_where_it_was() {
 
 #[test]
 fn a_wrong_story_extension_reports_its_problem() {
-    for (script, options, problem) in [
+    for (script, problem) in [
         (
             GAME.replace("    column(", "    roll(6); column("),
-            "",
             "only in start() and input()",
         ),
-        (GAME.replace("fn start", "fn begin"), "", "needs start()"),
-        (GAME.to_string(), "replaces: inventory", "replaces a page"),
+        (GAME.replace("fn start", "fn begin"), "needs start()"),
         (
             GAME.replace("rolls: []", "rolls: [], outcome: \"won\""),
-            "",
             "before the reader could play",
         ),
         (
             "fn start(s, h, a) { #{} } fn view(s, h) { text(\"\") } fn input(s, h, a) { s }".into(),
-            "",
             "offers no action",
         ),
         (
             GAME.replace("rolls: [] }", "rolls: [roll(0)] }"),
-            "",
             "number of sides",
         ),
     ] {
-        let error = game_from(GAME_STORY, &script, options)
+        let error = game_from(GAME_STORY, &script)
             .start()
             .unwrap_err()
             .to_string();
@@ -337,7 +323,7 @@ fn a_wrong_story_extension_reports_its_problem() {
     }
 
     let story = GAME_STORY.replace("\"cards\"", "\"dominoes\"");
-    let error = game_from(&story, GAME, "").start().unwrap_err().to_string();
+    let error = game_from(&story, GAME).start().unwrap_err().to_string();
     assert!(error.contains("unknown extension `dominoes`"), "{error}");
 }
 
@@ -467,7 +453,7 @@ Den.
     -> END
 "#;
     let open = || {
-        let config = "title: T\nextensions: [{ id: gear, script: gear.rhai, replaces: inventory }]";
+        let config = "title: T\nextensions: [{ id: gear, script: gear.rhai}]";
         let data = GameData::from_yaml(config, RULEBOOK)
             .unwrap()
             .with_scripts(BTreeMap::from([("gear.rhai".into(), PAGE.into())]));
@@ -478,15 +464,13 @@ Den.
     for next in [0, 1] {
         let mut engine = open();
         assert_eq!(first_line(&engine), "Busy false");
-        engine
-            .extension_input(ExtensionPage::Inventory, "hit")
-            .unwrap();
+        engine.extension_input("gear", None, "hit").unwrap();
         assert_eq!(engine.character().resource("health"), Some(9));
 
         engine.choose(next).unwrap();
         assert_eq!(first_line(&engine), "Busy true");
         let error = engine
-            .extension_input(ExtensionPage::Inventory, "hit")
+            .extension_input("gear", None, "hit")
             .unwrap_err()
             .to_string();
         assert!(error.contains("hero.busy"), "{error}");
@@ -534,4 +518,49 @@ fn input(state, hero, action) {
     assert!(said("names").starts_with("Might 10 Strong"));
     let error = engine.play_extension("kind").unwrap_err().to_string();
     assert!(error.contains("not `moon`"), "{error}");
+}
+
+#[test]
+fn a_page_shows_the_map_that_the_player_gives() {
+    let script = r#"
+fn view(state, hero) {
+    if hero.map == () { return column([text("No map")]); }
+    let spot = hero.map.marked[0];
+    column([text(hero.map.label + ": " + hero.map.here.label + ", " + spot.id + " at " + spot.x)])
+}
+"#;
+    let mut engine = engine(script).unwrap();
+    engine.start().unwrap();
+    assert_eq!(first_line(&engine), "No map");
+
+    let spot = |id: &str, label: &str| PageSpot {
+        id: id.into(),
+        label: label.into(),
+        x: Some(40),
+        y: Some(60),
+    };
+    let map = PageMap {
+        id: "ravine".into(),
+        label: "Ravine".into(),
+        image: String::new(),
+        here: Some(spot("bridge", "The bridge")),
+        marked: vec![spot("cave", "A cave")],
+    };
+    let page = engine.extension_page("gear", Some(&map)).unwrap();
+    assert_eq!(page.lines(), ["Ravine: The bridge, cave at 40"]);
+}
+
+#[test]
+fn one_script_can_be_a_page_and_a_game_of_the_story() {
+    let mut engine = game(GAME);
+    engine.start().unwrap();
+    assert!(engine.extension_page("cards", None).is_ok());
+    let error = engine.extension_input("cards", None, "roll").unwrap_err();
+    assert!(error.to_string().contains("open"), "{error}");
+    engine.play_extension("roll").unwrap();
+
+    engine.play_extension("stop").unwrap();
+    engine.extension_input("cards", None, "stop").unwrap();
+    let save = engine.snapshot().unwrap();
+    assert!(!save.contains("\"outcome\":"), "{save}");
 }

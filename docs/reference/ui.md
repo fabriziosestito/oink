@@ -13,10 +13,10 @@ never reads it. The `--plain` transcript ignores it.
 A bundle without the block uses the player defaults. The block is not
 required.
 
-The block has four parts. `top_bar` and `bottom_bar` set the two bars.
+The block has five parts. `top_bar` and `bottom_bar` set the two bars.
 Each bar lists the values to show and the fixed-page buttons to draw.
 `characters` names the characters a scene can show. `maps` names the map
-pages. The block does not set the page sizes, the sheet order, or the
+pages. `pages` names the pages that extensions draw. The block does not set the page sizes, the sheet order, or the
 palettes. Those are fixed player choices.
 
 ## Example
@@ -79,8 +79,8 @@ A `name` on `level` or `conditions` is an error. A missing `name` on
 value when the rulebook has no `levelling` block.
 
 `buttons` is a list of fixed-page buttons. The values are `sheet`, `map`,
-`inventory`, `log`, and `menu`. A name can appear once in a bar. The
-default for `bottom_bar` is all five buttons. The default for `top_bar` is
+`inventory`, `log`, `menu`, and each new page of [`pages`](#pages). A name can
+appear once in a bar. The default for `bottom_bar` is all of them. The default for `top_bar` is
 an empty list. An empty list draws no buttons. The buttons open the fixed
 pages. The buttons do not depend on the mode of the scene.
 
@@ -135,6 +135,36 @@ to 100. The point `x: 0, y: 0` is the top left corner, and `x: 100, y: 100`
 is the bottom right corner. A spot id that is not in the block falls back to
 the raw id as the label.
 
+## Pages
+
+`pages` shows the page of an [extension](extensions.md) as a standard page, or
+adds a new page with its own button:
+
+```yaml
+extensions:
+  - { id: backpack, script: extensions/backpack.rhai }
+  - { id: spells, script: extensions/spells.rhai }
+
+ui:
+  pages:
+    inventory: backpack
+    spells: { extension: spells, title: Spells, icon: star }
+  top_bar:
+    buttons: [inventory, spells, sheet, log, menu]
+```
+
+The standard pages `sheet`, `map`, and `inventory` take only the `id` of an
+extension. Any other name is a new page, and a game can have two. The names `log`,
+`menu`, `story`, and `picture` are taken.
+
+| Field of a new page | Default | Meaning |
+| --- | --- | --- |
+| `extension` | Required | The `id` of the extension that draws the page |
+| `title` | Required | The title of the page and the label of its button |
+| `icon` | `book` | The icon of the button in the desktop player: `book`, `flask`, `key`, `people`, `quill`, or `star` |
+
+A bar with its own `buttons` list shows a new page only when the list names it.
+
 ## Fixed pages and modes
 
 The player has five fixed pages: `sheet`, `map`, `inventory`, `log`, and
@@ -187,6 +217,9 @@ The player stops with an error when the block has any of these problems:
 - A spot without a `label`, an `x`, or a `y`.
 - A spot `x` or `y` that is not a whole number from 0 to 100.
 - An unknown mood style.
+- A page with an unknown extension, a taken name, or an unknown icon.
+- A new page without a `title`, or a standard page with a `title` or an `icon`.
+- More than two new pages.
 
 ## Demo
 

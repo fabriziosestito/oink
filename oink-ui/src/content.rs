@@ -76,6 +76,8 @@ pub enum View {
     Inventory,
     Log,
     Menu,
+    /// A page that an extension adds, by its index in [`crate::PagesConfig`].
+    New(usize),
 }
 
 /// The tone of a span, mapped to a theme colour by the renderer.

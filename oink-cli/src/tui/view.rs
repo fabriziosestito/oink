@@ -82,11 +82,8 @@ pub fn draw(
     .areas(area);
     let title = match app.screen {
         Screen::Cover => String::new(),
-        Screen::Panel(View::Sheet) => "Sheet".to_string(),
         Screen::Panel(View::Map) => app.map_title(),
-        Screen::Panel(View::Inventory) => "Inventory".to_string(),
-        Screen::Panel(View::Log) => "Log".to_string(),
-        Screen::Panel(_) => String::new(),
+        Screen::Panel(view) => app.pages.title(view).to_string(),
         Screen::Menu => "Menu".to_string(),
         Screen::Item => app.detail_title(),
         Screen::Dice => app
@@ -105,17 +102,17 @@ pub fn draw(
     let column = column(body);
     match app.screen {
         Screen::Cover => draw_cover(frame, column, app, theme, cover),
-        Screen::Panel(View::Map) => draw_map(frame, column, app, theme, &mut composed.map),
         Screen::Extension => {
             if let Some(view) = &mut app.story_extension {
                 draw_extension(frame, column, view, theme, &mut composed.pages);
             }
         }
-        Screen::Panel(View::Inventory) if app.extension.is_some() => {
+        Screen::Panel(_) if app.extension.is_some() => {
             if let Some(view) = &mut app.extension {
                 draw_extension(frame, column, view, theme, &mut composed.pages);
             }
         }
+        Screen::Panel(View::Map) => draw_map(frame, column, app, theme, &mut composed.map),
         Screen::Panel(view) => draw_panel(frame, column, app, theme, view),
         Screen::Menu => draw_menu(frame, column, app, theme),
         Screen::Item => draw_item(frame, column, app, theme, image),
@@ -209,7 +206,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             "arrows · Enter · q",
             "q",
         ],
-        Screen::Panel(View::Inventory) if app.extension.is_some() => &[
+        Screen::Panel(_) if app.extension.is_some() => &[
             "arrows move · Enter select · Backspace back · q quit",
             "arrows · Enter · Backspace · q",
             "Backspace · q",
@@ -262,7 +259,7 @@ fn draw_bar(
     frame: &mut Frame,
     area: Rect,
     status: &Status,
-    buttons: &[View],
+    buttons: &[(View, String)],
     hints: &[&str],
     theme: &Theme,
 ) -> Vec<(View, Rect)> {
@@ -1661,6 +1658,7 @@ mod tests {
             bottom_bar: ui.bottom_bar,
             characters: ui.characters,
             maps: ui.maps,
+            pages: ui.pages,
             marks: crate::tui::theme::Marks::Unicode,
         };
         let saves = crate::saves::Saves::new(std::env::temp_dir().join("oink-map-view-saves"), 3);

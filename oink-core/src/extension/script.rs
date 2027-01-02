@@ -1,6 +1,6 @@
 //! The Rhai scripts behind the extensions.
 
-use super::{Component, Effects, ExtensionConfig, ExtensionPage, SavedStates};
+use super::{Component, Effects, ExtensionConfig, PageMap, SavedStates};
 use crate::data::GameData;
 use crate::engine::EngineError;
 use oink_rulebook::{
@@ -85,13 +85,6 @@ impl Extensions {
             if scripts.iter().any(|script| script.config.id == config.id) {
                 return Err(fail("another extension has the same id".into()));
             }
-            if config.replaces.is_some()
-                && scripts
-                    .iter()
-                    .any(|script| script.config.replaces == config.replaces)
-            {
-                return Err(fail("another extension replaces the same page".into()));
-            }
             let source = data
                 .scripts
                 .get(&config.script)
@@ -100,9 +93,6 @@ impl Extensions {
                 .compile(source)
                 .map_err(|error| fail(error.to_string()))?;
             let functions = functions(&ast).map_err(fail)?;
-            if config.replaces.is_some() && !functions.contains("view") {
-                return Err(fail("a script that replaces a page needs view()".into()));
-            }
             scripts.push(Script {
                 config: config.clone(),
                 ast,
@@ -146,31 +136,34 @@ impl Extensions {
         Ok(())
     }
 
+    /// The page that the reader opens from a bar.
     pub(crate) fn page(
         &self,
-        page: ExtensionPage,
+        id: &str,
         character: &Character,
         busy: bool,
-    ) -> Result<Option<Component>, EngineError> {
-        let Some(script) = self.replacing(page) else {
-            return Ok(None);
-        };
-        self.view(script, self.page_hero(character, busy)).map(Some)
+        map: Option<&PageMap>,
+    ) -> Result<Component, EngineError> {
+        let script = self.script(id)?;
+        if !script.has("view") {
+            return Err(script.failure("a page needs view()"));
+        }
+        self.view(script, self.page_hero(character, busy, map))
     }
 
     pub(crate) fn input(
         &self,
-        page: ExtensionPage,
+        id: &str,
         character: &Character,
         busy: bool,
+        map: Option<&PageMap>,
         action: &str,
         dice: &mut Box<dyn Dice>,
     ) -> Result<Effects, EngineError> {
-        let script = self
-            .replacing(page)
-            .ok_or_else(|| EngineError::Story("no extension draws this page".into()))?;
-        let hero = self.page_hero(character, busy);
+        let script = self.script(id)?;
+        let hero = self.page_hero(character, busy, map);
         let (state, effects) = self.answer(script, hero, character, busy, action, dice)?;
+        let state = without_outcome(state);
         *script.state.borrow_mut() = state;
         Ok(effects)
     }
@@ -184,10 +177,7 @@ impl Extensions {
         dice: &mut Box<dyn Dice>,
     ) -> Result<Effects, EngineError> {
         let script = self.playable(id)?;
-        let mut before = script.state();
-        if let Some(mut fields) = before.write_lock::<Map>() {
-            fields.remove(OUTCOME);
-        }
+        let before = without_outcome(script.state());
         let arguments = (before, self.hero(character), argument.to_string());
         let (state, effects) =
             self.take_turn(script, "start", arguments, character, false, dice)?;
@@ -236,15 +226,15 @@ impl Extensions {
         Ok((outcome, effects))
     }
 
-    fn playable(&self, id: &str) -> Result<&Script, EngineError> {
-        let script = self
-            .scripts
+    fn script(&self, id: &str) -> Result<&Script, EngineError> {
+        self.scripts
             .iter()
             .find(|script| script.config.id == id)
-            .ok_or_else(|| EngineError::Story(format!("unknown extension `{id}`")))?;
-        if script.config.replaces.is_some() {
-            return Err(script.failure("it replaces a page, so the story cannot open it"));
-        }
+            .ok_or_else(|| EngineError::Story(format!("unknown extension `{id}`")))
+    }
+
+    fn playable(&self, id: &str) -> Result<&Script, EngineError> {
+        let script = self.script(id)?;
         for function in ["start", "view", "input"] {
             if !script.has(function) {
                 return Err(
@@ -340,12 +330,6 @@ impl Extensions {
         Ok(())
     }
 
-    fn replacing(&self, page: ExtensionPage) -> Option<&Script> {
-        self.scripts
-            .iter()
-            .find(|script| script.config.replaces == Some(page))
-    }
-
     fn view(&self, script: &Script, hero: Dynamic) -> Result<Component, EngineError> {
         let tree = self.call(script, "view", (script.state(), hero))?;
         let mut page: Component = to_json(&tree)
@@ -370,11 +354,13 @@ impl Extensions {
             .map_err(|error| script.failure(format!("{function}() failed: {error}")))
     }
 
-    /// The character for a page, with the sign that it cannot change now.
-    fn page_hero(&self, character: &Character, busy: bool) -> Dynamic {
+    /// The character for a page, with the sign that it cannot change now and
+    /// the map of the scene.
+    fn page_hero(&self, character: &Character, busy: bool, map: Option<&PageMap>) -> Dynamic {
         let mut hero = self.hero(character);
         if let Some(mut fields) = hero.write_lock::<Map>() {
             fields.insert("busy".into(), busy.into());
+            fields.insert("map".into(), to_dynamic(&json!(map)));
         }
         hero
     }
@@ -439,6 +425,7 @@ impl Extensions {
                 "perk": points(CreationPointKind::Perk),
             },
             "busy": false,
+            "map": null,
         }))
     }
 }
@@ -632,6 +619,13 @@ impl Table {
             ("breakdown", result.breakdown.to_string().into()),
         ]))
     }
+}
+
+fn without_outcome(mut state: Dynamic) -> Dynamic {
+    if let Some(mut fields) = state.write_lock::<Map>() {
+        fields.remove(OUTCOME);
+    }
+    state
 }
 
 fn outside(function: &str) -> Box<EvalAltResult> {
