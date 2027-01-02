@@ -842,7 +842,7 @@ impl Engine {
                 state
                     .extensions
                     .input(page, &state.character, busy, action, &mut state.dice)?;
-            let changed = !effects.changes.is_empty();
+            let changed = effects.changed;
             state.apply(effects);
             changed
         };

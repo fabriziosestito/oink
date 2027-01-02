@@ -390,6 +390,10 @@ legend { float: left; width: 6em; flex: none; }
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
+.extension .piece.sign {
+  font-size: 1.1em;
+}
+
 .extension .piece.selected {
   outline: 2px solid currentColor;
   outline-offset: -3px;

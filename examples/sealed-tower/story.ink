@@ -6,7 +6,15 @@ EXTERNAL combat_outcome()
 EXTERNAL start_extension(id, argument)
 EXTERNAL extension_outcome()
 
--> tower
+-> studies
+
+=== studies ===
+Before the tower, there were years of study. What did you learn?
+~ start_extension("studies", "")
++ [Begin]
+    ~ add_item("rod")
+    ~ add_item("bow")
+    -> tower
 
 === tower ===
 The door of the sealed tower gives way. Your rod and your bow are in your backpack, where they help nobody. Open the inventory and take the rod in your hand.

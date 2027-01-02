@@ -29,7 +29,7 @@ export function extensionPage(page, { pictures, send }) {
     el(
       action ? 'button' : 'div',
       {
-        class: `piece ${dim ? 'dim' : ''} ${selected ? 'selected' : ''}`,
+        class: `piece ${dim ? 'dim' : ''} ${selected ? 'selected' : ''} ${label.length === 1 && height > 1 ? 'sign' : ''}`,
         style: `grid-area:${y + 1} / ${x + 1} / span ${height} / span ${width}`,
         title: label,
         ...actionable(action, selected),

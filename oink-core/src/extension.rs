@@ -307,6 +307,8 @@ pub(crate) struct Running {
 pub(crate) struct Effects {
     pub(crate) character: Character,
     pub(crate) changes: Vec<StateChange>,
+    /// Also set by a change without a notice, such as a spent point.
+    pub(crate) changed: bool,
 }
 
 pub(crate) type SavedStates = BTreeMap<String, serde_json::Value>;

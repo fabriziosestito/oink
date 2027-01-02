@@ -25,9 +25,9 @@ characteristics:
     bonus: { thresholds: [{ at: 1, bonus: 0 }, { at: 8, bonus: 1 }] }
 
 abilities:
-  sorcery: { name: Sorcery, characteristic: mind }
-  ward: { name: Ward, characteristic: mind }
-  sight: { name: Sight, characteristic: mind }
+  sorcery: { name: Sorcery, characteristic: mind, description: Throw a spell and hit. }
+  ward: { name: Ward, characteristic: mind, description: Turn a spell away. }
+  sight: { name: Sight, characteristic: mind, description: See what a lock hides. }
 
 resources:
   health: { name: Health, max: 12, start: 12 }
@@ -100,8 +100,16 @@ enemies:
     defense: 9
     damage: 3
 
-starting_character:
-  characteristics: { mind: 5 }
-  abilities: { sorcery: 1, ward: 1, sight: 1 }
-  resources: { health: 12 }
-  inventory: [rod, bow]
+# The studies script spends these points, and the story adds the first items.
+character_creation:
+  pools: { ability_points: 3 }
+  presets:
+    apprentice:
+      name: Apprentice
+      abilities: { sorcery: 1, ward: 1, sight: 1 }
+    duellist:
+      name: Duellist
+      abilities: { sorcery: 2, ward: 1 }
+    burglar:
+      name: Burglar
+      abilities: { sight: 2, ward: 1 }

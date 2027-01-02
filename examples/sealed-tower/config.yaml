@@ -1,6 +1,7 @@
 # The Sealed Tower: a small game that shows extensions. One script draws the
 # inventory as a backpack with slots, and only worn gear counts in checks. The
-# story opens the other two: a lock to pick, and a duel with its own rules.
+# story opens the others: the creation of the character, a lock to pick, and a
+# duel with its own rules.
 title: "The Sealed Tower"
 
 extensions:
@@ -13,6 +14,8 @@ extensions:
       - art/slot-hand.png
       - art/slot-off-hand.png
       - art/slot-finger.png
+  - id: studies
+    script: extensions/studies.rhai
   - id: lockpick
     script: extensions/lockpick.rhai
     pictures:

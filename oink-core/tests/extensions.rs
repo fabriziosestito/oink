@@ -493,3 +493,45 @@ Den.
         assert_eq!(engine.character().resource("health"), Some(9));
     }
 }
+
+#[test]
+fn a_script_builds_the_character_from_points() {
+    let script = r#"
+fn start(state, hero, argument) { reset_character(); #{ said: "" } }
+fn view(state, hero) {
+    let parts = [text(state.said + " might " + hero.abilities.might + ", left " + hero.points.ability)];
+    for action in ["spend", "preset", "wrong", "names", "kind"] { parts.push(button(action, action)); }
+    column(parts)
+}
+fn input(state, hero, action) {
+    state.said = "" + switch action {
+        "spend" => spend_point("ability", "might"),
+        "preset" => apply_preset("strong"),
+        "wrong" => apply_preset("weak"),
+        "names" => definitions("ability")[0].name + " " + definitions("characteristic")[0].max + " " + definitions("preset")[0].name,
+        "kind" => definitions("moon"),
+    };
+    state
+}
+"#;
+    let rules = format!(
+        "{RULEBOOK}character_creation:\n  base: {{ abilities: {{ might: 1 }} }}\n  pools: {{ ability_points: 1 }}\n  presets: {{ strong: {{ name: Strong, abilities: {{ might: 4 }} }} }}\n"
+    );
+    let data = GameData::from_yaml(
+        "title: T\nextensions: [{ id: cards, script: cards.rhai }]",
+        &rules,
+    )
+    .unwrap()
+    .with_scripts(BTreeMap::from([("cards.rhai".into(), script.into())]));
+    let mut engine = Engine::new(GAME_STORY, data).unwrap();
+    assert_eq!(page_lines(&engine.start().unwrap()), [" might 1, left 1"]);
+    assert!(!engine.character().has_item("sword"));
+    let mut said = |action: &str| page_lines(&engine.play_extension(action).unwrap()).remove(0);
+    assert_eq!(said("spend"), "true might 2, left 0");
+    assert_eq!(said("spend"), "false might 2, left 0");
+    assert_eq!(said("wrong"), "false might 2, left 0");
+    assert_eq!(said("preset"), "true might 4, left 0");
+    assert!(said("names").starts_with("Might 10 Strong"));
+    let error = engine.play_extension("kind").unwrap_err().to_string();
+    assert!(error.contains("not `moon`"), "{error}");
+}

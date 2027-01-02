@@ -24,6 +24,15 @@ fn send(engine: &mut Engine, action: &str) {
         .unwrap();
 }
 
+/// Start the game and spend one point on each ability.
+fn begin(engine: &mut Engine) {
+    engine.start().unwrap();
+    for ability in ["sorcery", "ward", "sight"] {
+        engine.play_extension(&format!("more:{ability}")).unwrap();
+    }
+    engine.play_extension("done").unwrap();
+}
+
 /// The sums of the three abilities, as the story reads them.
 fn chances(engine: &mut Engine) -> String {
     let Event::Scene { choices, .. } = engine.last_event().unwrap().clone() else {
@@ -42,7 +51,7 @@ fn chances(engine: &mut Engine) -> String {
 #[test]
 fn only_worn_gear_counts_and_a_full_set_adds_a_bonus() {
     let mut engine = packed().load(Some(1)).unwrap();
-    engine.start().unwrap();
+    begin(&mut engine);
     engine.choose(0).unwrap();
 
     let before = chances(&mut engine);
@@ -64,7 +73,7 @@ fn only_worn_gear_counts_and_a_full_set_adds_a_bonus() {
 #[test]
 fn an_item_moves_only_to_a_place_where_it_fits() {
     let mut engine = packed().load(Some(1)).unwrap();
-    engine.start().unwrap();
+    begin(&mut engine);
     send(&mut engine, "take:rod");
 
     let free = page(&engine);
@@ -86,7 +95,7 @@ fn an_item_moves_only_to_a_place_where_it_fits() {
 fn a_worn_weapon_does_more_damage() {
     let fight = |wear: bool| {
         let mut engine = packed().load(Some(4)).unwrap();
-        engine.start().unwrap();
+        begin(&mut engine);
         engine.choose(1).unwrap();
         if wear {
             send(&mut engine, "take:rod");
@@ -144,7 +153,7 @@ fn the_documented_minigame_runs() {
 fn the_lock_can_be_solved_from_its_answers() {
     for seed in 1..=5 {
         let mut engine = packed().load(Some(seed)).unwrap();
-        engine.start().unwrap();
+        begin(&mut engine);
         engine.choose(1).unwrap();
         let mut event = engine.choose(3).unwrap();
         let mut heights = [1; 4];
@@ -182,7 +191,7 @@ fn the_lock_can_be_solved_from_its_answers() {
 #[test]
 fn a_potion_from_the_backpack_heals_only_between_the_fights() {
     let mut engine = packed().load(Some(3)).unwrap();
-    engine.start().unwrap();
+    begin(&mut engine);
     engine.choose(0).unwrap();
     engine.choose(4).unwrap();
     while engine.character().resource("health") == Some(12) {
@@ -212,7 +221,7 @@ fn duels_won(wear: bool) -> usize {
     (1..=12)
         .filter(|seed| {
             let mut engine = archive.load(Some(*seed)).unwrap();
-            engine.start().unwrap();
+            begin(&mut engine);
             engine.choose(0).unwrap();
             if wear {
                 for (id, slot) in [
@@ -259,4 +268,41 @@ fn duels_won(wear: bool) -> usize {
 fn worn_gear_decides_the_duel() {
     let (bare, worn) = (duels_won(false), duels_won(true));
     assert!(bare < worn && worn < 12, "{bare}, {worn}");
+}
+
+#[test]
+fn the_reader_spends_the_points_and_takes_them_back() {
+    let mut engine = packed().load(Some(1)).unwrap();
+    engine.start().unwrap();
+    let levels = |engine: &Engine| {
+        let hero = engine.character();
+        ["sorcery", "ward", "sight"].map(|id| hero.ability_level(id))
+    };
+    let actions = |engine: &Engine| match engine.last_event() {
+        Some(Event::Extension { page, .. }) => page.actions().join(" "),
+        other => panic!("expected the studies, got {other:?}"),
+    };
+    assert_eq!(levels(&engine), [0, 0, 0]);
+    assert!(!actions(&engine).contains("less"));
+    assert!(!actions(&engine).contains("done"));
+
+    for action in ["more:sorcery", "more:sorcery", "more:ward"] {
+        engine.play_extension(action).unwrap();
+    }
+    assert_eq!(levels(&engine), [2, 1, 0]);
+    assert!(!actions(&engine).contains("more"));
+    assert!(engine.play_extension("more:sight").is_err());
+
+    engine.play_extension("less:sorcery").unwrap();
+    assert_eq!(levels(&engine), [1, 1, 0]);
+    assert!(!actions(&engine).contains("done"));
+
+    engine.play_extension("preset:burglar").unwrap();
+    assert_eq!(levels(&engine), [0, 1, 2]);
+    engine.play_extension("less:sight").unwrap();
+    assert_eq!(levels(&engine), [0, 1, 1]);
+    engine.play_extension("more:sight").unwrap();
+    engine.play_extension("done").unwrap();
+    assert_eq!(engine.character().resource("health"), Some(12));
+    assert!(engine.character().has_item("rod"));
 }

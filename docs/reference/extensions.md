@@ -15,7 +15,8 @@ the 3DS player refuse a game that has one, and say why.
 
 [`examples/sealed-tower`](https://github.com/fabriziosestito/oink/tree/main/examples/sealed-tower)
 is a complete example: a backpack with slots, where only worn gear counts, a
-lock that the reader picks, and a duel with its own rules.
+lock that the reader picks, a duel with its own rules, and a page that creates
+the character.
 
 ## Declaration
 
@@ -73,12 +74,13 @@ the character, call a [function of the rules](#dice-rules-and-changes):
 | `resources` | A map from an ID to `#{ value, max }` |
 | `perks`, `conditions` | Lists of IDs |
 | `level` | The level |
+| `points` | The points to spend: `characteristic`, `ability`, and `perk` |
 | `busy` | `true` on a replaced page while a fight or an extension runs, and after the end of the story |
 
 ## Dice, rules, and changes
 
-These functions work only in `start` and `input`, except `enemy`, which works
-everywhere. They use the same dice as the story, so a seed and a save repeat the
+These functions work only in `start` and `input`, except `enemy` and
+`definitions`, which work everywhere. They use the same dice as the story, so a seed and a save repeat the
 same rolls.
 
 | Function | Returns | Behavior |
@@ -91,6 +93,10 @@ same rolls.
 | `add_item(id)` | Nothing | Adds one item |
 | `remove_item(id)` | Nothing | Removes all items with this ID |
 | `use_item(id)` | `true` or `false` | Uses one consumable: applies its effects and removes it. Returns `false` when the hero has none |
+| `spend_point(kind, id)` | `true` or `false` | Spends one point of the kind `characteristic`, `ability`, or `perk`. Returns `false` when it cannot |
+| `apply_preset(id)` | `true` or `false` | Replaces the character with a preset of the rulebook |
+| `reset_character()` | Nothing | Starts the [creation](yaml.md#character-creation) again, with no items |
+| `definitions(kind)` | A list of maps | Reads each `characteristic`, `ability`, `perk`, or `preset` of the rulebook: `id`, `name`, and `description`. A characteristic also has `min` and `max`, and an ability has `characteristic` |
 | `enemy(id)` | A map | Reads an enemy of the rulebook: `name`, `description`, `image`, `hp`, `defense`, `damage`, and `attack` with `ability` and `level` |
 
 The map of `roll_check` has `success`, `outcome`, `score`, `target`, `margin`,

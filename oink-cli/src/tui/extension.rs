@@ -220,6 +220,8 @@ impl ExtensionView {
     }
 }
 
+const BAR_CELLS: usize = 12;
+
 /// The rows of a board cell, which keep it about square.
 fn cell_height(cell: u16) -> u16 {
     (cell / 2).max(3)
@@ -252,7 +254,10 @@ fn size(component: &Component, width: u16, cell: u16, graphics: bool) -> (u16, u
     match component {
         Component::Heading { text } | Component::Text { text, .. } => text_size(text, width),
         Component::Button { label, .. } => (count(label.width() + 4), 1),
-        Component::Bar { .. } => (width, 1),
+        Component::Bar { label, value, max } => {
+            let needed = count(label.width() + BAR_CELLS + format!("  {value}/{max}").len());
+            (needed.min(width), 1)
+        }
         Component::Picture { .. } if graphics => (width.min(PICTURE_SIZE.0), PICTURE_SIZE.1),
         Component::Picture { image, alt } => text_size(&picture_text(image, alt), width),
         Component::List { entries } => (width, count(entries.len())),
@@ -441,16 +446,15 @@ impl Canvas<'_> {
     }
 
     fn bar(&mut self, label: &str, value: i32, max: i32, area: Rect) {
-        const CELLS: i64 = 12;
         let full = if max > 0 {
-            (i64::from(value.clamp(0, max)) * CELLS / i64::from(max)) as usize
+            (i64::from(value.clamp(0, max)) * BAR_CELLS as i64 / i64::from(max)) as usize
         } else {
             0
         };
         let text = format!(
             "{label} {}{} {value}/{max}",
             "█".repeat(full),
-            "░".repeat(CELLS as usize - full)
+            "░".repeat(BAR_CELLS - full)
         );
         self.text(&text, area, self.theme.prose);
     }

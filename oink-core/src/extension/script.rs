@@ -4,8 +4,8 @@ use super::{Component, Effects, ExtensionConfig, ExtensionPage, SavedStates};
 use crate::data::GameData;
 use crate::engine::EngineError;
 use oink_rulebook::{
-    BreakdownEntry, Character, CheckHooks, CheckRequest, Checks, Dice, Rulebook, SeededDice,
-    StateChange,
+    BreakdownEntry, Character, CheckHooks, CheckRequest, Checks, CreationPointKind, Dice, Rulebook,
+    SeededDice, StateChange,
 };
 use rhai::{Array, CallFnOptions, Dynamic, EvalAltResult, FuncArgs, Map, Scope, AST};
 use serde_json::{json, Value};
@@ -52,6 +52,7 @@ struct Turn {
     dice: Box<dyn Dice>,
     character: Character,
     changes: Vec<StateChange>,
+    changed: bool,
     /// A page is open while the rules wait for something else.
     busy: bool,
 }
@@ -292,6 +293,7 @@ impl Extensions {
             dice: lent,
             character: character.clone(),
             changes: Vec::new(),
+            changed: false,
             busy,
         });
         let answer = self.call(script, function, arguments);
@@ -301,6 +303,7 @@ impl Extensions {
         let effects = Effects {
             character: turn.character,
             changes: turn.changes,
+            changed: turn.changed,
         };
         answer.map(|state| (state, effects))
     }
@@ -421,6 +424,7 @@ impl Extensions {
                 Some((id, json!({ "value": value, "max": max })))
             })
             .collect();
+        let points = |kind| character.points_available(rulebook, kind);
         to_dynamic(&json!({
             "items": items,
             "characteristics": characteristics,
@@ -429,6 +433,11 @@ impl Extensions {
             "perks": character.perk_ids().collect::<Vec<_>>(),
             "conditions": character.condition_ids().collect::<Vec<_>>(),
             "level": character.level(),
+            "points": {
+                "characteristic": points(CreationPointKind::Characteristic),
+                "ability": points(CreationPointKind::Ability),
+                "perk": points(CreationPointKind::Perk),
+            },
             "busy": false,
         }))
     }
@@ -560,6 +569,7 @@ impl Table {
             }
             let (answer, changes) = act(&self.rulebook, &mut turn.character)?;
             turn.changes.extend(changes);
+            turn.changed = true;
             Ok(answer)
         })
     }
@@ -646,6 +656,56 @@ fn check_payment(rulebook: &Rulebook, id: &str, amount: i32) -> Answer<()> {
     Ok(())
 }
 
+/// What the rulebook offers of one kind, in the order of the IDs.
+fn definitions(rulebook: &Rulebook, kind: &str) -> Answer<Dynamic> {
+    let entry = |id: &String, name: &String, description: &Option<String>| {
+        json!({
+            "id": id,
+            "name": name,
+            "description": description.as_deref().unwrap_or_default(),
+        })
+    };
+    let entries: Vec<Value> = match kind {
+        "characteristic" => rulebook
+            .characteristics
+            .iter()
+            .map(|(id, it)| {
+                let mut entry = entry(id, &it.name, &it.description);
+                entry["min"] = it.min.into();
+                entry["max"] = it.max.into();
+                entry
+            })
+            .collect(),
+        "ability" => rulebook
+            .abilities
+            .iter()
+            .map(|(id, it)| {
+                let mut entry = entry(id, &it.name, &it.description);
+                entry["characteristic"] = it.characteristic.as_str().into();
+                entry
+            })
+            .collect(),
+        "perk" => rulebook
+            .perks
+            .iter()
+            .map(|(id, it)| entry(id, &it.name, &it.description))
+            .collect(),
+        "preset" => rulebook
+            .creation
+            .iter()
+            .flat_map(|creation| &creation.presets)
+            .map(|(id, it)| entry(id, &it.name, &it.description))
+            .collect(),
+        _ => {
+            return Err(format!(
+                "definitions() knows characteristic, ability, perk, and preset, not `{kind}`"
+            )
+            .into())
+        }
+    };
+    Ok(to_dynamic(&entries.into()))
+}
+
 /// The functions that use the dice, the rules, and the character.
 fn register_rules(runtime: &mut rhai::Engine, table: &Rc<Table>) {
     let at = Rc::clone(table);
@@ -703,6 +763,31 @@ fn register_rules(runtime: &mut rhai::Engine, table: &Rc<Table>) {
             let changes = character.use_item(rulebook, id);
             Ok((changes.is_some(), changes.unwrap_or_default()))
         })
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("spend_point", move |kind: &str, id: &str| {
+        at.change("spend_point", |rulebook, character| {
+            let pool = CreationPointKind::parse(kind)
+                .ok_or_else(|| format!("unknown point kind `{kind}`"))?;
+            Ok((character.spend_point(rulebook, pool, id), Vec::new()))
+        })
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("apply_preset", move |id: &str| {
+        at.change("apply_preset", |rulebook, character| {
+            Ok((character.apply_preset(rulebook, id), Vec::new()))
+        })
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("reset_character", move || {
+        at.change("reset_character", |rulebook, character| {
+            character.reset_character(rulebook);
+            Ok(((), Vec::new()))
+        })
+    });
+    let rulebook = Rc::clone(&table.rulebook);
+    runtime.register_fn("definitions", move |kind: &str| {
+        definitions(&rulebook, kind)
     });
     let rulebook = Rc::clone(&table.rulebook);
     runtime.register_fn("enemy", move |id: &str| -> Answer<Dynamic> {
