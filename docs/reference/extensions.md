@@ -76,7 +76,7 @@ the character, call a [function of the rules](#dice-rules-and-changes):
 | Field | Content |
 | --- | --- |
 | `items` | A list of maps with `id`, `count`, `name`, `description`, `image`, `weight`, `tags`, `consumable`, `damage`, `resources`, `modifiers`, and `data` |
-| `characteristics`, `abilities` | Maps from an ID to its value or level |
+| `characteristics`, `abilities` | Maps from an ID to its value or level. An ability that the character does not have is 0 |
 | `resources` | A map from an ID to `#{ value, max }` |
 | `perks`, `conditions` | Lists of IDs |
 | `level` | The level |

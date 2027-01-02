@@ -27,7 +27,7 @@ fn abilities(hero) {
     let pieces = [];
     let all = definitions("ability");
     for (it, line) in all {
-        let level = level(hero, it.id);
+        let level = hero.abilities[it.id];
         let y = line * 2;
         let picture = piece(0, y, 2, 2, it.name);
         picture.image = pictures()[it.id];
@@ -50,10 +50,6 @@ fn key(x, y, label, action, works) {
     key
 }
 
-fn level(hero, id) {
-    if id in hero.abilities { hero.abilities[id] } else { 0 }
-}
-
 fn input(state, hero, action) {
     let words = action.split(":");
     switch words[0] {
@@ -69,7 +65,7 @@ fn input(state, hero, action) {
 fn take_back(hero, id) {
     reset_character();
     for it in definitions("ability") {
-        let points = level(hero, it.id) - if it.id == id { 1 } else { 0 };
+        let points = hero.abilities[it.id] - if it.id == id { 1 } else { 0 };
         for point in 0..points { spend_point("ability", it.id); }
     }
 }

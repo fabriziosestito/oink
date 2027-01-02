@@ -303,6 +303,25 @@ fn the_reader_spends_the_points_and_takes_them_back() {
 }
 
 #[test]
+fn a_hero_without_an_ability_can_pick_the_lock() {
+    let mut engine = packed().load(Some(1)).unwrap();
+    engine.start().unwrap();
+    engine.play_extension("preset:duellist").unwrap();
+    engine.play_extension("done").unwrap();
+    let Event::Scene { choices, .. } = engine.choose(0).unwrap() else {
+        panic!("expected the hall")
+    };
+    let lock = choices
+        .iter()
+        .position(|choice| choice.text.contains("lock"))
+        .unwrap();
+    assert!(matches!(
+        engine.choose(lock).unwrap(),
+        Event::Extension { .. }
+    ));
+}
+
+#[test]
 fn a_ready_spell_counts_in_the_checks_and_costs_health() {
     let mut engine = packed().load(Some(1)).unwrap();
     begin(&mut engine);

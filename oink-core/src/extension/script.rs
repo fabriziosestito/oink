@@ -397,8 +397,10 @@ impl Extensions {
             .keys()
             .filter_map(|id| Some((id, character.characteristic(id)?)))
             .collect();
-        let abilities: BTreeMap<&String, i32> = character
-            .ability_ids()
+        let abilities: BTreeMap<&String, i32> = rulebook
+            .abilities
+            .keys()
+            .chain(character.ability_ids())
             .map(|id| (id, character.ability_level(id)))
             .collect();
         let resources: BTreeMap<&String, Value> = rulebook
