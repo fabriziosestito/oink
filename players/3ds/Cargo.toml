@@ -20,7 +20,8 @@ cc = "1"
 # imports. No explicit branch: an explicit one would make the git source
 # differ from the one `pthread-3ds` resolves, and cargo would pull two copies
 # of `ctru-sys` (the native lib cannot be linked twice).
-ctru-rs = { git = "https://github.com/rust3ds/ctru-rs" }
+# Without `big-stack`, because main.rs sets a larger one.
+ctru-rs = { git = "https://github.com/rust3ds/ctru-rs", default-features = false, features = ["romfs"] }
 
 # The engine and the shared reader layout. The player reads no bundle
 # directory: the game arrives as one `.oink` archive with the story already

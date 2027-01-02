@@ -47,6 +47,11 @@ extern "C" {
     fn osGetTime() -> u64;
 }
 
+/// The stack of the main thread, which libctru reads. The scripts of a game can
+/// need up to 4 MB.
+#[no_mangle]
+static __stacksize__: usize = 4 * 1024 * 1024;
+
 /// The game the player has open: where the archive lives and the key of its
 /// save directory.
 #[derive(Clone)]

@@ -216,6 +216,9 @@ impl Page {
             match part {
                 Part::Heading(text) => {
                     if parts.peek().is_some_and(Part::answers_taps) {
+                        if rig.width(Face::Body, &text, SCALE) > WIDTH {
+                            push_text(rig, &mut lines, &text, Look::default(), true);
+                        }
                         title = Some(text);
                     } else {
                         push_text(rig, &mut lines, &text, Look::default(), true);
