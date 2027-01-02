@@ -32,16 +32,17 @@ cache.
   on the last reading page; the picture shows full page on the top screen. If
   the game does not include the picture, the alt text shows above the prose.
 - The touch page shows the story choices as a numbered book list, with
-  underlines on the choices and a wash on the pressed row. Before the last
-  reading page of a scene the list is empty. A scene with a picture adds one
-  entry. It reads Show picture, or Back to text while the picture shows. A
-  long choice wraps to more lines, and a long title shrinks in the header, so
+  underlines on the choices and a wash on the pressed row. The story choices
+  show on the last reading page of a scene; the labelled rows `Next page →`
+  and `← Previous page` turn the reading page and sit under the choices and
+  the other rows. Every other paged view uses the same rows, and the library
+  rows turn its title list. A scene with a picture adds one entry on its last
+  page. It reads Show picture, or Back to text while the picture shows. A long
+  choice wraps to more lines, and a long title shrinks in the header, so
   neither runs off the screen.
-- Along the bottom of the touch page a bar holds the page arrows and, while
-  a game is open, the view tabs: Text, Sheet, Map, Items, Log, and Saves. The
-  arrows turn the page of the reading page whenever it shows text, and turn
-  the library list while the library is shown. The tabs switch the view at a
-  tap, like the shoulder buttons.
+- Along the bottom of the touch page a bar holds the view tabs while a game
+  is open: Text, Sheet, Map, Items, Log, and Saves. The tabs fill the bar and
+  switch the view at a tap, like the shoulder buttons.
 - A fight opens with a card on the reading page: both fighters in two columns,
   each with a life bar, hit points, and attack, a washed name for a fighter
   close to defeat, and the swords mark between them. The lines of the last
@@ -55,7 +56,7 @@ cache.
   views: Text, Sheet, Map, Inventory, Log, and Saves. The library stays
   out of the rotation.
 - The Sheet, the Map, and the Log show their panels, turned with the page
-  arrows. The Map draws its label as a centred ribbon above the framed
+  rows. The Map draws its label as a centred ribbon above the framed
   picture of the active map, with the reader's place and the marked spots
   on the picture, and puts its legend on the touch page. A map without a
   picture shows its label and legend as text.
@@ -63,7 +64,9 @@ cache.
   and a small thumbnail beside each entry when the game has one. A tap on an
   entry opens its page on the reading page. The page shows the description,
   the weight, the tags, the consumable flag, and the count; Show picture
-  opens its picture full page when the game has one.
+  opens its picture full page when the game has one. The page rows and the
+  rows More items and Previous items keep the reading page and the list on
+  the same items: a turn of either one moves both.
 - The Saves view is a framed dialog with Bookmarks and Settings. Bookmarks
   holds three save slots on the SD card, plus the autosave the player writes
   on every scene change. A tap saves into a slot, a filled slot offers Load,

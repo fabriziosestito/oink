@@ -11,16 +11,21 @@
   saves                list the save files on the emulated SD card
   stop                 stop this emulator and delete its SD card
 
-AZAHAR is the app to use, ~/Applications/Azahar.app by default.
+AZAHAR is the app to use: ~/Applications/Azahar.app on macOS, or the Azahar
+AppImage on Linux. The emulator runs under a private home folder.
 """
 import os, pathlib, random, shutil, signal, socket, struct, subprocess, sys, time, zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 RUN = ROOT / "target/verify-oink/3ds"
 HOME, EVIDENCE, PID = RUN / "home", RUN / "evidence", RUN / "pid"
-DATA = HOME / "Library/Application Support/Azahar"
+MAC = sys.platform == "darwin"
+# Azahar keeps its files in the application support folder on macOS, and in
+# the XDG folders elsewhere. The SD card sits under it either way.
+DATA = HOME / ("Library/Application Support/Azahar" if MAC else ".local/share/azahar-emu")
+CONF = HOME / ("Library/Application Support/Azahar/config" if MAC else ".config/azahar-emu")
 SD = DATA / "sdmc/3ds/oink"
-APP = pathlib.Path(os.environ.get("AZAHAR", "~/Applications/Azahar.app")).expanduser()
+APP = pathlib.Path(os.environ.get("AZAHAR", "~/Applications/Azahar.app" if MAC else "~/Applications/Azahar.AppImage")).expanduser()
 GAME = ROOT / "players/3ds/target/armv6k-nintendo-3ds/release/oink-3ds.3dsx"
 CONFIG = """[Debugging]
 enable_rpc_server=true
@@ -40,7 +45,8 @@ SHOT, READ_SHOT, INPUT = 5, 6, 11
 BUTTONS = {"SELECT": 1 << 2, "START": 1 << 3, "R": 1 << 8, "L": 1 << 9, "ZL": 1 << 14, "ZR": 1 << 15}
 TOUCH = 1 << 2
 WIDTH, HEIGHT = 400, 480
-ROW_COLOR = (0xD6, 0xD3, 0xCD)
+ROW_TOP, ROW_BOTTOM = 10, 276  # the rows of the touch page, in book coordinates
+RULE = (0xC9, 0xC4, 0xBA)  # the dotted rule between two rows
 
 
 def rpc(kind, data, timeout=5.0):
@@ -72,18 +78,44 @@ def send(buttons=0, touch=None):
     rpc(INPUT, struct.pack("<IIHHhh", buttons, TOUCH if touch else 0, x, y, 0, 0))
 
 
+def is_rule(pixel):
+    return all(abs(a - b) < 8 for a, b in zip(pixel, RULE))
+
+
 def rows():
-    """The centers of the touch rows, along the long side of the touch page."""
-    data, found, start = screen(), [], None
-    for along in range(321):
-        at = ((240 + 229) * WIDTH + 40 + along) * 3
-        row = along < 320 and all(abs(a - b) < 6 for a, b in zip(data[at:at + 3], ROW_COLOR))
-        if row and start is None:
-            start = along
-        if not row and start is not None:
-            if along - start > 8:
-                found.append((start + along) // 2)
+    """The centers of the touch rows, along the long side of the touch page:
+    the ink of every row, from rule to rule. The page draws a dotted rule
+    between two rows, so a page with ink has one row more than rules. The
+    splash has no bar above the tabs, so it has no rows either."""
+    data = screen()
+
+    def pixel(x, y):
+        at = ((480 - x) * WIDTH + 40 + y) * 3
+        return data[at:at + 3]
+
+    if not any(sum(is_rule(pixel(x, y)) for x in range(20, 215)) > 100 for y in (284, 285)):
+        return []
+    rule, ink = [], []
+    # The raw screenshot lays the touch page sideways: its x runs down the
+    # page and its y runs from the hinge back. A pixel of the page at (x, y)
+    # sits at raw (40 + y, 480 - x). The rows read from x 12 to 226, clear
+    # of the spine shade on the right.
+    for along in range(ROW_BOTTOM + 2):
+        line = [pixel(x, along) for x in range(12, 227)]
+        rule.append(sum(is_rule(p) for p in line) > 30)
+        ink.append(any(max(p) < 0x90 for p in line))
+    rules, start = [], None
+    for y, on in enumerate(rule + [False]):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            rules.append((start + y - 1) / 2)
             start = None
+    found = []
+    for top, bottom in zip([ROW_TOP] + rules, rules + [ROW_BOTTOM]):
+        ys = [y for y in range(int(top), int(bottom) + 1) if y < len(ink) and ink[y]]
+        if ys:
+            found.append((ys[0] + ys[-1]) // 2)
     return found
 
 
@@ -115,8 +147,8 @@ def start(archives):
     for path in (APP, GAME):
         if not path.exists():
             sys.exit(f"missing: {path}")
-    (DATA / "config").mkdir(parents=True)
-    (DATA / "config/qt-config.ini").write_text(CONFIG)
+    CONF.mkdir(parents=True)
+    (CONF / "qt-config.ini").write_text(CONFIG)
     SD.mkdir(parents=True)
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     for archive in archives:
@@ -124,14 +156,20 @@ def start(archives):
     # A copy in the private home gives the process a name that only this run has.
     game = HOME / "oink-3ds.3dsx"
     shutil.copy(GAME, game)
-    # Azahar stops at a dialog when its binary starts without `open`.
-    subprocess.run(["open", "-n", "-g", "--env", f"HOME={HOME}", "-a", APP, "--args", game], check=True)
+    if MAC:
+        # Azahar stops at a dialog when its binary starts without `open`.
+        subprocess.run(["open", "-n", "-g", "--env", f"HOME={HOME}", "-a", APP, "--args", game], check=True)
+    else:
+        # The AppImage reads the home and the XDG folders from the environment.
+        subprocess.Popen([APP, game], env={**os.environ, "HOME": str(HOME),
+                                           "XDG_DATA_HOME": str(HOME / ".local/share"),
+                                           "XDG_CONFIG_HOME": str(HOME / ".config")},
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    PID.write_text(str(game))
     for _ in range(40):
         time.sleep(1)
-        found = subprocess.run(["pgrep", "-f", f"azahar {game}"], capture_output=True, text=True).stdout.split()
-        if not found:
+        if not processes():
             continue
-        PID.write_text(found[0])
         try:
             if rows():
                 return print("ready")
@@ -140,12 +178,29 @@ def start(archives):
     sys.exit(f"no library after 40 tries: read {DATA / 'log/azahar_log.txt'}")
 
 
+def processes():
+    """The processes of this run: the ones started on the game copy in the
+    private home, which no other run and no user session names."""
+    if not PID.exists():
+        return []
+    found = subprocess.run(["pgrep", "-f", PID.read_text()], capture_output=True, text=True).stdout.split()
+    return [int(pid) for pid in found]
+
+
 def stop():
+    # A term first, so the app closes and the AppImage runtime unmounts,
+    # then a kill for whatever is left.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in processes():
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        for _ in range(10):
+            if not processes():
+                break
+            time.sleep(0.1)
     if PID.exists():
-        try:
-            os.kill(int(PID.read_text()), signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         PID.unlink()
     shutil.rmtree(HOME, ignore_errors=True)
 
