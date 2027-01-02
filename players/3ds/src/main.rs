@@ -514,6 +514,11 @@ struct PageLine {
 }
 
 impl PageLine {
+    /// True when the line has no text, mark, or block to draw.
+    fn is_blank(&self) -> bool {
+        self.spans.is_empty() && self.mark.is_none() && self.block.is_none()
+    }
+
     /// A line without emphasis. An empty text is a blank line.
     fn plain(text: impl Into<String>, heading: bool) -> Self {
         let text = text.into();
@@ -2179,7 +2184,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             () => {
                 if view == VIEW_INVENTORY && selected_item.is_none() && !inventory_starts.is_empty()
                 {
-                    let first_line = page * LINES_PER_PAGE;
+                    let mut first_line = page * LINES_PER_PAGE;
+                    while first_line < current_lines.len() && current_lines[first_line].is_blank() {
+                        first_line += 1;
+                    }
                     let first = inventory_starts
                         .iter()
                         .rposition(|&start| start <= first_line)
