@@ -22,7 +22,7 @@ const SMALL_CELL: u16 = 6;
 const GAP: u16 = 2;
 const PICTURE_SIZE: (u16, u16) = (30, 10);
 /// A longer page is cut, so a script cannot fill the memory.
-const TALLEST_PAGE: u16 = 4000;
+const TALLEST_PAGE: u16 = 6000;
 
 pub struct ExtensionView {
     page: Component,
@@ -129,12 +129,30 @@ impl ExtensionView {
     /// Move the focus to the nearest action in one direction.
     fn move_focus(&mut self, across: i32, down: i32) {
         let (from_x, from_y) = center(self.focus_area);
+        let current = self
+            .targets
+            .iter()
+            .position(|(action, area)| {
+                *area == self.focus_area && Some(action) == self.focus.as_ref()
+            })
+            .unwrap_or(0);
         let nearest = self
             .targets
             .iter()
-            .filter_map(|(action, area)| {
+            .enumerate()
+            .filter_map(|(index, (action, area))| {
                 let (x, y) = center(*area);
                 let (x, y) = (x - from_x, y - from_y);
+                // Pieces with the same middle follow each other in drawing order.
+                if (x, y) == (0, 0) {
+                    let behind = if across + down > 0 {
+                        index.checked_sub(current)
+                    } else {
+                        current.checked_sub(index)
+                    };
+                    let steps = behind.filter(|steps| *steps > 0)?;
+                    return Some((0, count(steps).into(), action, area));
+                }
                 let same_columns =
                     area.x < self.focus_area.right() && self.focus_area.x < area.right();
                 let same_rows =
@@ -313,14 +331,19 @@ fn size(component: &Component, width: u16, cell: u16, known: &Sizes) -> (u16, u1
 fn measure(component: &Component, width: u16, cell: u16, known: &Sizes) -> (u16, u16) {
     match component {
         Component::Heading { text } | Component::Text { text, .. } => text_size(text, width),
-        Component::Button { label, .. } => (count(label.width().saturating_add(4)), 1),
+        Component::Button { label, .. } => text_size(&button_text(label), width),
         Component::Bar { label, value, max } => {
             let needed = count(label.width() + BAR_CELLS + format!("  {value}/{max}").len());
             (needed.min(width), 1)
         }
         Component::Picture { .. } if known.graphics => (width.min(PICTURE_SIZE.0), PICTURE_SIZE.1),
         Component::Picture { image, alt } => text_size(&picture_text(image, alt), width),
-        Component::List { entries } => (width, count(entries.len())),
+        Component::List { entries } => {
+            let rows = entries
+                .iter()
+                .map(|entry| text_size(&entry_text(entry), width).1);
+            (width, rows.fold(0, u16::saturating_add))
+        }
         Component::Board { columns, rows, .. } => {
             let cell = board_cell(*columns, width, cell);
             (columns * cell, rows * cell_height(cell))
@@ -385,6 +408,16 @@ fn gap(above: &Component, below: &Component) -> u16 {
     u16::from(!tight)
 }
 
+fn button_text(label: &str) -> String {
+    format!("[ {label} ]")
+}
+
+fn entry_text(entry: &Entry) -> String {
+    let mark = if entry.selected { "▸ " } else { "  " };
+    let gap = if entry.detail.is_empty() { "" } else { "  " };
+    format!("{mark}{}{gap}{}", entry.label, entry.detail)
+}
+
 fn picture_text(image: &str, alt: &str) -> String {
     format!("[ {} ]", if alt.is_empty() { image } else { alt })
 }
@@ -413,26 +446,26 @@ impl Canvas<'_> {
                 self.picture(image, area);
             }
             Component::Button { label, action } => {
-                let width = count(label.width() + 4).min(area.width);
+                let text = button_text(label);
+                let (width, height) = text_size(&text, area.width);
                 let area = Rect {
-                    width,
-                    height: 1,
+                    width: width.min(area.width),
+                    height,
                     ..area
                 };
                 let style = self.target(Some(action), area, self.theme.choice);
-                self.text(&format!("[ {label} ]"), area, style);
+                self.text(&text, area, style);
             }
             Component::Bar { label, value, max } => self.bar(label, *value, *max, area),
             Component::List { entries } => {
-                for (entry, y) in entries.iter().zip(area.y..) {
-                    self.entry(
-                        entry,
-                        Rect {
-                            y,
-                            height: 1,
-                            ..area
-                        },
-                    );
+                let mut y = area.y;
+                for entry in entries {
+                    let text = entry_text(entry);
+                    let (_, height) = text_size(&text, area.width);
+                    let area = Rect { y, height, ..area };
+                    let style = self.target(entry.action.as_ref(), area, self.theme.choice);
+                    self.text(&text, area, style);
+                    y = y.saturating_add(height);
                 }
             }
             Component::Board {
@@ -525,14 +558,6 @@ impl Canvas<'_> {
         self.text(&text, area, self.theme.prose);
     }
 
-    fn entry(&mut self, entry: &Entry, area: Rect) {
-        let style = self.target(entry.action.as_ref(), area, self.theme.choice);
-        let mark = if entry.selected { "▸ " } else { "  " };
-        let detail = if entry.detail.is_empty() { "" } else { "  " };
-        let text = format!("{mark}{}{detail}{}", entry.label, entry.detail);
-        Line::styled(text, style).render(area.intersection(self.buffer.area), &mut self.buffer);
-    }
-
     fn piece(&mut self, piece: &Piece, board: Rect, cell: u16) {
         let area = Rect {
             x: board.x + piece.x * cell,
@@ -622,6 +647,37 @@ mod tests {
         view.move_focus(-1, 0);
         view.move_focus(-1, 0);
         assert_eq!(view.focus(), Some("a"));
+    }
+
+    #[test]
+    fn the_arrow_keys_reach_each_piece_of_a_pile() {
+        let piece = |at: u16, side: u16, action: &str| serde_json::json!({ "x": at, "y": at, "width": side, "height": side, "action": action });
+        let mut view = view(
+            serde_json::json!({ "type": "board", "columns": 6, "rows": 6, "pieces": [
+                piece(0, 6, "table"), piece(1, 4, "cloth"), piece(2, 2, "card"),
+            ]}),
+        );
+        draw(&mut view, 60, 20);
+        let mut seen = vec![view.focus().unwrap().to_string()];
+        for _ in 0..2 {
+            view.move_focus(1, 0);
+            seen.push(view.focus().unwrap().to_string());
+        }
+        assert_eq!(seen, ["table", "cloth", "card"]);
+        view.move_focus(-1, 0);
+        assert_eq!(view.focus(), Some("cloth"));
+    }
+
+    #[test]
+    fn a_long_label_shows_in_full() {
+        let label = "word ".repeat(30) + "end";
+        let mut view = view(serde_json::json!({ "type": "column", "children": [
+            { "type": "button", "label": label, "action": "go" },
+            { "type": "list", "entries": [{ "label": label, "detail": "last", "action": "on" }] },
+        ]}));
+        let shown = draw(&mut view, 40, 20);
+        assert_eq!(shown.matches("end").count(), 2, "{shown}");
+        assert!(shown.contains("last"), "{shown}");
     }
 
     #[test]

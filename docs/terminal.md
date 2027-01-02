@@ -31,6 +31,7 @@ the game opens on its cover.
 | --- | --- |
 | `1` to `9` | Take that choice |
 | Up and Down, or `k` and `j` | Move the highlight |
+| Left and Right | Move between the parts of an extension page, where the number keys do nothing |
 | Enter or Space | Take the highlighted choice |
 | Page Up, Page Down, Home, End | Scroll long text, or turn the pages of a panel |
 | `s` | Open the character sheet |
