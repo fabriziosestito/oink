@@ -81,7 +81,7 @@ runtime. Without it, a game that declares an extension fails to load with
 | `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, the map marks, and the last event as one JSON save |
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
 | `extension_page(&self, page)` | `Result<Option<Component>, EngineError>` | Returns the page that an extension draws, or `None` when the player draws its own |
-| `extension_input(&mut self, page, action)` | `Result<(), EngineError>` | Sends one action of that page to the extension. Read the page again after it |
+| `extension_input(&mut self, page, action)` | `Result<(), EngineError>` | Sends one action of that page to the extension. Read the page and `take_changes()` again after it |
 | `play_extension(&mut self, action)` | `Result<Event, EngineError>` | Sends one action of an `Event::Extension` page. After an error the extension waits where it was |
 | `last_event(&self)` | `Option<&Event>` | Returns the last event the story produced |
 
@@ -368,6 +368,7 @@ applies the grants. `oink-rulebook` has no persistence or display code. The
 | `add_item`, `add_perk`, `add_condition`, `enter_environment`, `add_tag` | Take `&rulebook` and an ID, and return `Vec<StateChange>` |
 | `remove_item`, `remove_perk`, `remove_condition`, `clear_environment`, `remove_tag` | Take an ID and return `Vec<StateChange>` |
 | `consume_item(id, amount)` | Removes up to `amount` units, clears the stack at zero, and returns a notice |
+| `use_item(&rulebook, id)` | Uses one consumable: applies its effects and removes it. Returns `None` when the item is not consumable or not carried |
 | `add_timed_condition(&rulebook, id, Option<u32>)` | Overrides the configured duration. A changed duration returns a refresh notice |
 | `apply_grants(&rulebook)` | Adds the missing grants until no grant is missing |
 | `can_spend_resource(&rulebook, id, amount)` | Tests whether a full nonnegative payment fits |
@@ -389,9 +390,7 @@ applies the grants. `oink-rulebook` has no persistence or display code. The
 The Rust mutators accept unknown item, perk, condition, tag, and environment
 IDs. The caller must validate the IDs. The Ink bindings validate the IDs of
 added items, perks, conditions, and environments before they call those
-mutators. `Character` has no `use_item()` method. The Ink `use_item()`
-binding applies the resource effects and the conditions of the item, then
-calls `consume_item()`.
+mutators.
 
 ## Spell API
 

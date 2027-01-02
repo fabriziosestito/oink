@@ -178,3 +178,85 @@ fn the_lock_can_be_solved_from_its_answers() {
         );
     }
 }
+
+#[test]
+fn a_potion_from_the_backpack_heals_only_between_the_fights() {
+    let mut engine = packed().load(Some(3)).unwrap();
+    engine.start().unwrap();
+    engine.choose(0).unwrap();
+    engine.choose(4).unwrap();
+    while engine.character().resource("health") == Some(12) {
+        engine.play_extension("gather").ok();
+        engine.play_extension("bolt").unwrap();
+    }
+    let hurt = engine.character().resource("health").unwrap();
+
+    send(&mut engine, "take:potion");
+    assert!(!page(&engine).actions().contains(&"drink:potion"));
+    engine.play_extension("leave").unwrap();
+    engine.take_changes();
+    send(&mut engine, "drink:potion");
+    assert_eq!(
+        engine.character().resource("health"),
+        Some((hurt + 6).min(12))
+    );
+    assert_eq!(engine.character().item_count("potion"), 1);
+    assert_eq!(engine.take_changes().len(), 2);
+    send(&mut engine, "drink:potion");
+    assert!(!page(&engine).lines().join(" ").contains("Healing Potion"));
+}
+
+/// Answer the move that the reflection shows, with the worn gear or without.
+fn duels_won(wear: bool) -> usize {
+    let archive = packed();
+    (1..=12)
+        .filter(|seed| {
+            let mut engine = archive.load(Some(*seed)).unwrap();
+            engine.start().unwrap();
+            engine.choose(0).unwrap();
+            if wear {
+                for (id, slot) in [
+                    ("rod", "hand"),
+                    ("hood", "head"),
+                    ("robe", "body"),
+                    ("ring", "finger"),
+                ] {
+                    send(&mut engine, &format!("take:{id}"));
+                    send(&mut engine, &format!("wear:{slot}"));
+                }
+            }
+            let mut event = engine.choose(4).unwrap();
+            while let Event::Extension { page, .. } = &event {
+                let lines = page.lines().join(" ");
+                let hurt = engine.character().resource("health").unwrap() <= 6;
+                let action = if hurt && page.actions().contains(&"drink:potion") {
+                    "drink:potion"
+                } else if lines.contains("aims") || lines.contains("double bolt") {
+                    "ward"
+                } else if page.actions().contains(&"gather") && !lines.contains("Focus 2") {
+                    "gather"
+                } else {
+                    "bolt"
+                };
+                event = engine.play_extension(action).unwrap();
+            }
+            match event {
+                Event::Scene { text, .. } => {
+                    assert!(text.join(" ").contains("glass cracks"), "{text:?}");
+                    true
+                }
+                Event::TheEnd { .. } => {
+                    assert_eq!(engine.character().resource("health"), Some(0));
+                    false
+                }
+                other => panic!("the duel ended in {other:?}"),
+            }
+        })
+        .count()
+}
+
+#[test]
+fn worn_gear_decides_the_duel() {
+    let (bare, worn) = (duels_won(false), duels_won(true));
+    assert!(bare < worn && worn < 12, "{bare}, {worn}");
+}

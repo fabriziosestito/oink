@@ -459,6 +459,35 @@ impl Character {
         vec![StateChange::ItemRemoved(id.to_string())]
     }
 
+    /// Use one unit of a consumable: apply its resource effects and its
+    /// conditions, then remove it. Returns `None` and changes nothing when
+    /// the item is not consumable or not in the inventory.
+    pub fn use_item(&mut self, rulebook: &Rulebook, id: &str) -> Option<Vec<StateChange>> {
+        let item = rulebook.items.get(id).filter(|item| item.consumable)?;
+        if !self.has_item(id) {
+            return None;
+        }
+        let mut changes = Vec::new();
+        for (resource, amount) in &item.effects.resources {
+            changes.extend(if *amount >= 0 {
+                self.restore_resource(rulebook, resource, *amount)
+            } else {
+                self.spend_resource(rulebook, resource, amount.saturating_neg())
+            });
+        }
+        // Both condition lists apply: the legacy `applies_conditions` and
+        // the `conditions` of the effects block.
+        for condition in item
+            .applies_conditions
+            .iter()
+            .chain(&item.effects.conditions)
+        {
+            changes.extend(self.add_condition(rulebook, condition));
+        }
+        changes.extend(self.consume_item(id, 1));
+        Some(changes)
+    }
+
     pub fn add_perk(&mut self, rulebook: &Rulebook, id: &str) -> Vec<StateChange> {
         let mut changes = Vec::new();
         if self.perks.insert(id.to_string()) {

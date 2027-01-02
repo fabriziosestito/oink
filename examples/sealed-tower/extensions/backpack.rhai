@@ -55,7 +55,7 @@ fn view(state, hero) {
         hint.dim = true;
         parts.push(hint);
     } else {
-        parts += details(state, held);
+        parts += details(state, hero, held);
     }
     let loose = [];
     for item in hero.items {
@@ -93,6 +93,7 @@ fn input(state, hero, action) {
             }
             state.held = "";
         }
+        "drink" => use_item(words[1]),
         "pack" => {
             state.places.remove(held.id);
             state = pack(state, hero, held);
@@ -158,22 +159,38 @@ fn packed(state, hero, held) {
 }
 
 fn item_piece(state, item, x, y, width, height) {
-    let label = if item.count > 1 { item.name + " x" + item.count } else { item.name };
-    let piece = piece(x, y, width, height, label);
+    let piece = piece(x, y, width, height, full_name(item));
     if item.image != "" { piece.image = item.image; }
     piece.action = "take:" + item.id;
     piece.selected = item.id == state.held;
     piece
 }
 
-fn details(state, item) {
-    let parts = [heading(item.name), text(item.description)];
+fn full_name(item) {
+    if item.count > 1 { item.name + " x" + item.count } else { item.name }
+}
+
+fn details(state, hero, item) {
+    let parts = [heading(full_name(item)), text(item.description)];
     for id in item.modifiers.abilities.keys() {
         let value = item.modifiers.abilities[id];
         let sign = if value > 0 { "+" } else { "" };
         parts.push(text(sign + value + " " + id));
     }
+    for id in item.resources.keys() {
+        let value = item.resources[id];
+        let sign = if value > 0 { "+" } else { "" };
+        parts.push(text(sign + value + " " + id));
+    }
     if item.damage > 0 { parts.push(text("Damage " + item.damage)); }
+    if item.consumable {
+        if hero.busy {
+            parts.push(text("You have no time for it now."));
+        } else {
+            parts.push(button("Drink it", "drink:" + item.id));
+        }
+        return parts;
+    }
     if is_worn(state, item.id) {
         parts.push(button("Put it in the backpack", "pack:"));
     } else {

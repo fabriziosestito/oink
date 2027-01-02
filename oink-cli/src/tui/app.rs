@@ -782,11 +782,26 @@ impl App {
         } else {
             self.engine
                 .extension_input(ExtensionPage::Inventory, action)
-                .map(|()| self.read_extension())
+                .map(|()| {
+                    self.log_changes();
+                    self.read_extension();
+                })
         };
         if let Err(error) = sent {
             self.notice = Some(error.to_string());
         }
+    }
+
+    /// Log what a page changed, and show the new values in the bars.
+    fn log_changes(&mut self) {
+        for change in self.engine.take_changes() {
+            if let Some(notice) = reader::notice(&change, &self.engine.data.rulebook) {
+                self.log.push(notice.text);
+            }
+        }
+        self.top_status = status(&self.engine, &self.top_bar.stats);
+        self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
+        self.panel_stale = true;
     }
 
     /// Show the page that the story opened, below the prose of its scene.

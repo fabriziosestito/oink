@@ -332,40 +332,13 @@ pub(crate) fn bind_external_functions(
             let id = arg_string(args, 0);
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let item = state
-                .rulebook
-                .items
-                .get(&id)
-                .ok_or_else(|| external_error(format!("unknown item `{id}`")))?
-                .clone();
-            let consumable = item.consumable;
-            let effects = item.effects.clone();
-            // Both condition lists apply: the legacy `applies_conditions`
-            // and the `conditions` of the effects block.
-            let mut conditions = item.applies_conditions.clone();
-            conditions.extend(effects.conditions.iter().cloned());
-            let mut used = false;
-            if consumable && state.character.has_item(&id) {
-                for (resource, amount) in &effects.resources {
-                    let changes = if *amount >= 0 {
-                        state
-                            .character
-                            .restore_resource(&state.rulebook, resource, *amount)
-                    } else {
-                        state
-                            .character
-                            .spend_resource(&state.rulebook, resource, -*amount)
-                    };
-                    state.changes.extend(changes);
-                }
-                for condition in conditions {
-                    let changes = state.character.add_condition(&state.rulebook, &condition);
-                    state.changes.extend(changes);
-                }
-                let changes = state.character.consume_item(&id, 1);
-                state.changes.extend(changes);
-                used = true;
-            }
+            ensure(
+                state.rulebook.items.contains_key(&id),
+                format!("unknown item `{id}`"),
+            )?;
+            let changes = state.character.use_item(&state.rulebook, &id);
+            let used = changes.is_some();
+            state.changes.extend(changes.into_iter().flatten());
             bool_result(used)
         })?;
     }
@@ -788,10 +761,11 @@ pub(crate) fn bind_external_functions(
                     "a combat or an extension is already running",
                 ));
             }
-            state
+            let effects = state
                 .extensions
                 .start(&id, &argument, &state.character, &mut state.dice)
                 .map_err(external_error)?;
+            state.apply(effects);
             state.extension_outcome.clear();
             state.running = Some(Running {
                 id,

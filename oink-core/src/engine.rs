@@ -2,7 +2,7 @@
 
 use crate::combat::{self, CombatAction, CombatTrigger, Combatant, Fight};
 use crate::data::GameData;
-use crate::extension::{Component, ExtensionPage, Extensions, Running, SavedStates};
+use crate::extension::{Component, Effects, ExtensionPage, Extensions, Running, SavedStates};
 use crate::external::bind_external_functions;
 use crate::tags::{
     alt_from_tags, at_from_tags, dice_from_tags, image_from_tags, map_from_tags, mode_from_tags,
@@ -332,11 +332,18 @@ pub(crate) struct RuleState {
     /// them into the new fight.
     pub(crate) pending_triggers: Vec<CombatTrigger>,
     pub(crate) map_marks: MapMarks,
-    pub(crate) extensions: Extensions,
+    pub(crate) extensions: Rc<Extensions>,
     /// The extension that the story opened and waits for.
     pub(crate) running: Option<Running>,
     /// How the last one ended, for `extension_outcome`.
     pub(crate) extension_outcome: String,
+}
+
+impl RuleState {
+    pub(crate) fn apply(&mut self, effects: Effects) {
+        self.character = effects.character;
+        self.changes.extend(effects.changes);
+    }
 }
 
 pub(crate) type Shared = Rc<RefCell<RuleState>>;
@@ -722,10 +729,11 @@ impl Engine {
                 .running
                 .as_ref()
                 .ok_or_else(|| EngineError::Story("no extension is running".to_string()))?;
-            let outcome =
+            let (outcome, effects) =
                 state
                     .extensions
                     .play(&running.id, &state.character, action, &mut state.dice)?;
+            state.apply(effects);
             if let Some(outcome) = &outcome {
                 state.extension_outcome.clone_from(outcome);
                 state.running = None;
@@ -805,21 +813,43 @@ impl Engine {
     /// the player draws it.
     pub fn extension_page(&self, page: ExtensionPage) -> Result<Option<Component>, EngineError> {
         let state = self.state.borrow();
-        state.extensions.page(page, &state.character)
+        state
+            .extensions
+            .page(page, &state.character, self.is_busy(&state))
+    }
+
+    /// Whether the rules wait for a fight or an extension, or the story is
+    /// over. A page cannot change the character then.
+    fn is_busy(&self, state: &RuleState) -> bool {
+        state.combat.is_some()
+            || state.fight_over
+            || state.running.is_some()
+            || matches!(self.last_event, Some(Event::TheEnd { .. }))
     }
 
     /// Send one action of an extension page to its script. The page must
-    /// offer the action. Read the page again afterwards.
+    /// offer the action. Read the page and the changes again afterwards.
     pub fn extension_input(
         &mut self,
         page: ExtensionPage,
         action: &str,
     ) -> Result<(), EngineError> {
-        let mut guard = self.state.borrow_mut();
-        let state = &mut *guard;
-        state
-            .extensions
-            .input(page, &state.character, action, &mut state.dice)
+        let changed = {
+            let busy = self.is_busy(&self.state.borrow());
+            let mut guard = self.state.borrow_mut();
+            let state = &mut *guard;
+            let effects =
+                state
+                    .extensions
+                    .input(page, &state.character, busy, action, &mut state.dice)?;
+            let changed = !effects.changes.is_empty();
+            state.apply(effects);
+            changed
+        };
+        if changed {
+            self.update_extensions()?;
+        }
+        Ok(())
     }
 
     /// Cast one spell as the combat action. The call pays the cost,

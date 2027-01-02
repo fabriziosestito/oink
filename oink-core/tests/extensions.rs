@@ -23,6 +23,12 @@ abilities:
 items:
   sword: { name: Sword, modifiers: { abilities: { might: 3 } }, effects: { damage: 2 }, data: { slot: hand } }
   rope: { name: Rope, modifiers: { abilities: { might: 1 } } }
+  tonic: { name: Tonic, consumable: true, effects: { resources: { health: 4 } } }
+resources:
+  health: { name: Health, max: 10, start: 10 }
+enemies:
+  wolf: { name: Wolf, hp: 5, attack: { ability: might, level: 2 }, defense: 8, damage: 3 }
+combat: { hp_resource: health, attack_ability: might, player_defense: 9 }
 starting_character:
   inventory: [sword, rope]
 "#;
@@ -333,4 +339,157 @@ fn a_wrong_story_extension_reports_its_problem() {
     let story = GAME_STORY.replace("\"cards\"", "\"dominoes\"");
     let error = game_from(&story, GAME, "").start().unwrap_err().to_string();
     assert!(error.contains("unknown extension `dominoes`"), "{error}");
+}
+
+const HERO_GAME: &str = r#"
+fn start(state, hero, argument) { #{ said: "" } }
+fn view(state, hero) {
+    let parts = [text(state.said), text("Health " + hero.resources.health.value)];
+    for action in ["hit", "pay", "heal", "find", "drop", "drink", "check", "wolf", "fail", "end"] {
+        parts.push(button(action, action));
+    }
+    column(parts)
+}
+fn input(state, hero, action) {
+    state.said = "" + switch action {
+        "hit" => damage_resource("health", 7),
+        "pay" => spend_resource("health", 5),
+        "heal" => restore_resource("health", 2),
+        "find" => add_item("tonic"),
+        "drop" => remove_item("rope"),
+        "drink" => use_item("tonic"),
+        "check" => { let c = roll_check("might", 9, "", 1); c.breakdown + " " + c.success + " " + c.dice.len() },
+        "wolf" => enemy("wolf").name + enemy("wolf").attack.level,
+        "fail" => { damage_resource("health", 1); add_item("moon") },
+        "end" => { state.outcome = "over"; "" },
+    };
+    state
+}
+"#;
+
+#[test]
+fn a_script_changes_the_character_under_the_rules() {
+    let mut engine = game(HERO_GAME);
+    engine.start().unwrap();
+    let mut said = |action: &str| page_lines(&engine.play_extension(action).unwrap());
+    assert_eq!(said("hit"), ["3", "Health 3"]);
+    assert_eq!(said("pay"), ["false", "Health 3"]);
+    assert_eq!(said("hit"), ["0", "Health 0"]);
+    assert_eq!(said("heal"), ["2", "Health 2"]);
+    assert_eq!(said("drink"), ["false", "Health 2"]);
+    said("find");
+    assert_eq!(said("drink"), ["true", "Health 6"]);
+    assert_eq!(said("wolf")[0], "Wolf2");
+    said("drop");
+    assert!(!engine.character().has_item("rope"));
+    assert!(!engine.character().has_item("tonic"));
+    let changes: Vec<String> = engine
+        .take_changes()
+        .iter()
+        .map(|c| c.to_string())
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            "resource health: 10 -> 3",
+            "resource health: 3 -> 0",
+            "resource health: 0 -> 2",
+            "item added: tonic",
+            "resource health: 2 -> 6",
+            "item removed: tonic",
+            "item removed: rope",
+        ]
+    );
+}
+
+#[test]
+fn a_failed_action_changes_nothing() {
+    let mut engine = game(HERO_GAME);
+    engine.start().unwrap();
+    let error = engine.play_extension("fail").unwrap_err().to_string();
+    assert!(error.contains("unknown item `moon`"), "{error}");
+    assert_eq!(engine.character().resource("health"), Some(10));
+    assert!(engine.take_changes().is_empty());
+    engine.play_extension("hit").unwrap();
+}
+
+#[test]
+fn a_check_of_a_script_uses_the_rules_of_the_scripts() {
+    let hooks = "fn item_active(s, h, id) { id != \"rope\" }
+        fn check_modifiers(s, h, c) { [#{ source: \"song\", value: 2 }] }";
+    let mut engine = game(&format!("{HERO_GAME}{hooks}"));
+    engine.start().unwrap();
+    let lines = page_lines(&engine.play_extension("check").unwrap());
+    assert!(lines[0].contains("item sword (might) +3"), "{lines:?}");
+    assert!(lines[0].contains("song +2"), "{lines:?}");
+    assert!(!lines[0].contains("rope"), "{lines:?}");
+    assert!(lines[0].ends_with(" 2"), "{lines:?}");
+}
+
+#[test]
+fn a_hook_cannot_roll_or_change_the_character() {
+    for (call, name) in [
+        ("roll(6)", "roll"),
+        ("damage_resource(\"health\", 1)", "damage_resource"),
+    ] {
+        let hook = format!("fn check_modifiers(s, h, c) {{ {call}; [] }}");
+        let mut engine = game(&format!("{HERO_GAME}{hook}"));
+        engine.start().unwrap();
+        let error = engine.play_extension("check").unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("{name}() works only in")),
+            "{error}"
+        );
+        engine.play_extension("hit").unwrap();
+    }
+}
+
+const PAGE: &str = r#"
+fn view(state, hero) { column([text("Busy " + hero.busy), button("Hit", "hit")]) }
+fn input(state, hero, action) { damage_resource("health", 1); state }
+"#;
+
+#[test]
+fn a_page_changes_the_character_only_while_the_story_waits_for_a_choice() {
+    let story = r#"
+EXTERNAL start_combat(enemy)
+-> room
+=== room ===
+Room.
++ [Fight]
+    -> den
++ [Leave]
+    -> END
+=== den ===
+Den.
+~ start_combat("wolf")
++ [On]
+    -> END
+"#;
+    let open = || {
+        let config = "title: T\nextensions: [{ id: gear, script: gear.rhai, replaces: inventory }]";
+        let data = GameData::from_yaml(config, RULEBOOK)
+            .unwrap()
+            .with_scripts(BTreeMap::from([("gear.rhai".into(), PAGE.into())]));
+        let mut engine = Engine::new(story, data).unwrap();
+        engine.start().unwrap();
+        engine
+    };
+    for next in [0, 1] {
+        let mut engine = open();
+        assert_eq!(first_line(&engine), "Busy false");
+        engine
+            .extension_input(ExtensionPage::Inventory, "hit")
+            .unwrap();
+        assert_eq!(engine.character().resource("health"), Some(9));
+
+        engine.choose(next).unwrap();
+        assert_eq!(first_line(&engine), "Busy true");
+        let error = engine
+            .extension_input(ExtensionPage::Inventory, "hit")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("hero.busy"), "{error}");
+        assert_eq!(engine.character().resource("health"), Some(9));
+    }
 }

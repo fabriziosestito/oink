@@ -131,10 +131,14 @@ impl ExtensionView {
                 }
                 let ahead = x * across + y * down;
                 let aside = (x * down).abs() + (y * across).abs();
-                (ahead > 0).then_some((ahead + 2 * aside, action, area))
+                // Buttons of different widths in one column have their middles
+                // apart, so that counts only between equally near ones.
+                let in_line = same_columns && down != 0 || same_rows && across != 0;
+                let distance = ahead + if in_line { 0 } else { 2 * aside };
+                (ahead > 0).then_some((distance, aside, action, area))
             })
-            .min_by_key(|(distance, ..)| *distance);
-        if let Some((_, action, area)) = nearest {
+            .min_by_key(|(distance, aside, ..)| (*distance, *aside));
+        if let Some((_, _, action, area)) = nearest {
             self.focus = Some(action.clone());
             self.focus_area = *area;
             self.follow_focus = true;
@@ -159,7 +163,7 @@ impl ExtensionView {
         };
         canvas.draw(&self.page, Rect::new(0, 0, width, height), cell);
         let (x, y) = center(self.focus_area);
-        let focused = canvas
+        let nearest = canvas
             .targets
             .iter()
             .min_by_key(|(action, area)| {
@@ -170,6 +174,11 @@ impl ExtensionView {
                 )
             })
             .cloned();
+        // A new page starts at its first action.
+        let focused = match self.focus {
+            Some(_) => nearest,
+            None => canvas.targets.first().cloned(),
+        };
         let moved = focused.as_ref().map(|(action, _)| action) != self.focus.as_ref();
         (self.focus, self.focus_area) = match focused {
             Some((action, area)) => (Some(action), area),
@@ -563,6 +572,28 @@ mod tests {
         );
         view.draw(&mut buffer, window, &Theme::monochrome(), false);
         assert!(view.pictures().is_empty(), "text mode keeps the names");
+    }
+
+    #[test]
+    fn down_visits_each_button_of_a_column() {
+        let labels = [
+            "A very long first button",
+            "Ward",
+            "Gather",
+            "Drink a potion",
+            "Leave",
+        ];
+        let buttons: Vec<_> = labels
+            .iter()
+            .map(|label| serde_json::json!({ "type": "button", "label": label, "action": label }))
+            .collect();
+        let page = serde_json::json!({ "type": "column", "children": buttons });
+        let mut view = ExtensionView::new(serde_json::from_value(page).unwrap());
+        draw(&mut view, 40, 10);
+        for label in labels {
+            assert_eq!(view.focus(), Some(label));
+            view.update(&Action::Down);
+        }
     }
 
     #[test]

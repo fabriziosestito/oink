@@ -452,28 +452,8 @@ fn use_item(
             "item `{id}` is not in the inventory"
         )));
     }
-    for (resource, amount) in &item.effects.resources {
-        let changes = if *amount >= 0 {
-            state
-                .character
-                .restore_resource(rulebook, resource, *amount)
-        } else {
-            state.character.spend_resource(rulebook, resource, -*amount)
-        };
-        state.changes.extend(changes);
-    }
-    // Both condition lists apply: the legacy `applies_conditions` and
-    // the `conditions` of the effects block.
-    for condition in item
-        .applies_conditions
-        .iter()
-        .chain(item.effects.conditions.iter())
-    {
-        let changes = state.character.add_condition(rulebook, condition);
-        state.changes.extend(changes);
-    }
-    let changes = state.character.consume_item(id, 1);
-    state.changes.extend(changes);
+    let changes = state.character.use_item(rulebook, id);
+    state.changes.extend(changes.into_iter().flatten());
     log(state, format!("You use the {}.", item.name));
     Ok(())
 }

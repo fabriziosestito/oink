@@ -14,7 +14,9 @@ The door of the sealed tower gives way. Your rod and your bow are in your backpa
     ~ add_item("hood")
     ~ add_item("robe")
     ~ add_item("ring")
-    You find a hood, a robe, and a ring. Gear counts only while you wear it.
+    ~ add_item("potion")
+    ~ add_item("potion")
+    You find a hood, a robe, a ring, and two small bottles. Gear counts only while you wear it.
     -> hall
 * [Walk on]
     You leave the wardrobe alone.
@@ -38,6 +40,8 @@ The door of the sealed tower gives way. Your rod and your bow are in your backpa
     -> fight
 * [Pick the lock of the side door]
     -> side_door
+* [Step in front of the tall mirror]
+    -> mirror
 
 === side_door ===
 The side door has an old lock with four pins.
@@ -54,6 +58,21 @@ The side door has an old lock with four pins.
         You leave the lock alone.
     }
     -> hall
+
+=== mirror ===
+Your reflection smiles. You do not. It raises its rod.
+~ start_extension("duel", "reflection")
++ [Duel]
+    { extension_outcome() == "won":
+        The glass cracks from side to side. Now it shows only you.
+        -> hall
+    }
+    { extension_outcome() == "left":
+        You step aside, and the mirror is empty.
+        -> hall
+    }
+    The reflection steps out of the frame and leaves you behind the glass.
+    -> END
 
 === fight ===
 # mode: combat

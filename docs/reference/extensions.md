@@ -6,16 +6,16 @@ sidebar_position: 7
 # Extensions
 
 An extension is a script that travels inside the game. It can draw the
-inventory page, change what counts in a check, and run a minigame that the story
-opens. Extensions are written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
+inventory page, change what counts in a check, and run a minigame or a fight
+that the story opens. Extensions are written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
 player. A script cannot read files, use the network, or start programs.
 
 The terminal player and the desktop player run extensions. The Kobo player and
 the 3DS player refuse a game that has one, and say why.
 
 [`examples/sealed-tower`](https://github.com/fabriziosestito/oink/tree/main/examples/sealed-tower)
-is a complete example: a backpack with slots, where only worn gear counts, and a
-lock that the reader picks.
+is a complete example: a backpack with slots, where only worn gear counts, a
+lock that the reader picks, and a duel with its own rules.
 
 ## Declaration
 
@@ -48,7 +48,7 @@ and `input`.
 | --- | --- | --- |
 | `init(hero)` | The first state | A new game |
 | `start(state, hero, argument)` | The new state | When the story opens the extension |
-| `update(state, hero)` | The new state | After each step of the story and of a fight |
+| `update(state, hero)` | The new state | After each step of the story and of a fight, and after a page changes the character |
 | `view(state, hero)` | The page | When the player draws the page |
 | `input(state, hero, action)` | The new state | When the reader selects something on the page |
 | `item_active(state, hero, id)` | `true` or `false` | In each check and each hit, for each carried item |
@@ -63,15 +63,49 @@ the inventory. Each entry of `check_modifiers` shows its `source` in the
 breakdown of the check. `check` has the fields `ability` and `tags`. The checks
 of an enemy do not call the script.
 
-`hero` is a copy of the character, so a change to it has no effect:
+`hero` is a copy of the character, so a change to it has no effect. To change
+the character, call a [function of the rules](#dice-rules-and-changes):
 
 | Field | Content |
 | --- | --- |
-| `items` | A list of maps with `id`, `count`, `name`, `description`, `image`, `weight`, `tags`, `consumable`, `damage`, `modifiers`, and `data` |
+| `items` | A list of maps with `id`, `count`, `name`, `description`, `image`, `weight`, `tags`, `consumable`, `damage`, `resources`, `modifiers`, and `data` |
 | `characteristics`, `abilities` | Maps from an ID to its value or level |
 | `resources` | A map from an ID to `#{ value, max }` |
 | `perks`, `conditions` | Lists of IDs |
 | `level` | The level |
+| `busy` | `true` on a replaced page while a fight or an extension runs, and after the end of the story |
+
+## Dice, rules, and changes
+
+These functions work only in `start` and `input`, except `enemy`, which works
+everywhere. They use the same dice as the story, so a seed and a save repeat the
+same rolls.
+
+| Function | Returns | Behavior |
+| --- | --- | --- |
+| `roll(sides)` | The number | Rolls one die of any size |
+| `roll_check(ability, difficulty, tags, modifier)` | A map | Makes a check of the hero, with the same arguments as [`roll_check` in Ink](ink-api.md#checks) |
+| `spend_resource(id, amount)` | `true` or `false` | Pays the full amount, or changes nothing and returns `false` |
+| `damage_resource(id, amount)` | The new value | Takes the amount, and stops at the minimum |
+| `restore_resource(id, amount)` | The new value | Adds the amount, and stops at the maximum |
+| `add_item(id)` | Nothing | Adds one item |
+| `remove_item(id)` | Nothing | Removes all items with this ID |
+| `use_item(id)` | `true` or `false` | Uses one consumable: applies its effects and removes it. Returns `false` when the hero has none |
+| `enemy(id)` | A map | Reads an enemy of the rulebook: `name`, `description`, `image`, `hp`, `defense`, `damage`, and `attack` with `ability` and `level` |
+
+The map of `roll_check` has `success`, `outcome`, `score`, `target`, `margin`,
+`degrees`, `dice`, and `breakdown`. The check includes the gear and the
+`check_modifiers` of every extension, which see their states from before the
+call. The player does not show this check, so put its result on the page.
+
+A change counts at once, but the `hero` argument keeps its old values until the
+next call. The player logs each change like one from the story. When `start` or
+`input` fails, all its changes are undone.
+
+A replaced page can change the character only while the story waits for a
+choice. When `hero.busy` is `true`, each function that changes the character fails, so
+leave out the button. The choices on the page of the story stay as they are until the
+next step.
 
 ## Minigames
 
@@ -131,11 +165,22 @@ fn input(state, hero, action) {
 }
 ```
 
-`roll(sides)` rolls one die of any size with the dice of the game, so a seed and
-a save repeat the same rolls. It works only in `start` and `input`.
+For a custom fight, keep the life of the enemy in the state, and use
+`damage_resource` for the hero:
 
-An extension cannot change the character. Let the story do it from the outcome,
-for example with `add_item` or `spend_resource`.
+```js
+fn input(state, hero, action) {
+    let foe = enemy("wolf");
+    let check = roll_check("might", foe.defense, "", 0);
+    if check.success { state.life -= 3; }
+    if state.life <= 0 {
+        state.outcome = "won";
+    } else if damage_resource("health", foe.damage) == 0 {
+        state.outcome = "lost";
+    }
+    state
+}
+```
 
 ## Components
 

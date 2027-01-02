@@ -8,10 +8,13 @@ mod script;
 
 #[cfg(not(feature = "extensions"))]
 use crate::{data::GameData, engine::EngineError};
+use oink_rulebook::{Character, StateChange};
 #[cfg(not(feature = "extensions"))]
-use oink_rulebook::{Character, CheckHooks, Dice};
+use oink_rulebook::{CheckHooks, Dice};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(not(feature = "extensions"))]
+use std::rc::Rc;
 
 const MAX_DEPTH: usize = 8;
 const MAX_COMPONENTS: usize = 600;
@@ -300,6 +303,12 @@ pub(crate) struct Running {
     pub(crate) text: Vec<String>,
 }
 
+/// The character after a script ran, and what changed.
+pub(crate) struct Effects {
+    pub(crate) character: Character,
+    pub(crate) changes: Vec<StateChange>,
+}
+
 pub(crate) type SavedStates = BTreeMap<String, serde_json::Value>;
 
 /// The running extensions of one engine.
@@ -312,9 +321,9 @@ pub(crate) struct Extensions;
 
 #[cfg(not(feature = "extensions"))]
 impl Extensions {
-    pub(crate) fn load(data: &GameData, _character: &Character) -> Result<Self, EngineError> {
+    pub(crate) fn load(data: &GameData, _character: &Character) -> Result<Rc<Self>, EngineError> {
         match data.config.extensions.first() {
-            None => Ok(Self),
+            None => Ok(Rc::new(Self)),
             Some(extension) => Err(EngineError::Story(format!(
                 "this player cannot run the extension `{}` that the game needs",
                 extension.id
@@ -334,6 +343,7 @@ impl Extensions {
         &self,
         _page: ExtensionPage,
         _character: &Character,
+        _busy: bool,
     ) -> Result<Option<Component>, EngineError> {
         Ok(None)
     }
@@ -342,9 +352,10 @@ impl Extensions {
         &self,
         _page: ExtensionPage,
         _character: &Character,
+        _busy: bool,
         _action: &str,
         _dice: &mut Box<dyn Dice>,
-    ) -> Result<(), EngineError> {
+    ) -> Result<Effects, EngineError> {
         Err(EngineError::Story("no extension draws this page".into()))
     }
 
@@ -354,7 +365,7 @@ impl Extensions {
         _argument: &str,
         _character: &Character,
         _dice: &mut Box<dyn Dice>,
-    ) -> Result<(), EngineError> {
+    ) -> Result<Effects, EngineError> {
         Err(EngineError::Story(format!("unknown extension `{id}`")))
     }
 
@@ -372,7 +383,7 @@ impl Extensions {
         _character: &Character,
         _action: &str,
         _dice: &mut Box<dyn Dice>,
-    ) -> Result<Option<String>, EngineError> {
+    ) -> Result<(Option<String>, Effects), EngineError> {
         Err(EngineError::Story(format!("unknown extension `{id}`")))
     }
 

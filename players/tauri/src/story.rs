@@ -243,7 +243,9 @@ impl Story {
     pub fn extension_input(&mut self, action: &str) -> Result<(), String> {
         self.engine
             .extension_input(ExtensionPage::Inventory, action)
-            .map_err(refused)
+            .map_err(refused)?;
+        self.note_changes();
+        Ok(())
     }
 
     pub fn play_extension(&mut self, action: &str) -> Result<(), String> {
@@ -308,7 +310,6 @@ impl Story {
             _ => Vec::new(),
         };
         let checks = self.engine.take_checks();
-        let changes = self.engine.take_changes();
         self.scene = Scene::from_event(event, checks);
         if let Some(map) = &self.scene.map {
             self.active_map = Some(map.clone());
@@ -323,17 +324,22 @@ impl Story {
                 text: reader::passive_result(check, &self.rulebook),
             })
             .collect();
-        for change in &changes {
-            if let Some(notice) = reader::notice(change, &self.rulebook) {
+        self.note_changes();
+        if self.scene.ending {
+            self.log.push(oink_bundle::THE_END);
+        }
+    }
+
+    /// Show what changed since the last step below the scene, and log it.
+    fn note_changes(&mut self) {
+        for change in self.engine.take_changes() {
+            if let Some(notice) = reader::notice(&change, &self.rulebook) {
                 self.log.push(notice.text.clone());
                 self.notes.push(Note {
                     mark: mark_of(notice.subject, notice.kind),
                     text: notice.text,
                 });
             }
-        }
-        if self.scene.ending {
-            self.log.push(oink_bundle::THE_END);
         }
     }
 

@@ -41,11 +41,13 @@ export function extensionPage(page, { pictures, send }) {
 }
 
 const NARROWEST_CELL = 25;
+const BAR_COLUMNS = 6;
 
 const room = (columns) => (columns ? `flex:${columns} 1 ${columns * NARROWEST_CELL}px` : '');
 
 function breadth(part) {
   if (part.type === 'board') return part.columns;
+  if (part.type === 'bar') return BAR_COLUMNS;
   return Math.max(0, ...(part.children ?? []).map(breadth));
 }
 

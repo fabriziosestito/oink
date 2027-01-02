@@ -1,6 +1,6 @@
 # The Sealed Tower: a small game that shows extensions. One script draws the
 # inventory as a backpack with slots, and only worn gear counts in checks. The
-# other one is a lock that the story opens as a minigame.
+# story opens the other two: a lock to pick, and a duel with its own rules.
 title: "The Sealed Tower"
 
 extensions:
@@ -21,6 +21,8 @@ extensions:
       - art/pin-3.png
       - art/spring-1.png
       - art/spring-2.png
+  - id: duel
+    script: extensions/duel.rhai
 
 ui:
   top_bar:

@@ -1,14 +1,17 @@
 //! The Rhai scripts behind the extensions.
 
-use super::{Component, ExtensionConfig, ExtensionPage, SavedStates};
+use super::{Component, Effects, ExtensionConfig, ExtensionPage, SavedStates};
 use crate::data::GameData;
 use crate::engine::EngineError;
-use oink_rulebook::{BreakdownEntry, Character, CheckHooks, Dice, Rulebook, SeededDice};
+use oink_rulebook::{
+    BreakdownEntry, Character, CheckHooks, CheckRequest, Checks, Dice, Rulebook, SeededDice,
+    StateChange,
+};
 use rhai::{Array, CallFnOptions, Dynamic, EvalAltResult, FuncArgs, Map, Scope, AST};
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// Counted in script steps and not in time, so a script that is too slow
 /// fails at the same point on every device.
@@ -33,12 +36,29 @@ const FUNCTIONS: [(&str, usize); 7] = [
     ("check_modifiers", 3),
 ];
 
-/// Holds the dice of the game while a function that may roll them runs.
-type DiceCup = Rc<RefCell<Option<Box<dyn Dice>>>>;
+type Answer<T> = Result<T, Box<EvalAltResult>>;
+
+/// What the functions of a script can reach beside their arguments.
+struct Table {
+    rulebook: Rc<Rulebook>,
+    /// Set while `start` or `input` runs.
+    turn: RefCell<Option<Turn>>,
+    /// The scripts, whose own rules count in a check that a script makes.
+    extensions: OnceCell<Weak<Extensions>>,
+}
+
+/// One call that may roll the dice and change the character.
+struct Turn {
+    dice: Box<dyn Dice>,
+    character: Character,
+    changes: Vec<StateChange>,
+    /// A page is open while the rules wait for something else.
+    busy: bool,
+}
 
 pub(crate) struct Extensions {
     runtime: rhai::Engine,
-    cup: DiceCup,
+    table: Rc<Table>,
     rulebook: Rc<Rulebook>,
     scripts: Vec<Script>,
 }
@@ -51,9 +71,13 @@ struct Script {
 }
 
 impl Extensions {
-    pub(crate) fn load(data: &GameData, character: &Character) -> Result<Self, EngineError> {
-        let cup = DiceCup::default();
-        let runtime = runtime(&cup);
+    pub(crate) fn load(data: &GameData, character: &Character) -> Result<Rc<Self>, EngineError> {
+        let table = Rc::new(Table {
+            rulebook: Rc::clone(&data.rulebook),
+            turn: RefCell::default(),
+            extensions: OnceCell::new(),
+        });
+        let runtime = runtime(&table);
         let mut scripts: Vec<Script> = Vec::new();
         for config in &data.config.extensions {
             let fail = |problem: String| failure(&config.id, problem);
@@ -85,12 +109,13 @@ impl Extensions {
                 state: RefCell::new(Dynamic::UNIT),
             });
         }
-        let extensions = Self {
+        let extensions = Rc::new(Self {
             runtime,
-            cup,
+            table,
             rulebook: Rc::clone(&data.rulebook),
             scripts,
-        };
+        });
+        let _ = extensions.table.extensions.set(Rc::downgrade(&extensions));
         extensions.restore(&SavedStates::new(), character)?;
         Ok(extensions)
     }
@@ -124,26 +149,29 @@ impl Extensions {
         &self,
         page: ExtensionPage,
         character: &Character,
+        busy: bool,
     ) -> Result<Option<Component>, EngineError> {
         let Some(script) = self.replacing(page) else {
             return Ok(None);
         };
-        self.view(script, self.hero(character)).map(Some)
+        self.view(script, self.page_hero(character, busy)).map(Some)
     }
 
     pub(crate) fn input(
         &self,
         page: ExtensionPage,
         character: &Character,
+        busy: bool,
         action: &str,
         dice: &mut Box<dyn Dice>,
-    ) -> Result<(), EngineError> {
+    ) -> Result<Effects, EngineError> {
         let script = self
             .replacing(page)
             .ok_or_else(|| EngineError::Story("no extension draws this page".into()))?;
-        let state = self.answer(script, self.hero(character), action, dice)?;
+        let hero = self.page_hero(character, busy);
+        let (state, effects) = self.answer(script, hero, character, busy, action, dice)?;
         *script.state.borrow_mut() = state;
-        Ok(())
+        Ok(effects)
     }
 
     /// Open the extension that the story names.
@@ -153,20 +181,21 @@ impl Extensions {
         argument: &str,
         character: &Character,
         dice: &mut Box<dyn Dice>,
-    ) -> Result<(), EngineError> {
+    ) -> Result<Effects, EngineError> {
         let script = self.playable(id)?;
         let mut before = script.state();
         if let Some(mut fields) = before.write_lock::<Map>() {
             fields.remove(OUTCOME);
         }
         let arguments = (before, self.hero(character), argument.to_string());
-        let state = self.call_with_dice(script, "start", arguments, dice)?;
+        let (state, effects) =
+            self.take_turn(script, "start", arguments, character, false, dice)?;
         script.check_state(&state)?;
         if script.outcome(&state)?.is_some() {
             return Err(script.failure("start() set an outcome before the reader could play"));
         }
         *script.state.borrow_mut() = state;
-        Ok(())
+        Ok(effects)
     }
 
     /// The page of the extension that the story opened.
@@ -191,18 +220,19 @@ impl Extensions {
         character: &Character,
         action: &str,
         dice: &mut Box<dyn Dice>,
-    ) -> Result<Option<String>, EngineError> {
+    ) -> Result<(Option<String>, Effects), EngineError> {
         let script = self.playable(id)?;
-        let state = self.answer(script, self.hero(character), action, dice)?;
+        let hero = self.hero(character);
+        let (state, effects) = self.answer(script, hero, character, false, action, dice)?;
         let outcome = script.outcome(&state)?;
         let before = script.state.replace(state);
         if outcome.is_none() {
-            if let Err(error) = self.playing(id, character) {
+            if let Err(error) = self.playing(id, &effects.character) {
                 *script.state.borrow_mut() = before;
                 return Err(error);
             }
         }
-        Ok(outcome)
+        Ok((outcome, effects))
     }
 
     fn playable(&self, id: &str) -> Result<&Script, EngineError> {
@@ -229,9 +259,11 @@ impl Extensions {
         &self,
         script: &Script,
         hero: Dynamic,
+        character: &Character,
+        busy: bool,
         action: &str,
         dice: &mut Box<dyn Dice>,
-    ) -> Result<Dynamic, EngineError> {
+    ) -> Result<(Dynamic, Effects), EngineError> {
         if !self.view(script, hero.clone())?.actions().contains(&action) {
             return Err(script.failure(format!("the page does not offer the action `{action}`")));
         }
@@ -239,25 +271,38 @@ impl Extensions {
             return Err(script.failure("the script has actions but no input()"));
         }
         let arguments = (script.state(), hero, action.to_string());
-        let state = self.call_with_dice(script, "input", arguments, dice)?;
+        let (state, effects) = self.take_turn(script, "input", arguments, character, busy, dice)?;
         script.check_state(&state)?;
-        Ok(state)
+        Ok((state, effects))
     }
 
-    fn call_with_dice(
+    /// Call a function that may roll the dice and change the character. The
+    /// changes reach the game only through the returned effects.
+    fn take_turn(
         &self,
         script: &Script,
         function: &str,
         arguments: impl FuncArgs,
+        character: &Character,
+        busy: bool,
         dice: &mut Box<dyn Dice>,
-    ) -> Result<Dynamic, EngineError> {
+    ) -> Result<(Dynamic, Effects), EngineError> {
         let lent = std::mem::replace(dice, Box::new(SeededDice::new(0)));
-        *self.cup.borrow_mut() = Some(lent);
+        *self.table.turn.borrow_mut() = Some(Turn {
+            dice: lent,
+            character: character.clone(),
+            changes: Vec::new(),
+            busy,
+        });
         let answer = self.call(script, function, arguments);
-        if let Some(returned) = self.cup.borrow_mut().take() {
-            *dice = returned;
-        }
-        answer
+        let turn = self.table.turn.borrow_mut().take();
+        let turn = turn.expect("each script function gives the turn back");
+        *dice = turn.dice;
+        let effects = Effects {
+            character: turn.character,
+            changes: turn.changes,
+        };
+        answer.map(|state| (state, effects))
     }
 
     pub(crate) fn save(&self) -> SavedStates {
@@ -322,6 +367,15 @@ impl Extensions {
             .map_err(|error| script.failure(format!("{function}() failed: {error}")))
     }
 
+    /// The character for a page, with the sign that it cannot change now.
+    fn page_hero(&self, character: &Character, busy: bool) -> Dynamic {
+        let mut hero = self.hero(character);
+        if let Some(mut fields) = hero.write_lock::<Map>() {
+            fields.insert("busy".into(), busy.into());
+        }
+        hero
+    }
+
     /// The read-only view of the character that every function receives.
     fn hero(&self, character: &Character) -> Dynamic {
         let rulebook = &self.rulebook;
@@ -338,6 +392,7 @@ impl Extensions {
                     "tags": item.tags,
                     "consumable": item.consumable,
                     "damage": item.effects.damage,
+                    "resources": item.effects.resources,
                     "modifiers": {
                         "characteristics": item.modifiers.characteristics,
                         "abilities": item.modifiers.abilities,
@@ -374,6 +429,7 @@ impl Extensions {
             "perks": character.perk_ids().collect::<Vec<_>>(),
             "conditions": character.condition_ids().collect::<Vec<_>>(),
             "level": character.level(),
+            "busy": false,
         }))
     }
 }
@@ -481,22 +537,194 @@ fn failure(id: &str, problem: impl std::fmt::Display) -> EngineError {
     EngineError::Story(format!("extension `{id}`: {problem}"))
 }
 
-fn runtime(cup: &DiceCup) -> rhai::Engine {
-    let mut runtime = rhai::Engine::new();
-    let cup = Rc::clone(cup);
-    runtime.register_fn(
-        "roll",
-        move |sides: i32| -> Result<i32, Box<EvalAltResult>> {
-            let sides = u16::try_from(sides)
-                .ok()
-                .filter(|sides| *sides > 0)
-                .ok_or("roll() needs a number of sides from 1 to 65535")?;
-            match cup.borrow_mut().as_mut() {
-                Some(dice) => Ok(dice.roll(sides).into()),
-                None => Err("roll() works only in start() and input()".into()),
+impl Table {
+    fn turn<T>(&self, function: &str, act: impl FnOnce(&mut Turn) -> Answer<T>) -> Answer<T> {
+        match self.turn.borrow_mut().as_mut() {
+            Some(turn) => act(turn),
+            None => Err(outside(function)),
+        }
+    }
+
+    /// Change the character and remember what changed.
+    fn change<T>(
+        &self,
+        function: &str,
+        act: impl FnOnce(&Rulebook, &mut Character) -> Answer<(T, Vec<StateChange>)>,
+    ) -> Answer<T> {
+        self.turn(function, |turn| {
+            if turn.busy {
+                return Err(format!(
+                    "{function}() does not work on a page while hero.busy is true"
+                )
+                .into());
             }
+            let (answer, changes) = act(&self.rulebook, &mut turn.character)?;
+            turn.changes.extend(changes);
+            Ok(answer)
+        })
+    }
+
+    /// Change a resource and return its new value.
+    fn change_resource(
+        &self,
+        function: &str,
+        id: &str,
+        amount: i32,
+        act: impl FnOnce(&mut Character, &Rulebook, &str, i32) -> Vec<StateChange>,
+    ) -> Answer<i32> {
+        self.change(function, |rulebook, character| {
+            check_payment(rulebook, id, amount)?;
+            let changes = act(character, rulebook, id, amount);
+            Ok((character.resource(id).unwrap_or(0), changes))
+        })
+    }
+
+    fn roll_check(&self, ability: &str, difficulty: i32, tags: &str, modifier: i32) -> Answer<Map> {
+        // The scripts take part in the check, so the turn cannot stay
+        // borrowed. They run as in any other check, without a turn.
+        let mut turn = self
+            .turn
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| outside("roll_check"))?;
+        let extensions = self.extensions.get().and_then(Weak::upgrade);
+        let tags: Vec<&str> = tags
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        let request = CheckRequest::new(ability, difficulty)
+            .with_tags(&tags)
+            .with_modifier(modifier);
+        let result = Checks::new(&self.rulebook, &turn.character)
+            .with_hooks(
+                extensions
+                    .as_ref()
+                    .and_then(|extensions| extensions.hooks()),
+            )
+            .active(turn.dice.as_mut(), &request);
+        *self.turn.borrow_mut() = Some(turn);
+        let result = result.map_err(|error| error.to_string())?;
+        let dice: Array = result
+            .roll
+            .dice
+            .iter()
+            .map(|face| i32::from(*face).into())
+            .collect();
+        Ok(map([
+            ("success", result.outcome.is_success().into()),
+            ("outcome", result.outcome.as_str().into()),
+            ("score", result.score.into()),
+            ("target", result.target.into()),
+            ("margin", result.margin.into()),
+            ("degrees", result.degrees.into()),
+            ("dice", dice.into()),
+            ("breakdown", result.breakdown.to_string().into()),
+        ]))
+    }
+}
+
+fn outside(function: &str) -> Box<EvalAltResult> {
+    format!("{function}() works only in start() and input()").into()
+}
+
+fn check_item(rulebook: &Rulebook, id: &str) -> Answer<()> {
+    if rulebook.items.contains_key(id) {
+        Ok(())
+    } else {
+        Err(format!("unknown item `{id}`").into())
+    }
+}
+
+fn check_payment(rulebook: &Rulebook, id: &str, amount: i32) -> Answer<()> {
+    if !rulebook.resources.contains_key(id) {
+        return Err(format!("unknown resource `{id}`").into());
+    }
+    if amount < 0 {
+        return Err("resource amount must be nonnegative".into());
+    }
+    Ok(())
+}
+
+/// The functions that use the dice, the rules, and the character.
+fn register_rules(runtime: &mut rhai::Engine, table: &Rc<Table>) {
+    let at = Rc::clone(table);
+    runtime.register_fn("roll", move |sides: i32| -> Answer<i32> {
+        let sides = u16::try_from(sides)
+            .ok()
+            .filter(|sides| *sides > 0)
+            .ok_or("roll() needs a number of sides from 1 to 65535")?;
+        at.turn("roll", |turn| Ok(turn.dice.roll(sides).into()))
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn(
+        "roll_check",
+        move |ability: &str, difficulty: i32, tags: &str, modifier: i32| {
+            at.roll_check(ability, difficulty, tags, modifier)
         },
     );
+    let at = Rc::clone(table);
+    runtime.register_fn("spend_resource", move |id: &str, amount: i32| {
+        at.change("spend_resource", |rulebook, character| {
+            check_payment(rulebook, id, amount)?;
+            let paid = character.can_spend_resource(rulebook, id, amount);
+            Ok((paid, character.spend_resource(rulebook, id, amount)))
+        })
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("damage_resource", move |id: &str, amount: i32| {
+        at.change_resource("damage_resource", id, amount, Character::damage_resource)
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("restore_resource", move |id: &str, amount: i32| {
+        at.change_resource("restore_resource", id, amount, Character::restore_resource)
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("add_item", move |id: &str| {
+        at.change("add_item", |rulebook, character| {
+            check_item(rulebook, id)?;
+            if !character.meets_prerequisite(rulebook, id) {
+                return Err(format!("missing prerequisites for `{id}`").into());
+            }
+            Ok(((), character.add_item(rulebook, id)))
+        })
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("remove_item", move |id: &str| {
+        at.change("remove_item", |rulebook, character| {
+            check_item(rulebook, id)?;
+            Ok(((), character.remove_item(id)))
+        })
+    });
+    let at = Rc::clone(table);
+    runtime.register_fn("use_item", move |id: &str| {
+        at.change("use_item", |rulebook, character| {
+            check_item(rulebook, id)?;
+            let changes = character.use_item(rulebook, id);
+            Ok((changes.is_some(), changes.unwrap_or_default()))
+        })
+    });
+    let rulebook = Rc::clone(&table.rulebook);
+    runtime.register_fn("enemy", move |id: &str| -> Answer<Dynamic> {
+        let enemy = rulebook
+            .enemies
+            .get(id)
+            .ok_or_else(|| format!("unknown enemy `{id}`"))?;
+        Ok(to_dynamic(&json!({
+            "name": enemy.name,
+            "description": enemy.description.as_deref().unwrap_or_default(),
+            "image": enemy.image.as_deref().unwrap_or_default(),
+            "hp": enemy.hp,
+            "defense": enemy.defense,
+            "damage": enemy.damage,
+            "attack": { "ability": enemy.attack.ability, "level": enemy.attack.level },
+        })))
+    });
+}
+
+fn runtime(table: &Rc<Table>) -> rhai::Engine {
+    let mut runtime = rhai::Engine::new();
+    register_rules(&mut runtime, table);
     runtime.set_max_operations(MAX_OPERATIONS);
     runtime.set_max_call_levels(MAX_CALL_LEVELS);
     runtime.set_max_expr_depths(MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_DEPTH);

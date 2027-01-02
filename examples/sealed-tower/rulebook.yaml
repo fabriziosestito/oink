@@ -71,6 +71,13 @@ items:
     image: art/spellbook.png
     modifiers: { abilities: { sorcery: 1, sight: 1 } }
     data: { width: 2, height: 2, slot: off_hand }
+  potion:
+    name: Healing Potion
+    description: It tastes of iron and honey.
+    image: art/potion.png
+    consumable: true
+    effects: { resources: { health: 6 } }
+    data: { width: 1, height: 2 }
 
 combat:
   hp_resource: health
@@ -85,6 +92,13 @@ enemies:
     attack: { ability: sorcery, level: 1 }
     defense: 8
     damage: 2
+  # Only the duel script fights this one.
+  reflection:
+    name: Your Reflection
+    hp: 14
+    attack: { ability: sorcery, level: 3 }
+    defense: 9
+    damage: 3
 
 starting_character:
   characteristics: { mind: 5 }
