@@ -146,6 +146,10 @@ the files, and four of its rules shape the player:
   local build has no signature, so the install builds a whole Cobalt with oink
   inside.
 
+Cobalt takes taps on its own controls and not on a picture. The player therefore
+paints the board of an extension page as one picture with numbered pieces, puts a
+key for each number under it, and sends a new picture only when the board changes.
+
 The dice photos are compiled into the program, so the reader needs no loose
 picture files. A die without a photo uses a generated picture.
 

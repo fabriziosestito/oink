@@ -1326,3 +1326,200 @@ fn an_unknown_spot_is_named_by_its_id_and_has_no_marker() {
         "no ring at the unknown spot"
     );
 }
+
+/// The Sealed Tower, whose pages are all extensions.
+struct Tower {
+    runner: AppRunner<App>,
+    screen: Option<Screen>,
+    pictures: std::collections::BTreeMap<PictureHandle, (u32, u32, Vec<u8>)>,
+    uploads: usize,
+}
+
+impl Tower {
+    fn open() -> Self {
+        Self::with(|_| {})
+    }
+
+    fn with(change: impl FnOnce(&mut oink_bundle::Archive)) -> Self {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sealed-tower");
+        let mut archive =
+            oink_bundle::Archive::pack(std::path::Path::new(root)).expect("the game packs");
+        change(&mut archive);
+        let story = crate::story::Story::open(archive, "tower", Some(7)).expect("the game opens");
+        let mut tower = Self {
+            runner: AppRunner::new(App {
+                view: crate::View::Reading,
+                story: Some(story),
+                ..App::default()
+            }),
+            screen: None,
+            pictures: std::collections::BTreeMap::new(),
+            uploads: 0,
+        };
+        crate::story::load_mark_font();
+        let commands = tower.runner.start();
+        tower.absorb(commands, "the start");
+        tower
+    }
+
+    fn absorb(&mut self, commands: Vec<Command>, what: &str) {
+        self.uploads = 0;
+        for command in commands {
+            match command {
+                Command::SetScreen(screen) => self.screen = Some(screen),
+                Command::PutPicture {
+                    handle,
+                    width,
+                    height,
+                    pixels,
+                    ..
+                } => {
+                    self.uploads += 1;
+                    self.pictures.insert(handle, (width, height, pixels));
+                }
+                Command::DropPicture(handle) => {
+                    self.pictures.remove(&handle);
+                }
+                _ => {}
+            }
+        }
+        let screen = self.screen.as_ref().expect("a screen was set");
+        let issues = screen.validate(&CLARA_BW_METRICS);
+        assert!(issues.is_empty(), "{what} does not fit: {issues:?}");
+    }
+
+    fn tap(&mut self, action: &str) {
+        let started = std::time::Instant::now();
+        let commands = if action == "back" {
+            self.runner.action(ActionId::BACK)
+        } else {
+            self.runner.action(action_id(action))
+        };
+        let elapsed = started.elapsed();
+        self.absorb(commands, action);
+        // A test build is too slow for the long scenes of the story.
+        assert!(
+            !action.starts_with("part.") || elapsed < kobo_sdk::CALLBACK_DEADLINE,
+            "{action} took {elapsed:?}"
+        );
+    }
+
+    fn story(&self) -> &crate::story::Story {
+        self.runner.app().story.as_ref().expect("the story is open")
+    }
+
+    /// Choose the line of the scene that has `words`.
+    fn choose(&mut self, words: &str) {
+        let choices = self.story().choice_texts();
+        let index = choices
+            .iter()
+            .position(|choice| choice.contains(words))
+            .unwrap_or_else(|| panic!("no choice has {words}: {choices:?}"));
+        self.tap(&format!("choice.{index}"));
+    }
+
+    fn health(&self) -> i32 {
+        self.story()
+            .engine
+            .character()
+            .resource("health")
+            .expect("the hero has health")
+    }
+}
+
+/// The tower after the creation of the character, with the gear of the wardrobe.
+fn dressed_tower() -> Tower {
+    let mut tower = Tower::open();
+    tower.tap("part.preset:duellist");
+    tower.tap("part.done");
+    tower.choose("wardrobe");
+    tower
+}
+
+#[test]
+fn an_extension_page_opens_from_its_button_and_takes_taps() {
+    let mut tower = dressed_tower();
+    tower.tap("panel.inventory");
+    assert_eq!(tower.uploads, 1, "both boards are one picture");
+    tower.tap("part.take:hood");
+    tower.tap("part.wear:head");
+    assert_eq!(tower.pictures.len(), 1, "the old boards are released");
+    tower.tap("panel-next");
+    assert_eq!(tower.uploads, 0, "the same boards are not sent again");
+    tower.tap("back");
+    assert!(tower.pictures.is_empty());
+    assert!(matches!(tower.runner.app().view, crate::View::Reading));
+}
+
+#[test]
+fn a_new_page_has_a_button_and_shows_what_it_changed() {
+    let mut tower = dressed_tower();
+    assert!(tower.story().buttons().contains(&"spells".to_owned()));
+    let before = tower.health();
+    tower.tap("panel.spells");
+    tower.tap("part.ready:ember");
+    assert_eq!(tower.health(), before - 1);
+    let debug = format!("{:?}", tower.screen);
+    assert!(debug.contains("Health: 12"), "{debug}");
+    assert!(tower
+        .story()
+        .log
+        .entries()
+        .any(|line| line.contains("Health")));
+    tower.tap("back");
+    tower.tap("panel.spells");
+    assert!(tower.story().page_notes.is_empty(), "old notes are gone");
+}
+
+#[test]
+fn the_story_opens_a_minigame_and_goes_on_after_it() {
+    let mut tower = dressed_tower();
+    tower.choose("lock");
+    tower.tap("part.push:1");
+    assert_eq!(tower.uploads, 1);
+    tower.tap("part.try");
+    assert_eq!(tower.uploads, 0, "the pins did not move");
+
+    let snapshot = tower.story().snapshot().expect("the game saves");
+    tower.tap("part.leave");
+    assert!(tower.story().scene.extension.is_none());
+    tower.tap("part.try");
+    assert!(
+        tower.story().scene.extension.is_none(),
+        "a late tap is ignored"
+    );
+    let story = tower.runner.app_mut().story.as_mut().unwrap();
+    story.restore(&snapshot).expect("the save loads");
+    assert!(story.scene.extension.is_some());
+}
+
+#[test]
+fn a_duel_shows_each_round() {
+    let mut tower = dressed_tower();
+    tower.choose("mirror");
+    tower.tap("part.bolt");
+    let debug = format!("{:?}", tower.screen);
+    assert!(debug.contains("Your bolt"), "{debug}");
+    tower.tap("part.leave");
+    assert!(tower.story().scene.extension.is_none());
+}
+
+#[test]
+fn a_failed_script_leads_to_the_plain_page() {
+    let mut tower = Tower::with(|archive| {
+        let script = archive.scripts.get_mut("extensions/backpack.rhai").unwrap();
+        *script = script.replacen(
+            "fn view(state, hero) {",
+            "fn view(state, hero) { throw \"torn\";",
+            1,
+        );
+    });
+    tower.tap("panel.inventory");
+    let debug = format!("{:?}", tower.screen);
+    assert!(debug.contains("torn"), "{debug}");
+    tower.tap("plain-page");
+    assert!(matches!(
+        tower.runner.app().view,
+        crate::View::Panel(crate::Panel::Inventory)
+    ));
+}

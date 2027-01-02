@@ -151,6 +151,20 @@ A fight shows the hit points and the last round as text, and the actions as
 choices. The `use item` and `special` actions do nothing on a Kobo, because the
 player cannot pick an item or a spell yet.
 
+## Extension pages
+
+Some games draw a page with an [extension](reference/extensions.md), such as a
+backpack with slots, or a lock to pick. A Kobo cannot take a tap on a picture, so
+the pieces of a board carry numbers. Tap the key with the same number under the
+board. A page that is too long for the screen has page arrows.
+
+On a board of equal squares without pictures, tap the squares themselves. This
+works for boards of up to 12 columns and 81 squares.
+
+If the script of a page fails, the player shows the error. On the inventory, the
+sheet, and the map, tap **Show the plain page** to see the page without the
+extension.
+
 ## Save and load
 
 The player saves automatically when you leave the application or the reader goes

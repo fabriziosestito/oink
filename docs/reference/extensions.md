@@ -10,8 +10,8 @@ change what counts in a check, and run a minigame or a fight that the story
 opens. Extensions are written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
 player. A script cannot read files, use the network, or start programs.
 
-The terminal player and the desktop player run extensions. The Kobo player and
-the 3DS player refuse a game that has one, and say why.
+The terminal, desktop, and Kobo players run extensions. The 3DS player refuses a
+game that has one, and says why.
 
 [`examples/sealed-tower`](https://github.com/fabriziosestito/oink/tree/main/examples/sealed-tower)
 is a complete example: a backpack with slots, where only worn gear counts, a new
@@ -231,7 +231,9 @@ fn view(state, hero) {
 
 A player that draws `image` leaves out the label. The terminal player draws pictures
 only in a terminal with a graphics protocol, and shows the label in any other one and on a very small piece, so
-give every piece a label.
+give every piece a label. The Kobo player shows the label on the key of a piece
+that has an action. Keep the label short, and use words where a sign such as `+`
+says too little.
 
 An action is a text that the script chooses. The engine passes it to `input`
 only when the current page offers it. Design for a tap and not for a drag,
