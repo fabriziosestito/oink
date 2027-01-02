@@ -2,7 +2,7 @@
 //!
 //! The story applies the consequences of the returned outcome itself.
 
-use crate::check::{CheckError, CheckRequest, CheckResult, Checks, Outcome};
+use crate::check::{CheckError, CheckHooks, CheckRequest, CheckResult, Checks, Outcome};
 use crate::dice::Dice;
 use crate::model::{DifficultyRef, Rulebook};
 use crate::state::{Character, StateChange};
@@ -75,6 +75,17 @@ pub fn cast<D: Dice + ?Sized>(
     spell_id: &str,
     dice: &mut D,
 ) -> Result<CastResult, SpellError> {
+    cast_with_hooks(rulebook, character, spell_id, dice, None)
+}
+
+/// The same as [`cast`], with rules from outside the rulebook.
+pub fn cast_with_hooks<D: Dice + ?Sized>(
+    rulebook: &Rulebook,
+    character: &mut Character,
+    spell_id: &str,
+    dice: &mut D,
+    hooks: Option<&dyn CheckHooks>,
+) -> Result<CastResult, SpellError> {
     let spell = rulebook
         .spells
         .get(spell_id)
@@ -119,7 +130,7 @@ pub fn cast<D: Dice + ?Sized>(
         modifier: 0,
         pool: Some(rulebook.dice.default.as_str()),
     };
-    let checks = Checks::new(rulebook, character);
+    let checks = Checks::new(rulebook, character).with_hooks(hooks);
     // Validate the check before spending or advancing the dice source.
     checks.breakdown(request.ability, request.tags, request.modifier)?;
     let check = checks.active(dice, &request)?;

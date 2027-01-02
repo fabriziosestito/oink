@@ -1,13 +1,15 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use oink_bundle::Archive;
 use oink_core::data::GameData;
 use oink_core::markup::Run;
 use oink_core::oink_rulebook::{DiceRoll, Die, RollKind, Rulebook};
-use oink_core::{CheckRecord, CombatAction, Engine, Event};
+use oink_core::{CheckRecord, CombatAction, Component, Engine, Event, PageMap};
 use oink_ui::config::{BarConfig, CharacterConfig, TextStyle, UiConfig};
 use oink_ui::content::{Header, Log, Panel, Scene, Tone};
-use oink_ui::map::{LegendMark, MapView};
+use oink_ui::map::{page_map, LegendMark, MapView};
+use oink_ui::pages::PageIcon;
 use oink_ui::reader::{self, NoticeKind, NoticeSubject};
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +48,19 @@ pub struct Page {
     pub map: Option<Map>,
     pub sheet: Vec<Group>,
     pub items: Vec<Item>,
+    /// The pages that extensions draw, by their name in the bars.
+    pub pages: BTreeMap<String, ExtensionPage>,
+    /// The page of the extension that the story opened.
+    pub extension: Option<Component>,
     pub log: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExtensionPage {
+    /// The title and the icon of a page that the player does not have itself.
+    pub title: Option<String>,
+    pub icon: Option<PageIcon>,
+    pub content: Component,
 }
 
 #[derive(Debug, Serialize)]
@@ -236,6 +250,26 @@ impl Story {
         Ok(())
     }
 
+    pub fn extension_input(&mut self, page: &str, action: &str) -> Result<(), String> {
+        let id = self
+            .ui
+            .pages
+            .extension(page)
+            .ok_or_else(|| format!("No extension draws the page {page}."))?;
+        let map = self.page_map();
+        self.engine
+            .extension_input(id, map.as_ref(), action)
+            .map_err(refused)?;
+        self.note_changes();
+        Ok(())
+    }
+
+    pub fn play_extension(&mut self, action: &str) -> Result<(), String> {
+        let event = self.engine.play_extension(action).map_err(refused)?;
+        self.read(&event);
+        Ok(())
+    }
+
     pub fn save(&self) -> Result<Save, String> {
         let engine = self
             .engine
@@ -292,7 +326,6 @@ impl Story {
             _ => Vec::new(),
         };
         let checks = self.engine.take_checks();
-        let changes = self.engine.take_changes();
         self.scene = Scene::from_event(event, checks);
         if let Some(map) = &self.scene.map {
             self.active_map = Some(map.clone());
@@ -307,8 +340,16 @@ impl Story {
                 text: reader::passive_result(check, &self.rulebook),
             })
             .collect();
-        for change in &changes {
-            if let Some(notice) = reader::notice(change, &self.rulebook) {
+        self.note_changes();
+        if self.scene.ending {
+            self.log.push(oink_bundle::THE_END);
+        }
+    }
+
+    /// Show what changed since the last step below the scene, and log it.
+    fn note_changes(&mut self) {
+        for change in self.engine.take_changes() {
+            if let Some(notice) = reader::notice(&change, &self.rulebook) {
                 self.log.push(notice.text.clone());
                 self.notes.push(Note {
                     mark: mark_of(notice.subject, notice.kind),
@@ -316,18 +357,18 @@ impl Story {
                 });
             }
         }
-        if self.scene.ending {
-            self.log.push(oink_bundle::THE_END);
-        }
     }
 
     pub fn page(&self) -> Page {
+        let (pages, warning) = self.extension_pages();
         let picture = self.picture();
         let missing_picture_alt = (picture.is_none() && self.scene.mode == "image")
             .then(|| self.scene.alt.clone())
             .flatten();
         Page {
-            warning: None,
+            warning,
+            pages,
+            extension: self.scene.extension.clone(),
             title: self.title.clone(),
             speaker: self.speaker(),
             style: self.style(),
@@ -353,6 +394,45 @@ impl Story {
             items: self.items(),
             log: self.log.entries().rev().map(str::to_owned).collect(),
         }
+    }
+
+    /// The pages that extensions draw, and the problem of a script. A standard
+    /// page with a problem is left out, so the reader gets the plain one.
+    fn extension_pages(&self) -> (BTreeMap<String, ExtensionPage>, Option<String>) {
+        let map = self.page_map();
+        let mut pages = BTreeMap::new();
+        let mut warning = None;
+        for name in self.ui.pages.names() {
+            let Some(id) = self.ui.pages.extension(name) else {
+                continue;
+            };
+            let new = self.ui.pages.new_page(name);
+            let content = match self.engine.extension_page(id, map.as_ref()) {
+                Ok(content) => content,
+                Err(error) if new.is_some() => Component::Text {
+                    text: error.to_string(),
+                    dim: true,
+                },
+                Err(error) => {
+                    warning = Some(error.to_string());
+                    continue;
+                }
+            };
+            pages.insert(
+                name.to_owned(),
+                ExtensionPage {
+                    title: new.map(|page| page.title.clone()),
+                    icon: new.map(|page| page.icon),
+                    content,
+                },
+            );
+        }
+        (pages, warning)
+    }
+
+    fn page_map(&self) -> Option<PageMap> {
+        let id = self.active_map.as_deref()?;
+        Some(page_map(&self.ui.maps, id, &self.engine.map_marks()))
     }
 
     fn character(&self, id: Option<&str>) -> Option<&CharacterConfig> {
@@ -616,8 +696,11 @@ impl Story {
 }
 
 fn engine_of(archive: &Archive, data: GameData) -> Result<Engine, String> {
-    Engine::from_json(&archive.story_json, data)
-        .map_err(|error| format!("The story does not load: {error}"))
+    Engine::from_json(
+        &archive.story_json,
+        data.with_scripts(archive.scripts.clone()),
+    )
+    .map_err(|error| format!("The story does not load: {error}"))
 }
 
 pub fn title_of(archive: &Archive, configured: &str) -> String {
@@ -679,4 +762,76 @@ fn photo_of(kind: RollKind, die: Die, index: usize, face: u16) -> Option<String>
     (1..=sides)
         .contains(&face)
         .then(|| format!("{prefix}_{face}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// The Sealed Tower after its creation page, with `from` replaced in the
+    /// script of one extension.
+    fn tower(script: &str, from: &str, to: &str) -> Story {
+        let mut archive = Archive::pack(Path::new("../../examples/sealed-tower")).unwrap();
+        let source = archive.scripts.get_mut(script).unwrap();
+        assert!(source.contains(from));
+        *source = source.replace(from, to);
+        let mut story = Story::open(archive, Some(7)).unwrap();
+        for action in ["preset:burglar", "done"] {
+            story.play_extension(action).unwrap();
+        }
+        story
+    }
+
+    #[test]
+    fn a_page_of_an_extension_takes_its_actions() {
+        let mut story = tower("extensions/backpack.rhai", "", "");
+        let before = story.page();
+        assert!(before.warning.is_none());
+        assert!(before.pages["spells"].title.is_some());
+        assert!(before.pages["inventory"].title.is_none());
+        story.extension_input("inventory", "take:rod").unwrap();
+        let after = story.page();
+        assert_ne!(
+            before.pages["inventory"].content,
+            after.pages["inventory"].content
+        );
+        assert!(story.extension_input("inventory", "take:moon").is_err());
+        assert!(story.extension_input("sheet", "take:rod").is_err());
+    }
+
+    #[test]
+    fn a_failed_view_leaves_the_plain_page_and_says_why() {
+        let view = "fn view(state, hero) {";
+        let story = tower(
+            "extensions/backpack.rhai",
+            view,
+            &format!("{view} throw \"torn\";"),
+        );
+        let page = story.page();
+        assert!(!page.pages.contains_key("inventory"));
+        assert!(page.warning.unwrap().contains("torn"));
+    }
+
+    #[test]
+    fn a_minigame_that_does_not_start_leaves_the_choices() {
+        let start = "fn start(state, hero, argument) {";
+        let mut story = tower(
+            "extensions/lockpick.rhai",
+            start,
+            &format!("{start} throw \"jammed\";"),
+        );
+        story.choose(1).unwrap();
+        let before = story.page();
+        let lock = before
+            .choices
+            .iter()
+            .position(|choice| format!("{choice:?}").contains("Pick the lock"))
+            .unwrap();
+        assert!(story.choose(lock).unwrap_err().contains("jammed"));
+        let after = story.page();
+        assert!(after.extension.is_none());
+        assert_eq!(before.choices.len(), after.choices.len());
+        story.choose(0).unwrap();
+    }
 }

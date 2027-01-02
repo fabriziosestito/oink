@@ -1,0 +1,31 @@
+characteristics:
+  body:
+    name: Body
+    default: 2
+    bonus: { thresholds: [{ at: 1, bonus: 0 }] }
+
+abilities:
+  might:
+    name: Might
+    characteristic: body
+
+resources:
+  coins:
+    name: Coins
+    min: 0
+    max: 20
+
+items:
+  knife:
+    name: Knife
+    description: A short blade.
+    modifiers:
+      abilities: { might: 1 }
+  cloak:
+    name: Cloak
+    description: Warm and heavy.
+    modifiers:
+      abilities: { might: 2 }
+
+starting_character:
+  resources: { coins: 3 }

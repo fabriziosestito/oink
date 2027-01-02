@@ -8,6 +8,7 @@
 use crate::engine::{CheckRecord, EngineError, RuleState};
 use oink_rulebook::{Character, CheckRequest, Checks, DifficultyRef, Enemy, Rulebook};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// One action of the combat menu.
@@ -132,14 +133,22 @@ impl Fight {
 }
 
 /// The player weapon damage: the largest `effects.damage` of the carried
-/// items. Unarmed is zero damage.
-fn weapon_damage(rulebook: &Rulebook, character: &Character) -> i32 {
-    character
+/// items that are in use. Unarmed is zero damage.
+fn weapon_damage(rulebook: &Rulebook, state: &RuleState) -> Result<i32, EngineError> {
+    let inactive = match state.extensions.hooks() {
+        Some(hooks) => hooks
+            .inactive_items(&state.character)
+            .map_err(EngineError::Story)?,
+        None => BTreeSet::new(),
+    };
+    Ok(state
+        .character
         .item_ids()
+        .filter(|id| !inactive.contains(*id))
         .filter_map(|id| rulebook.items.get(id))
         .map(|item| item.effects.damage)
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0))
 }
 
 fn check_record(
@@ -207,7 +216,8 @@ fn resolve_round(
     match action {
         CombatAction::Attack => {
             let ability = attack_ability(rulebook)?;
-            let checks = Checks::new(rulebook, &state.character);
+            let checks =
+                Checks::new(rulebook, &state.character).with_hooks(state.extensions.hooks());
             let result = checks
                 .active(
                     state.dice.as_mut(),
@@ -217,7 +227,7 @@ fn resolve_round(
             state
                 .checks
                 .push(check_record(&ability, enemy.defense, &result));
-            let weapon = weapon_damage(rulebook, &state.character);
+            let weapon = weapon_damage(rulebook, state)?;
             if result.outcome.is_success() {
                 let degrees = result.degrees.max(0);
                 let damage = weapon.saturating_add(degrees.saturating_mul(damage_per_degree));
@@ -240,7 +250,8 @@ fn resolve_round(
                 .clone()
                 .ok_or_else(|| EngineError::Story("combat has no flee rule".to_string()))?;
             let difficulty = resolve_difficulty(rulebook, &flee.difficulty)?;
-            let checks = Checks::new(rulebook, &state.character);
+            let checks =
+                Checks::new(rulebook, &state.character).with_hooks(state.extensions.hooks());
             let result = checks
                 .active(
                     state.dice.as_mut(),
@@ -264,7 +275,8 @@ fn resolve_round(
                 EngineError::Story(format!("enemy `{enemy_id}` cannot be bribed"))
             })?;
             let difficulty = resolve_difficulty(rulebook, &bribe.difficulty)?;
-            let checks = Checks::new(rulebook, &state.character);
+            let checks =
+                Checks::new(rulebook, &state.character).with_hooks(state.extensions.hooks());
             let result = checks
                 .active(
                     state.dice.as_mut(),
@@ -440,28 +452,8 @@ fn use_item(
             "item `{id}` is not in the inventory"
         )));
     }
-    for (resource, amount) in &item.effects.resources {
-        let changes = if *amount >= 0 {
-            state
-                .character
-                .restore_resource(rulebook, resource, *amount)
-        } else {
-            state.character.spend_resource(rulebook, resource, -*amount)
-        };
-        state.changes.extend(changes);
-    }
-    // Both condition lists apply: the legacy `applies_conditions` and
-    // the `conditions` of the effects block.
-    for condition in item
-        .applies_conditions
-        .iter()
-        .chain(item.effects.conditions.iter())
-    {
-        let changes = state.character.add_condition(rulebook, condition);
-        state.changes.extend(changes);
-    }
-    let changes = state.character.consume_item(id, 1);
-    state.changes.extend(changes);
+    let changes = state.character.use_item(rulebook, id);
+    state.changes.extend(changes.into_iter().flatten());
     log(state, format!("You use the {}.", item.name));
     Ok(())
 }
@@ -479,9 +471,14 @@ fn cast_spell(
         .get(id)
         .cloned()
         .ok_or_else(|| EngineError::Story(format!("unknown spell `{id}`")))?;
-    let result =
-        oink_rulebook::spell::cast(rulebook, &mut state.character, id, state.dice.as_mut())
-            .map_err(|error| EngineError::Story(error.to_string()))?;
+    let result = oink_rulebook::spell::cast_with_hooks(
+        rulebook,
+        &mut state.character,
+        id,
+        state.dice.as_mut(),
+        state.extensions.hooks(),
+    )
+    .map_err(|error| EngineError::Story(error.to_string()))?;
     let damage_per_degree = rulebook.combat.damage_per_degree;
     let difficulty = result.check.target;
     state

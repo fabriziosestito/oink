@@ -6,10 +6,10 @@
 #include <stdlib.h>
 #include <citro2d.h>
 
-C3D_Tex* image_tex_new(int w, int h) {
+C3D_Tex* image_tex_new(int w, int h, bool soft) {
     C3D_Tex* tex = malloc(sizeof(C3D_Tex));
     if (!tex) return NULL;
-    if (!C3D_TexInit(tex, w, h, GPU_RGBA5551)) {
+    if (!C3D_TexInit(tex, w, h, soft ? GPU_RGBA8 : GPU_RGBA5551)) {
         free(tex);
         return NULL;
     }

@@ -31,11 +31,13 @@ use ctru::prelude::*;
 
 mod c2d;
 mod dice;
+mod extension;
 mod images;
 mod saves;
 mod story;
 use c2d::*;
-use story::{Look, Mark, Piece, Story};
+use oink_ui::content::View;
+use story::{Block, Look, Mark, Piece, Story};
 
 extern "C" {
     // libctru: unlocks the 804 MHz CPU and the L2 cache on New models, and
@@ -44,6 +46,15 @@ extern "C" {
     // libctru: milliseconds since boot, the clock of the splash hold.
     fn osGetTime() -> u64;
 }
+
+/// Counts the memory, so a script of a game cannot take all of it.
+#[global_allocator]
+static MEMORY: oink_core::memory::Counted = oink_core::memory::Counted;
+
+/// The stack of the main thread, which libctru reads. The scripts of a game can
+/// need up to 4 MB.
+#[no_mangle]
+static __stacksize__: usize = 4 * 1024 * 1024;
 
 /// The game the player has open: where the archive lives and the key of its
 /// save directory.
@@ -185,11 +196,53 @@ const VIEW_INVENTORY: usize = 3;
 const VIEW_LOG: usize = 4;
 const VIEW_SAVES: usize = 5;
 const VIEW_LIBRARY: usize = 6;
-/// The views the shoulder buttons cycle.
-const STORY_VIEWS: usize = 6;
-const VIEW_TITLES: [&str; STORY_VIEWS] = ["Text", "Sheet", "Map", "Inventory", "Log", "Saves"];
-/// The short labels of the view tabs, fitting their narrow columns.
-const STRIP_TITLES: [&str; STORY_VIEWS] = ["Text", "Sheet", "Map", "Items", "Log", "Saves"];
+/// The first of the pages that the game adds with its extensions.
+const VIEW_NEW: usize = 7;
+
+/// The views of the open story, in the order of the tabs and of the shoulder
+/// buttons.
+fn story_views(story: Option<&Story>) -> Vec<usize> {
+    let new = (VIEW_NEW..).take_while(|view| {
+        story.is_some_and(|story| !story.ui.pages.title(View::New(view - VIEW_NEW)).is_empty())
+    });
+    let mut views = vec![VIEW_SCENE, VIEW_SHEET, VIEW_MAP, VIEW_INVENTORY, VIEW_LOG];
+    views.extend(new);
+    views.push(VIEW_SAVES);
+    views
+}
+
+/// The page of the `ui` block that a view shows, for the views that an
+/// extension can draw.
+fn page_of(view: usize) -> Option<View> {
+    match view {
+        VIEW_SHEET => Some(View::Sheet),
+        VIEW_MAP => Some(View::Map),
+        VIEW_INVENTORY => Some(View::Inventory),
+        _ => Some(View::New(view.checked_sub(VIEW_NEW)?)),
+    }
+}
+
+fn view_title(story: Option<&Story>, view: usize) -> String {
+    match view {
+        VIEW_SCENE => "Text",
+        VIEW_LOG => "Log",
+        VIEW_SAVES => "Saves",
+        _ => match (story, page_of(view)) {
+            (Some(story), Some(page)) => story.ui.pages.title(page),
+            _ => "",
+        },
+    }
+    .to_owned()
+}
+
+/// The label of a view tab, short enough for its narrow column.
+fn tab_title(story: Option<&Story>, view: usize) -> String {
+    if view == VIEW_INVENTORY {
+        "Items".to_owned()
+    } else {
+        view_title(story, view)
+    }
+}
 
 /// The touch entries, by action.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -221,6 +274,10 @@ enum Action {
     LoadSlot(usize),
     LoadAutosave,
     ToggleAnimation,
+    /// An action of the extension page on show, by its index there.
+    Extension(usize),
+    MoreParts,
+    LessParts,
 }
 
 impl Action {
@@ -408,7 +465,7 @@ impl Rig {
     }
 
     unsafe fn parse(&self, s: &str, face: Face) -> C2D_Text {
-        let c = CString::new(s).unwrap();
+        let c = c_text(s);
         let mut text: C2D_Text = std::mem::zeroed();
         C2D_TextFontParse(&mut text, self.font(face, s), self.buf, c.as_ptr());
         C2D_TextOptimize(&text);
@@ -440,7 +497,7 @@ impl Rig {
     /// The width of one text at scale 1, straight from citro2d.
     unsafe fn measure(&self, s: &str, face: Face) -> f32 {
         C2D_TextBufClear(self.measure);
-        let c = CString::new(s).unwrap();
+        let c = c_text(s);
         let mut text: C2D_Text = std::mem::zeroed();
         C2D_TextFontParse(&mut text, self.font(face, s), self.measure, c.as_ptr());
         let mut width = 0.0;
@@ -499,6 +556,10 @@ enum PageBlock {
     Fight,
     /// The item thumbnail beside the first lines of an inventory entry.
     Thumb { name: String },
+    /// A picture of an extension page, centred over its lines.
+    Picture { name: String },
+    /// The bar under the first of its two lines.
+    Bar { value: i32, max: i32 },
 }
 
 /// One line of the reading page. The first line of a check, fight, or
@@ -574,6 +635,30 @@ impl PageLine {
 /// line whole. A word can hold more than one look, as in `**bo**ld`.
 unsafe fn wrap_pieces(rig: &Rig, pieces: &[Piece], scale: f32, max_w: f32) -> Vec<Vec<Span>> {
     wrap_pieces_with(rig, pieces, scale, |_| max_w)
+}
+
+/// Adds one block of the scene: its mark, then its wrapped text.
+unsafe fn push_story_block(rig: &Rig, lines: &mut Vec<PageLine>, block: &Block) {
+    let indent = if block.mark.is_some() { MARK_W } else { 0.0 };
+    let wrapped = wrap_pieces(rig, &block.pieces, SCALE, PROSE_MAX_W - indent);
+    for (n, spans) in wrapped.into_iter().enumerate() {
+        lines.push(PageLine {
+            spans,
+            heading: false,
+            mark: block.mark.filter(|_| n == 0),
+            indent,
+            block: None,
+        });
+    }
+}
+
+/// Adds the reason why the last action failed.
+unsafe fn push_error(rig: &Rig, lines: &mut Vec<PageLine>, error: Option<&str>) {
+    let Some(error) = error else { return };
+    lines.push(PageLine::plain("", false));
+    for line in wrap(rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
+        lines.push(PageLine::plain(line, false));
+    }
 }
 
 /// `wrap_pieces` with the width taken per line: the inventory list narrows
@@ -959,6 +1044,44 @@ unsafe fn ensure_picture(
     }
 }
 
+/// Marks the cache name of a picture that is made for one box size. No file
+/// name has it.
+const SMALL: char = '\n';
+/// The small pictures to keep before the ones out of sight go.
+const MAX_SMALL: usize = 64;
+
+/// The cache name of a picture at the size of its box.
+fn small_name(name: &str, (w, h): (u32, u32)) -> String {
+    format!("{name}{SMALL}{w}x{h}")
+}
+
+/// `ensure_picture` for the small pictures of a board. A converted texture
+/// loads whole, and a PNG shrinks to its box on the decode thread.
+unsafe fn ensure_small_picture(
+    name: &str,
+    size: (u32, u32),
+    story: Option<&Story>,
+    picture_cache: &mut images::Cache,
+    pending: &mut Option<(String, mpsc::Receiver<Decoded>)>,
+) {
+    if story.is_some_and(|story| story.art_path(name).is_some()) {
+        ensure_picture(name, story, picture_cache, pending);
+        return;
+    }
+    let small = small_name(name, size);
+    if picture_cache.tried(&small) || pending.is_some() {
+        return;
+    }
+    if let Some(bytes) = story.and_then(|story| story.images.get(name)).cloned() {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let decoded = unsafe { images::decode_rgba(&bytes) };
+            let _ = sender.send(decoded.map(|(pixels, w, h)| images::shrink(&pixels, w, h, size)));
+        });
+        *pending = Some((small, receiver));
+    }
+}
+
 /// Draws the item thumbnail of the inventory list in its column, or a washed
 /// box while the decode runs.
 unsafe fn draw_thumb(image: Option<&images::Image>, loading: bool, y: f32) {
@@ -982,6 +1105,48 @@ unsafe fn draw_thumb(image: Option<&images::Image>, loading: bool, y: f32) {
     } else if loading {
         rect_solid(TEXT_X, y, 0.5, THUMB_W, THUMB_H, WASH);
     }
+}
+
+/// Draws a picture at the largest size that fits a box, in its middle.
+unsafe fn draw_picture_in(
+    image: &images::Image,
+    (x, y): (f32, f32),
+    (box_w, box_h): (f32, f32),
+    z: f32,
+) {
+    let w = image.subtex.width as f32;
+    let h = image.subtex.height as f32;
+    let scale = (box_w / w).min(box_h / h).min(1.0);
+    draw_image_at(
+        C2D_Image {
+            tex: image.tex,
+            subtex: &image.subtex,
+        },
+        x + (box_w - w * scale) / 2.0,
+        y + (box_h - h * scale) / 2.0,
+        z,
+        scale,
+        scale,
+    );
+}
+
+/// The bar of an extension page, across the reading column.
+unsafe fn draw_bar(value: i32, max: i32, y: f32) {
+    rect_solid(TEXT_X, y, 0.55, PROSE_MAX_W, 8.0, INK);
+    rect_solid(TEXT_X + 1.0, y + 1.0, 0.56, PROSE_MAX_W - 2.0, 6.0, PAPER);
+    let filled = if max > 0 {
+        (value as f32 / max as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    rect_solid(
+        TEXT_X + 2.0,
+        y + 2.0,
+        0.57,
+        (PROSE_MAX_W - 4.0) * filled,
+        4.0,
+        INK,
+    );
 }
 
 /// The paper card and double rule of the Saves dialog on the reading page.
@@ -1199,6 +1364,12 @@ fn main() {
 /// The decoded pixels of one PNG, reported by the decode thread.
 type Decoded = Result<(Vec<u8>, u32, u32), String>;
 
+/// The text for citro2d. A game can carry a zero character, which would end it.
+fn c_text(text: &str) -> CString {
+    let bytes = text.bytes().filter(|byte| *byte != 0).collect::<Vec<_>>();
+    CString::new(bytes).unwrap_or_default()
+}
+
 /// The splash: the mascot with "powered by oink" on the reading page, and
 /// a blank touch page. Drawn once, before the story loads: the LCD keeps
 /// the frame until the first page replaces it, so the load happens behind
@@ -1336,6 +1507,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut dice_was_shown = false;
     let mut dice_was_animating = false;
     let mut current_lines: Vec<PageLine> = Vec::new();
+    // The extension page on show, the part of it on the touch page, and
+    // whether the last one failed: a failed standard page shows the error
+    // and the plain page.
+    let mut extension_page: Option<extension::Page>;
+    let mut extension_failed;
+    let mut extension_screen = 0usize;
     let mut was_touching = false;
     // The frames since the last touch sample, and the cooldown that
     // closes the press edge. The resistive panel drops stray samples
@@ -1353,7 +1530,38 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         () => {
             current_lines.clear();
             inventory_starts.clear();
-            if view == VIEW_LIBRARY {
+            extension_page = None;
+            extension_failed = false;
+            let drawn = story.as_ref().and_then(|story| {
+                let name = story.ui.pages.name(page_of(view)?);
+                Some((story, story.extension_page(name)?))
+            });
+            match drawn {
+                Some((story, Ok(page))) => {
+                    let mut after = Vec::new();
+                    for block in &story.page_notes {
+                        after.push(PageLine::plain("", false));
+                        push_story_block(&rig, &mut after, block);
+                    }
+                    push_error(&rig, &mut after, scene_error.as_deref());
+                    let laid_out = extension::Page::new(&rig, &page, &[], &after, &|name| {
+                        story.has_picture(name)
+                    });
+                    current_lines.clone_from(&laid_out.lines);
+                    extension_page = Some(laid_out);
+                }
+                Some((_, Err(error))) => {
+                    extension_failed = true;
+                    for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
+                        current_lines.push(PageLine::plain(line, false));
+                    }
+                    current_lines.push(PageLine::plain("", false));
+                }
+                None => {}
+            }
+            if extension_page.is_some() {
+                // The extension draws the whole page.
+            } else if view == VIEW_LIBRARY {
                 // The library page lists the titles of this touch page, so
                 // the reading page and the rows never disagree.
                 current_lines.push(PageLine::plain("Bundles", true));
@@ -1415,31 +1623,29 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                 );
                                 continue;
                             }
-                            let indent = if block.mark.is_some() { MARK_W } else { 0.0 };
-                            let wrapped =
-                                wrap_pieces(&rig, &block.pieces, SCALE, PROSE_MAX_W - indent);
-                            for (n, spans) in wrapped.into_iter().enumerate() {
-                                current_lines.push(PageLine {
-                                    spans,
-                                    heading: false,
-                                    mark: block.mark.filter(|_| n == 0),
-                                    indent,
-                                    block: None,
-                                });
-                            }
+                            push_story_block(&rig, &mut current_lines, block);
                         }
                     } else {
                         current_lines.push(PageLine::plain("Choose a game in the library.", true));
                         current_lines.push(PageLine::plain("", false));
                         current_lines.push(PageLine::plain("Press SELECT to open it.", false));
                     }
-                    if let Some(error) = scene_error.as_ref() {
-                        current_lines.push(PageLine::plain("", false));
-                        for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
-                            current_lines.push(PageLine::plain(line, false));
-                        }
+                    let page = story
+                        .as_ref()
+                        .and_then(|story| Some((story, story.scene.extension.clone()?)));
+                    let mut after = Vec::new();
+                    push_error(&rig, &mut after, scene_error.as_deref());
+                    if let Some((story, page)) = page {
+                        let laid_out =
+                            extension::Page::new(&rig, &page, &current_lines, &after, &|name| {
+                                story.has_picture(name)
+                            });
+                        current_lines.clone_from(&laid_out.lines);
+                        extension_page = Some(laid_out);
+                    } else {
+                        current_lines.append(&mut after);
+                        scene_lines = Some(current_lines.clone());
                     }
-                    scene_lines = Some(current_lines.clone());
                 }
             } else if view == VIEW_SAVES {
                 // The Saves dialog: bookmarks, then the settings, inside the
@@ -1643,6 +1849,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
             pages = current_lines.len().div_ceil(LINES_PER_PAGE).max(1);
             page = page.min(pages - 1);
+            extension_screen = extension_page
+                .as_ref()
+                .map_or(0, |page| extension_screen.min(page.last_screen()));
         };
     }
     relayout!();
@@ -1657,15 +1866,21 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         // The shoulder buttons cycle the reading views. The library stays
         // out of the rotation: SELECT opens it. hidKeysDown is the press
         // edge, so one press steps once. ZL and ZR join on New models.
+        let views = story_views(story.as_ref());
         let cycle = if keys.contains(KeyPad::R) || keys.contains(KeyPad::ZR) {
             1
         } else if keys.contains(KeyPad::L) || keys.contains(KeyPad::ZL) {
-            STORY_VIEWS - 1
+            views.len() - 1
         } else {
             0
         };
         if cycle != 0 && view != VIEW_LIBRARY {
-            view = (view + cycle) % STORY_VIEWS;
+            let at = views.iter().position(|shown| *shown == view).unwrap_or(0);
+            view = views[(at + cycle) % views.len()];
+            extension_screen = 0;
+            if let Some(story) = story.as_mut() {
+                story.page_notes.clear();
+            }
             if view != VIEW_SCENE {
                 scene_image = false;
             }
@@ -1762,7 +1977,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         if let Some(result) = finished {
             if let Some((name, _)) = pending.take() {
                 let image = result
-                    .and_then(|(pixels, w, h)| unsafe { images::upload_rgba(&pixels, w, h) })
+                    .and_then(|(pixels, w, h)| unsafe {
+                        images::upload_rgba(&pixels, w, h, name.contains(SMALL))
+                    })
                     .ok();
                 picture_cache.insert(&name, image);
             }
@@ -1814,6 +2031,8 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         macro_rules! pages_blocked {
             () => {{
                 let map_picture = view == VIEW_MAP
+                    && extension_page.is_none()
+                    && !extension_failed
                     && story
                         .as_ref()
                         .is_some_and(|story| story.map_picture().is_some());
@@ -1858,6 +2077,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             () => {{
                 let mut rows: Vec<(String, Action)> = Vec::new();
                 match view {
+                    _ if extension_page.is_some() => {}
                     // The fight pick list: the consumables of "use item",
                     // or the spells of "special". A list with nothing in it
                     // still offers Back, so the tap never looks lost.
@@ -2034,7 +2254,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     // reading page.
                     _ => {}
                 }
-                rows.extend(page_rows!());
+                if extension_page.is_none() {
+                    rows.extend(page_rows!());
+                }
                 if dice_shown {
                     rows.clear();
                     rows.push(("Continue".to_owned(), Action::NextDice));
@@ -2051,9 +2273,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             () => {{
                 let mut items = Vec::new();
                 if story.is_some() {
-                    let tab_w = 240.0 / STORY_VIEWS as f32;
-                    for tab in 0..STORY_VIEWS {
-                        let x0 = tab_w * tab as f32;
+                    let tabs = story_views(story.as_ref());
+                    let tab_w = 240.0 / tabs.len() as f32;
+                    for (index, tab) in tabs.into_iter().enumerate() {
+                        let x0 = tab_w * index as f32;
                         items.push(StripItem {
                             x0,
                             x1: x0 + tab_w,
@@ -2084,6 +2307,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 if touch.is_some_and(|(bx, by)| hit_row(bx, by, row)) {
                     tapped = Some(*action);
                 }
+            }
+            if let Some(page) = extension_page.as_ref().filter(|_| !dice_shown) {
+                tapped = tapped.or(touch.and_then(|at| page.hit(extension_screen, at)));
             }
             for item in &strip_items {
                 if let Some(action) = item.action {
@@ -2159,6 +2385,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         item_image = false;
                         item_page = 0;
                         page = 0;
+                        extension_screen = 0;
                         scene_lines = None;
                         dirty = true;
                         autosave!();
@@ -2217,8 +2444,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 dirty = true;
             }
             Some(Action::ShowView(target)) => {
-                if story.is_some() && target < STORY_VIEWS && view != target {
+                if story.is_some() && view != target {
                     view = target;
+                    extension_screen = 0;
+                    if let Some(story) = story.as_mut() {
+                        story.page_notes.clear();
+                    }
                     if view != VIEW_SCENE {
                         scene_image = false;
                     }
@@ -2480,6 +2711,40 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 dirty = true;
                 relayout!();
             }
+            Some(Action::MoreParts) => {
+                extension_screen += 1;
+                dirty = true;
+            }
+            Some(Action::LessParts) => {
+                extension_screen = extension_screen.saturating_sub(1);
+                dirty = true;
+            }
+            Some(Action::Extension(index)) => {
+                let action = extension_page
+                    .as_ref()
+                    .and_then(|page| page.action(index))
+                    .map(str::to_owned);
+                if let (Some(action), Some(story)) = (action, story.as_mut()) {
+                    let outcome = match page_of(view) {
+                        Some(shown) => {
+                            let name = story.ui.pages.name(shown).to_owned();
+                            story.extension_input(&name, &action)
+                        }
+                        None => story.play_extension(&action),
+                    };
+                    let stays = view != VIEW_SCENE || story.scene.extension.is_some();
+                    if outcome.is_ok() && stays {
+                        // The reader stays at the same place of the page.
+                        scene_error = None;
+                        scene_lines = None;
+                        dirty = true;
+                        autosave!();
+                        relayout!();
+                    } else {
+                        advance!(outcome);
+                    }
+                }
+            }
             Some(Action::CloseMenu) => {
                 view = VIEW_SCENE;
                 scene_image = false;
@@ -2555,14 +2820,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         C2D_ViewReset();
         draw_paper(paper_tex.as_ref(), 240.0, 400.0);
         draw_spine(true, 400.0);
-        let map_view = if view == VIEW_MAP {
+        let map_view = if view == VIEW_MAP && extension_page.is_none() && !extension_failed {
             story.as_ref().and_then(Story::map_view)
         } else {
             None
         };
         let map_picture = story
             .as_ref()
-            .filter(|_| view == VIEW_MAP)
+            .filter(|_| map_view.is_some())
             .and_then(Story::map_picture);
         let title_source = if view == VIEW_LIBRARY {
             String::from("Library")
@@ -2577,7 +2842,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 .as_ref()
                 .map_or_else(|| String::from("Map"), |story| story.title.clone())
         } else if view != VIEW_SCENE {
-            VIEW_TITLES[view].to_owned()
+            view_title(story.as_ref(), view)
         } else {
             match story.as_ref() {
                 Some(story) => story.title.clone(),
@@ -2871,6 +3136,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                 picture_waiting(&pending, &picture_cache, story.as_ref(), name);
                             draw_thumb(image, loading, y);
                         }
+                        PageBlock::Picture { name } => {
+                            ensure_picture(name, story.as_ref(), &mut picture_cache, &mut pending);
+                            if let Some(image) = picture_cache.peek(name) {
+                                let size = (PROSE_MAX_W, extension::PICTURE_SLOTS as f32 * LINE_H);
+                                draw_picture_in(image, (TEXT_X, y), size, 0.55);
+                            }
+                        }
+                        PageBlock::Bar { value, max } => draw_bar(*value, *max, y + LINE_H + 2.0),
                     }
                 }
                 if let Some(mark) = line.mark.and_then(|mark| marks.get(mark.stem())) {
@@ -2936,10 +3209,25 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             );
         }
 
+        if let Some(shown) = extension_page.as_mut() {
+            shown.set_turns(page, pages);
+        }
         scene_begin(bottom, 240, 320);
         C2D_ViewReset();
         draw_paper(paper_tex.as_ref(), 240.0, 320.0);
         draw_spine(false, 320.0);
+        if let Some(page) = extension_page.as_ref().filter(|_| !dice_shown) {
+            // The last frame is complete here, so the GPU reads none of them.
+            let shown = page.pictures(extension_screen);
+            picture_cache.trim(SMALL, MAX_SMALL, &|| {
+                let names = shown.iter().map(|(name, size)| small_name(name, *size));
+                names.collect()
+            });
+            for (name, size) in shown {
+                ensure_small_picture(name, size, story.as_ref(), &mut picture_cache, &mut pending);
+            }
+            page.draw(&rig, extension_screen, touch, &picture_cache);
+        }
         let row_boxes = layout_rows(&rig, &rows);
         for (index, row_box) in row_boxes.iter().enumerate() {
             let action = rows.get(index).map(|(_, action)| *action);
@@ -2980,6 +3268,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             draw_legend(&rig, &map.legend(), ROW_TOP + 4.0);
         }
         rect_solid(TEXT_X, STRIP_Y, 0.5, PROSE_MAX_W, 1.0, RULE);
+        let tab_scale = strip_items
+            .iter()
+            .map(|item| {
+                let title = tab_title(story.as_ref(), item.tab);
+                let room = item.x1 - item.x0 - 4.0;
+                fit_text(&rig, Face::Hint, &title, SCALE_HINT, 0.3, room).1
+            })
+            .fold(SCALE_HINT, f32::min);
         for item in &strip_items {
             let hit =
                 touch.is_some_and(|(bx, by)| (item.x0..=item.x1).contains(&bx) && by >= STRIP_Y);
@@ -2998,9 +3294,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             let (label, scale) = fit_text(
                 &rig,
                 Face::Hint,
-                STRIP_TITLES[item.tab],
-                SCALE_HINT,
-                0.3,
+                &tab_title(story.as_ref(), item.tab),
+                tab_scale,
+                tab_scale,
                 item.x1 - item.x0 - 4.0,
             );
             let w = rig.width(Face::Hint, &label, scale);

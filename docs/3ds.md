@@ -133,9 +133,10 @@ screen and tap on the bottom screen.
 | SELECT | Open the library, or return to the game |
 | START | Exit to the Homebrew Launcher |
 
-The views are Text, Sheet, Map, Inventory, Log, and Saves. The touch page
-turns the reading page and the library list with the `Next page →` and
-`← Previous page` rows.
+The views are Text, Sheet, Map, Inventory, Log, and Saves. A game can add up to two
+views of its own, before Saves. The touch page turns the reading page and the library
+list with the `Next page →` and `← Previous page` rows. On the page of an extension,
+these two stand side by side at the foot of the touch page.
 
 The values of the game's bottom bar show in a thin line at the foot of the
 text, with the page number of a long scene at the right. The values of its
@@ -185,6 +186,16 @@ its label and legend as text on the top screen.
   If the game rejects an action, the reason shows under the prose. Tap
   **Continue** at the end of the fight.
 - At the end of a story, tap **Restart** to play again.
+
+### Extension pages
+
+Some games draw a page with an [extension](reference/extensions.md), such as a
+backpack with slots, or a lock to pick. The touch screen shows what you can tap: the
+pieces of a board, the buttons, and the lists. The top screen shows the text. When
+the touch screen has no room for everything, tap **More** and **Back**.
+
+If the script of a page fails, the top screen shows the error. The inventory, the
+sheet, and the map then show their plain page under it.
 
 ## Save and load
 

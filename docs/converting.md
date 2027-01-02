@@ -117,6 +117,16 @@ trigger kinds and the order of the tests.
 
 The skill reports every approximation in `CONVERSION.md` inside the bundle.
 
+## Mechanics that need a script
+
+Some books have a mechanic that Ink and the rulebook cannot express, such as a
+pack with slots, a card game, or a duel with its own rules. The skill lists each one
+and offers an approximation or an [extension](reference/extensions.md). If you
+choose the extension, the
+[write-extension](https://github.com/fabriziosestito/oink/blob/main/.agents/skills/write-extension/SKILL.md)
+skill writes the script and tests it. You can also ask for that skill on its own:
+describe what the reader sees and what each tap does.
+
 ## Playtest
 
 The skill drives the CLI, not a new engine tool. It runs
@@ -140,7 +150,7 @@ reachable. The skill fixes the bundle until every walk passes.
 The skill makes no engine changes. It keeps your prose verbatim and your
 dice profiles unless you approve a change. Equipment slots and carrying
 limits have no engine support. The skill approximates them with item tags and
-reports each one. Story flags and counters become Ink variables, which the
+reports each one, or proposes an [extension](reference/extensions.md). Story flags and counters become Ink variables, which the
 engine exposes and saves. A book map becomes a map with a label. To show the
 reader's place on it, add the map picture and its spots yourself. See
 [Maps](reference/ui.md#maps).

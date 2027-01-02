@@ -524,6 +524,15 @@ The poison interrupts the round in which the player has lost 3 hit points. The
 toll waits for the fifth round, and it stays silent on a round that ends the
 fight in another way.
 
+## Extensions
+
+| Function | Return value | Behavior |
+| --- | --- | --- |
+| `start_extension(id, argument)` | void | Opens an extension of the game and pauses the story until it ends |
+| `extension_outcome()` | string | How the last extension ended. Empty before the first one ends and while one runs |
+
+See [minigames](extensions.md#minigames) for the knot and the script.
+
 ## Emphasis in prose
 
 Ink has no inline formatting. oink reads a small markup in story text and in

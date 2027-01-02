@@ -1,6 +1,7 @@
 //! External functions bound into every story.
 
 use crate::engine::{CheckRecord, EngineError, Shared};
+use crate::extension::Running;
 use bladeink::story::external_functions::{ExternalFunctionError, ExternalFunctionResult};
 use bladeink::story::Story;
 use bladeink::value_type::ValueType;
@@ -57,7 +58,8 @@ pub(crate) fn bind_external_functions(
             };
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let checks = Checks::new(&state.rulebook, &state.character);
+            let checks =
+                Checks::new(&state.rulebook, &state.character).with_hooks(state.extensions.hooks());
             let result = checks
                 .active(state.dice.as_mut(), &request)
                 .map_err(external_error)?;
@@ -84,7 +86,8 @@ pub(crate) fn bind_external_functions(
             };
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let checks = Checks::new(&state.rulebook, &state.character);
+            let checks =
+                Checks::new(&state.rulebook, &state.character).with_hooks(state.extensions.hooks());
             let result = checks.passive(&request).map_err(external_error)?;
             let pool = state.rulebook.dice.default.clone();
             state.checks.push(CheckRecord {
@@ -120,7 +123,8 @@ pub(crate) fn bind_external_functions(
                 pool: None,
             };
             let guard = state.borrow();
-            let checks = Checks::new(&guard.rulebook, &guard.character);
+            let checks =
+                Checks::new(&guard.rulebook, &guard.character).with_hooks(guard.extensions.hooks());
             let result = checks.passive(&request).map_err(external_error)?;
             int_result(result.value)
         })?;
@@ -139,7 +143,8 @@ pub(crate) fn bind_external_functions(
                 pool: None,
             };
             let guard = state.borrow();
-            let checks = Checks::new(&guard.rulebook, &guard.character);
+            let checks =
+                Checks::new(&guard.rulebook, &guard.character).with_hooks(guard.extensions.hooks());
             let breakdown = checks
                 .breakdown(request.ability, request.tags, request.modifier)
                 .map_err(external_error)?;
@@ -327,40 +332,13 @@ pub(crate) fn bind_external_functions(
             let id = arg_string(args, 0);
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let item = state
-                .rulebook
-                .items
-                .get(&id)
-                .ok_or_else(|| external_error(format!("unknown item `{id}`")))?
-                .clone();
-            let consumable = item.consumable;
-            let effects = item.effects.clone();
-            // Both condition lists apply: the legacy `applies_conditions`
-            // and the `conditions` of the effects block.
-            let mut conditions = item.applies_conditions.clone();
-            conditions.extend(effects.conditions.iter().cloned());
-            let mut used = false;
-            if consumable && state.character.has_item(&id) {
-                for (resource, amount) in &effects.resources {
-                    let changes = if *amount >= 0 {
-                        state
-                            .character
-                            .restore_resource(&state.rulebook, resource, *amount)
-                    } else {
-                        state
-                            .character
-                            .spend_resource(&state.rulebook, resource, -*amount)
-                    };
-                    state.changes.extend(changes);
-                }
-                for condition in conditions {
-                    let changes = state.character.add_condition(&state.rulebook, &condition);
-                    state.changes.extend(changes);
-                }
-                let changes = state.character.consume_item(&id, 1);
-                state.changes.extend(changes);
-                used = true;
-            }
+            ensure(
+                state.rulebook.items.contains_key(&id),
+                format!("unknown item `{id}`"),
+            )?;
+            let changes = state.character.use_item(&state.rulebook, &id);
+            let used = changes.is_some();
+            state.changes.extend(changes.into_iter().flatten());
             bool_result(used)
         })?;
     }
@@ -699,11 +677,12 @@ pub(crate) fn bind_external_functions(
             let id = arg_string(args, 0);
             let mut guard = state.borrow_mut();
             let state = &mut *guard;
-            let result = oink_rulebook::spell::cast(
+            let result = oink_rulebook::spell::cast_with_hooks(
                 &state.rulebook,
                 &mut state.character,
                 &id,
                 state.dice.as_mut(),
+                state.extensions.hooks(),
             )
             .map_err(external_error)?;
             let spell = &state.rulebook.spells[&id];
@@ -743,6 +722,9 @@ pub(crate) fn bind_external_functions(
             if state.combat.is_some() {
                 return Err(external_error("a combat is already running"));
             }
+            if state.running.is_some() {
+                return Err(external_error("an extension is already running"));
+            }
             let mut fight =
                 crate::combat::Fight::new(&state.rulebook, &id).map_err(external_error)?;
             // The fight takes the triggers registered since the last one,
@@ -764,6 +746,39 @@ pub(crate) fn bind_external_functions(
             }
             state.combat = Some(fight);
             void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "start_extension", false, move |_name, args| {
+            let id = arg_string(args, 0);
+            let argument = arg_string(args, 1);
+            let mut guard = state.borrow_mut();
+            let state = &mut *guard;
+            if state.combat.is_some() || state.running.is_some() {
+                return Err(external_error(
+                    "a combat or an extension is already running",
+                ));
+            }
+            let effects = state
+                .extensions
+                .start(&id, &argument, &state.character, &mut state.dice)
+                .map_err(external_error)?;
+            state.apply(effects);
+            state.extension_outcome.clear();
+            state.running = Some(Running {
+                id,
+                text: Vec::new(),
+            });
+            void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "extension_outcome", true, move |_name, _args| {
+            string_result(&state.borrow().extension_outcome)
         })?;
     }
 
@@ -843,14 +858,14 @@ where
                     "passive_check" => "sisi",
                     "passive_value" | "check_breakdown" => "ssi",
                     "spend_resource" | "restore_resource" => "si",
-                    "spend_point" => "ss",
+                    "spend_point" | "start_extension" => "ss",
                     "set_characteristic" | "set_ability" => "si",
                     "add_combat_trigger" => "ssii",
                     "check_die" | "add_xp" => "i",
                     "end_scene" | "check_roll" | "check_score" | "check_target"
                     | "check_margin" | "check_degrees" | "reset_character" | "xp" | "level"
                     | "level_up_ready" | "level_up" | "combat_outcome" | "combat_trigger"
-                    | "enemy_hp" => "",
+                    | "enemy_hp" | "extension_outcome" => "",
                     _ => "s",
                 };
                 if args.len() != signature.len() {

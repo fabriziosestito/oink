@@ -2,14 +2,16 @@
 //!
 //! The block controls presentation only. The engine never reads it. It sets
 //! the two fixed bars (top and bottom), the characters a dialog scene can
-//! speak with, and the maps of the fixed map page. The page layouts
+//! speak with, the maps of the fixed map page, and the pages that extensions
+//! draw. The page layouts
 //! (`prose`, `dialog`, `image`) come from the story's `# mode:` tag, not from
 //! this block. Every field has a default, so a bundle without the block keeps
 //! the player defaults. Unknown fields in the block are rejected.
 
+use crate::pages::{PagesConfig, RawPage};
 use oink_core::oink_rulebook::Rulebook;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// The file name of the document that holds the `ui` block.
@@ -22,6 +24,7 @@ pub struct UiConfig {
     pub bottom_bar: BarConfig,
     pub characters: BTreeMap<String, CharacterConfig>,
     pub maps: BTreeMap<String, MapConfig>,
+    pub pages: PagesConfig,
 }
 
 impl Default for UiConfig {
@@ -36,6 +39,7 @@ impl Default for UiConfig {
             bottom_bar: BarConfig::default(),
             characters: BTreeMap::new(),
             maps: BTreeMap::new(),
+            pages: PagesConfig::default(),
         }
     }
 }
@@ -190,6 +194,14 @@ pub struct SpotConfig {
 struct RawConfig {
     #[serde(default)]
     ui: Option<RawUi>,
+    #[serde(default)]
+    extensions: Vec<RawExtension>,
+}
+
+/// The part of an extension that the `ui` block refers to.
+#[derive(Debug, Deserialize)]
+struct RawExtension {
+    id: String,
 }
 
 /// A bar as written. `buttons` is `None` when the key is absent, so the
@@ -204,16 +216,10 @@ struct RawBar {
 }
 
 impl RawBar {
-    fn into_bar(self, all_buttons: bool) -> BarConfig {
+    fn into_bar(self, default_buttons: Vec<String>) -> BarConfig {
         BarConfig {
             stats: self.stats,
-            buttons: self.buttons.unwrap_or_else(|| {
-                if all_buttons {
-                    default_buttons()
-                } else {
-                    Vec::new()
-                }
-            }),
+            buttons: self.buttons.unwrap_or(default_buttons),
             hidden: self.hidden,
         }
     }
@@ -227,23 +233,22 @@ struct RawUi {
     bottom_bar: Option<RawBar>,
     characters: BTreeMap<String, CharacterConfig>,
     maps: BTreeMap<String, MapConfig>,
+    pages: BTreeMap<String, RawPage>,
 }
 
 impl RawUi {
-    fn resolve(self) -> UiConfig {
-        let default = UiConfig::default();
-        UiConfig {
-            top_bar: self
-                .top_bar
-                .map(|bar| bar.into_bar(false))
-                .unwrap_or(default.top_bar),
+    fn resolve(self, extensions: &BTreeSet<String>) -> Result<UiConfig, UiConfigError> {
+        let pages = PagesConfig::resolve(self.pages, extensions)?;
+        Ok(UiConfig {
+            top_bar: self.top_bar.unwrap_or_default().into_bar(Vec::new()),
             bottom_bar: self
                 .bottom_bar
-                .map(|bar| bar.into_bar(true))
-                .unwrap_or(default.bottom_bar),
+                .unwrap_or_default()
+                .into_bar(pages.buttons()),
             characters: self.characters,
             maps: self.maps,
-        }
+            pages,
+        })
     }
 }
 
@@ -254,7 +259,8 @@ impl UiConfig {
     /// default.
     pub fn from_config(yaml: &str) -> Result<Self, UiConfigError> {
         let raw: RawConfig = serde_yaml::from_str::<Option<RawConfig>>(yaml)?.unwrap_or_default();
-        let config = raw.ui.map(RawUi::resolve).unwrap_or_default();
+        let extensions = raw.extensions.into_iter().map(|it| it.id).collect();
+        let config = raw.ui.unwrap_or_default().resolve(&extensions)?;
         config.validate_structure()?;
         Ok(config)
     }
@@ -315,7 +321,7 @@ impl UiConfig {
 
     fn check_buttons(&self, buttons: &[String]) -> Result<(), UiConfigError> {
         for (index, name) in buttons.iter().enumerate() {
-            if !BarConfig::BUTTONS.contains(&name.as_str()) {
+            if self.pages.view(name).is_none() {
                 return Err(UiConfigError::UnknownButton(name.clone()));
             }
             if buttons[..index].contains(name) {
@@ -331,6 +337,17 @@ impl UiConfig {
 pub enum UiConfigError {
     Yaml(serde_yaml::Error),
     UnknownButton(String),
+    /// A page names an extension that the game does not have.
+    UnknownExtension {
+        page: String,
+        extension: String,
+    },
+    /// An extension cannot draw a page with this name.
+    PageNameTaken(String),
+    PageTitleRequired(String),
+    /// A standard page with a title or an icon.
+    StandardPageFields(String),
+    TooManyPages(usize),
     DuplicateButton(String),
     UnknownResource(String),
     UnknownCharacteristic(String),
@@ -355,6 +372,29 @@ impl fmt::Display for UiConfigError {
                 f,
                 "{CONFIG_FILE} `ui` bar buttons name unknown button `{name}`"
             ),
+            Self::UnknownExtension { page, extension } => write!(
+                f,
+                "{CONFIG_FILE} `ui` page `{page}` names unknown extension `{extension}`"
+            ),
+            Self::PageNameTaken(name) => {
+                write!(
+                    f,
+                    "{CONFIG_FILE} `ui` has a page `{name}`, which an extension cannot draw"
+                )
+            }
+            Self::PageTitleRequired(name) => {
+                write!(
+                    f,
+                    "{CONFIG_FILE} `ui` page `{name}` is new, so it needs a title"
+                )
+            }
+            Self::StandardPageFields(name) => write!(
+                f,
+                "{CONFIG_FILE} `ui` page `{name}` is a standard page and takes only an extension"
+            ),
+            Self::TooManyPages(most) => {
+                write!(f, "{CONFIG_FILE} `ui` can add at most {most} new pages")
+            }
             Self::DuplicateButton(name) => {
                 write!(f, "{CONFIG_FILE} `ui` bar buttons list `{name}` twice")
             }
@@ -560,7 +600,7 @@ ui:
 
     #[test]
     fn the_old_blocks_are_rejected() {
-        for block in ["reader", "layout", "pages", "status", "theme"] {
+        for block in ["reader", "layout", "status", "theme"] {
             let yaml = format!("ui:\n  {block}: {{}}\n");
             let error = UiConfig::from_config(&yaml).unwrap_err();
             assert!(error.to_string().contains("unknown field"), "{error}");

@@ -10,9 +10,11 @@ use kobo_sdk::{
     Chrome, Context, DisplayMetrics, Glyph, RowLead, Screen, ScreenBuilder, TilePicture,
 };
 
+use crate::extension::{self, Part, Placed, Sheet};
 use crate::pages::{self, Block};
 use crate::story::Story;
 use crate::{App, Panel, View, DEMO_LABEL, SLOTS};
+use oink_core::Component;
 use oink_ui::map::MapView;
 
 impl App {
@@ -25,8 +27,121 @@ impl App {
         if matches!(self.view, View::Panel(Panel::Map)) {
             self.prepare_map(context);
         }
+        self.prepare_extension(context);
         let screen = self.screen(context);
         context.set_screen(screen);
+    }
+
+    /// The pages of the extension page on show, or nothing for another view.
+    pub fn lay_out_extension(&self, metrics: DisplayMetrics) -> Option<Sheet> {
+        let story = self.story.as_ref()?;
+        let mut plain_page = false;
+        let (notes, page) = match &self.view {
+            View::Reading => (&story.blocks, story.scene.extension.clone()?),
+            View::Page(name) => (
+                &story.page_notes,
+                story.extension_page(name).unwrap_or_else(|text| {
+                    plain_page = Panel::from_name(name).is_some();
+                    Component::Text { text, dim: true }
+                }),
+            ),
+            _ => return None,
+        };
+        let source = extension::source_of(&(
+            (&self.view, notes, &page, plain_page),
+            (&self.notice, self.more_open, self.title_line(story)),
+            (story.top_values(), story.bottom_values()),
+        ));
+        let actions = page.actions().into_iter().map(str::to_owned).collect();
+        if let Some(sheet) = self.sheet.as_ref().filter(|sheet| sheet.source == source) {
+            return Some(Sheet::new(sheet.pages.clone(), actions, source));
+        }
+        self.art.trim();
+        let mut parts: Vec<Part> = notes.iter().cloned().map(Part::Block).collect();
+        parts.extend(extension::parts(&page, &story.images, &self.art, metrics));
+        let mut parts = extension::spread_captions(parts, metrics, &self.art);
+        if plain_page {
+            parts.push(Part::PlainPage);
+        }
+        let fits = |parts: &[Part], many: bool| {
+            let screen = self
+                .extension_builder(
+                    story,
+                    parts,
+                    (0, if many { 2 } else { 1 }),
+                    metrics,
+                    &extension::stand_in,
+                )
+                .build();
+            extension::fits(&screen, metrics)
+        };
+        Some(Sheet::new(
+            extension::paginate(parts, metrics, &fits),
+            actions,
+            source,
+        ))
+    }
+
+    fn extension_screen(&self, context: &Context, page: usize) -> Screen {
+        let (Some(story), Some(sheet)) = (&self.story, &self.sheet) else {
+            return ScreenBuilder::new("empty")
+                .top_bar("oink")
+                .empty_state("No page is open.")
+                .build();
+        };
+        let parts = sheet.pages.get(page).map_or(&[][..], Vec::as_slice);
+        self.extension_builder(
+            story,
+            parts,
+            (page, sheet.pages.len()),
+            context.metrics(),
+            &|drawing, _, _| sheet.picture(drawing),
+        )
+        .build()
+    }
+
+    fn extension_builder(
+        &self,
+        story: &Story,
+        parts: &[Part],
+        (index, count): (usize, usize),
+        metrics: DisplayMetrics,
+        picture: &dyn Fn(&Placed, u32, u32) -> Option<TilePicture>,
+    ) -> ScreenBuilder {
+        let builder = ScreenBuilder::new("extension")
+            .reading(true)
+            .owns_back(true);
+        let (mut builder, turns) = match &self.view {
+            View::Page(name) => (
+                builder.top_bar(story.page_title(name).unwrap_or(name)),
+                ("panel-back", "panel-next"),
+            ),
+            _ => (
+                value_line(
+                    top_buttons(
+                        builder.top_bar(self.title_line(story)),
+                        story,
+                        self.more_open,
+                    ),
+                    &story.top_values(),
+                ),
+                ("page-back", "page-next"),
+            ),
+        };
+        builder = extension::add_parts(builder, parts, metrics, &self.art, picture);
+        if !matches!(self.view, View::Page(_)) {
+            builder = bottom_line(builder.fill(), &story.bottom_values());
+        }
+        if count > 1 {
+            builder = builder.page_turns(turns.0, turns.1).page_position(
+                u16::try_from(index + 1).unwrap_or(u16::MAX),
+                u16::try_from(count).unwrap_or(u16::MAX),
+            );
+        }
+        if let Some((level, message)) = &self.notice {
+            builder = builder.banner(*level, message);
+        }
+        builder
     }
 
     fn screen(&self, context: &Context) -> Screen {
@@ -34,6 +149,7 @@ impl App {
             View::Library => self.library_screen(context),
             View::Loading => self.loading_screen(),
             View::Reading => self.reading_screen(context),
+            View::Page(_) => self.extension_screen(context, self.panel_page),
             View::Panel(panel) => self.panel_screen(context, panel),
             View::Menu => self.menu_screen(context),
             View::Item(_) => self.item_screen(context),
@@ -131,6 +247,9 @@ impl App {
         };
         if story.ended() {
             return self.ending_screen(context, story);
+        }
+        if story.scene.extension.is_some() {
+            return self.extension_screen(context, story.page);
         }
         let pages = reading_pages(self, context, story);
         let page = story.page.min(pages.len().saturating_sub(1));
@@ -514,7 +633,7 @@ pub fn reading_builder(
         .top_bar(app.title_line(story))
         .reading(true)
         .owns_back(true);
-    builder = top_buttons(builder, &story.buttons(), app.more_open);
+    builder = top_buttons(builder, story, app.more_open);
     builder = value_line(builder, &story.top_values());
     if let (Some(mm), Some(picture)) = (page.picture_mm, app.picture()) {
         builder = builder.picture(*picture, mm);
@@ -541,13 +660,13 @@ pub fn reading_builder(
     builder
 }
 
-fn top_buttons(builder: ScreenBuilder, buttons: &[String], more_open: bool) -> ScreenBuilder {
-    let named: Vec<(String, &str)> = buttons
+fn top_buttons(builder: ScreenBuilder, story: &Story, more_open: bool) -> ScreenBuilder {
+    let named: Vec<(String, &str)> = story
+        .buttons()
         .iter()
-        .filter_map(|name| match panel_action(name) {
-            Some(panel) => Some((format!("panel.{}", panel.button()), panel.label())),
-            None if name == "menu" => Some(("menu".to_owned(), "Save")),
-            None => None,
+        .filter_map(|name| match name.as_str() {
+            "menu" => Some(("menu".to_owned(), "Save")),
+            name => Some((format!("panel.{name}"), story.page_title(name)?)),
         })
         .collect();
     if named.len() <= kobo_ui::MAX_BAR_ACTIONS {
@@ -972,11 +1091,6 @@ pub fn bundle_label(name: &str) -> String {
         .to_owned()
 }
 
-/// The action that opens a panel, when `name` is one this player knows.
-pub fn panel_action(name: &str) -> Option<Panel> {
-    Panel::from_name(name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -992,13 +1106,6 @@ mod tests {
         assert_eq!(bundle_label("high-pass.oink"), "high-pass");
         assert_eq!(bundle_label(".hidden.oink"), "hidden");
         assert_eq!(bundle_label("plain"), "plain");
-    }
-
-    #[test]
-    fn panel_names_map_to_panels() {
-        assert_eq!(panel_action("sheet"), Some(Panel::Sheet));
-        assert_eq!(panel_action("menu"), None);
-        assert_eq!(Panel::Inventory.label(), "Inventory");
     }
 
     /// The longest plain text whose block fits in `room` pixels.

@@ -6,8 +6,9 @@ sidebar_position: 1
 # YAML reference
 
 The engine loads `config.yaml` and `rulebook.yaml` as two separate documents.
-`config.yaml` requires a string `title`. All sections below belong to
-`rulebook.yaml`. Each section is optional unless a referenced definition
+`config.yaml` requires a string `title`. It also accepts a `ui` block, described
+in [UI configuration](ui.md), and an `extensions` list, described in
+[Extensions](extensions.md). All sections below belong to `rulebook.yaml`. Each section is optional unless a referenced definition
 needs it.
 
 ## IDs and display names
@@ -189,7 +190,7 @@ expire when a condition expires or when a scene ends.
 
 Items accept `name`, `description`, `image`, `tags`, `modifiers`, a
 nonnegative integer `weight` (default 0), `consumable` (default false),
-`applies_conditions`, and `effects`. Each condition in `applies_conditions`
+`applies_conditions`, `effects`, and `data`. Each condition in `applies_conditions`
 must exist in the rulebook. `image` is a picture file, relative to the bundle
 directory. The picture can be a PNG, a PGM, or a PPM. A player that draws
 pictures shows the picture on the item detail page. A missing or unreadable
@@ -227,7 +228,9 @@ conditions:
 The inventory stores item IDs with a count for each one. Repeated additions
 form a stack. The inventory has no equipment slots. Carried items supply
 modifiers and tags. Weight is metadata, and the engine enforces no carrying
-limit.
+limit. An [extension](extensions.md) can add slots, and can stop an item from
+adding its modifiers. `data` is a free map of values that only an extension
+reads.
 
 For a carried consumable, `use_item()` applies the `effects.resources`
 amounts and the conditions of `applies_conditions` and `effects.conditions`.

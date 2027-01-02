@@ -37,17 +37,29 @@ engine.
 ```rust
 pub struct Config {
     pub title: String,
+    pub extensions: Vec<ExtensionConfig>,
 }
 
 pub struct GameData {
     pub config: Config,
     pub rulebook: Rc<Rulebook>,
     pub warnings: Vec<String>,
+    pub scripts: BTreeMap<String, String>,
 }
 ```
 
-These are the public names. `GameData` holds the fixed definitions, not the
+These are the public names. `Config::from_yaml(text)` parses the configuration
+alone. `GameData` holds the fixed definitions, not the
 live character. The `Rc` shares one `Rulebook` allocation within a thread.
+`GameData::with_scripts(scripts)` adds the source of each
+[extension](extensions.md), keyed by its path in the config. `Bundle` and
+`Archive` do this on their own.
+
+The `extensions` feature of `oink-core` and `oink-bundle` adds the script
+runtime. Without it, a game that declares an extension fails to load with
+`EngineError::Story`. A player with the feature sets
+`oink_core::memory::Counted` as its `#[global_allocator]`, so the runtime can limit
+the memory of a script.
 
 ## Engine
 
@@ -56,7 +68,7 @@ live character. The `Rc` shares one `Rulebook` allocation within a thread.
 | `Engine::new(source, data)` | `Result<Engine, EngineError>` | Compiles the source, loads the story, builds the character, and binds functions |
 | `Engine::from_json(json, data)` | `Result<Engine, EngineError>` | Loads precompiled story JSON with the same character and bindings |
 | `start(&mut self)` | `Result<Event, EngineError>` | Advances to the first choice or ending. It does not reset a used engine |
-| `choose(&mut self, index)` | `Result<Event, EngineError>` | Selects a zero-based choice and advances the story |
+| `choose(&mut self, index)` | `Result<Event, EngineError>` | Selects a zero-based choice and advances the story. In a game with extensions, an error leaves the engine where it was |
 | `character(&self)` | `Ref<'_, Character>` | Borrows the live character for reading |
 | `map_marks(&self)` | `Ref<'_, MapMarks>` | Borrows the map marks for reading |
 | `story_variables(&self)` | `BTreeMap<String, StoryValue>` | Returns the exposed Ink global variables, sorted by name |
@@ -71,6 +83,9 @@ live character. The `Rc` shares one `Rulebook` allocation within a thread.
 | `take_checks(&mut self)` | `Vec<CheckRecord>` | Returns and empties the queue of check records |
 | `snapshot(&self)` | `Result<String, EngineError>` | Writes the story, the character, the dice, the fight state, the map marks, and the last event as one JSON save |
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
+| `extension_page(&self, id, map)` | `Result<Component, EngineError>` | Returns the page of an extension. `map` is an `Option<&PageMap>`, which `oink_ui::page_map` builds |
+| `extension_input(&mut self, id, map, action)` | `Result<(), EngineError>` | Sends one action of that page to the extension. Read the page and `take_changes()` again after it |
+| `play_extension(&mut self, action)` | `Result<Event, EngineError>` | Sends one action of an `Event::Extension` page. After an error the extension waits where it was |
 | `last_event(&self)` | `Option<&Event>` | Returns the last event the story produced |
 
 Drop the `character()` and `map_marks()` borrows before you advance or mutate
@@ -88,7 +103,9 @@ the story state, including the Ink story variables, the `Character`, the dice
 state, the last `Event`, the fight state, the map marks, and a checksum of that
 payload.
 A save without map marks has no `map_marks` field, so a save written before
-the marks existed still loads with its checksum. The fight state
+the marks existed still loads with its checksum. The same holds for the
+`extensions` field, which holds the state of each script, and for the fields of
+a running extension. The fight state
 covers the running `combat`, the `last_fight` with its outcome, the
 `fight_over` flag, and the triggers waiting for the next fight. A save made
 mid-fight restores the same round. A save made between a trigger
@@ -146,6 +163,8 @@ pub enum Event {
         round: Vec<String>,
         actions: Vec<CombatAction>,
     },
+    /// An extension is running. `text` carries the paused scene.
+    Extension { text: Vec<String>, page: Component },
 }
 
 pub enum EngineError {
@@ -229,6 +248,11 @@ root re-exports them. `Names::label(Section)` reads a configurable display label
 threshold table. Load through `Rulebook::load()` so that the thresholds are
 sorted.
 `DifficultyRef::resolve(&rulebook)` resolves a numeric or named difficulty.
+
+`CheckHooks` lets a host add rules to the checks of the hero. `inactive_items`
+names the carried items that do not count, and `modifiers` returns extra
+breakdown entries. Pass it to `Checks::with_hooks` or `spell::cast_with_hooks`.
+The engine uses it for the extensions.
 
 ## Checks and dice
 
@@ -347,6 +371,7 @@ applies the grants. `oink-rulebook` has no persistence or display code. The
 | `add_item`, `add_perk`, `add_condition`, `enter_environment`, `add_tag` | Take `&rulebook` and an ID, and return `Vec<StateChange>` |
 | `remove_item`, `remove_perk`, `remove_condition`, `clear_environment`, `remove_tag` | Take an ID and return `Vec<StateChange>` |
 | `consume_item(id, amount)` | Removes up to `amount` units, clears the stack at zero, and returns a notice |
+| `use_item(&rulebook, id)` | Uses one consumable: applies its effects and removes it. Returns `None` when the item is not consumable or not carried |
 | `add_timed_condition(&rulebook, id, Option<u32>)` | Overrides the configured duration. A changed duration returns a refresh notice |
 | `apply_grants(&rulebook)` | Adds the missing grants until no grant is missing |
 | `can_spend_resource(&rulebook, id, amount)` | Tests whether a full nonnegative payment fits |
@@ -368,9 +393,7 @@ applies the grants. `oink-rulebook` has no persistence or display code. The
 The Rust mutators accept unknown item, perk, condition, tag, and environment
 IDs. The caller must validate the IDs. The Ink bindings validate the IDs of
 added items, perks, conditions, and environments before they call those
-mutators. `Character` has no `use_item()` method. The Ink `use_item()`
-binding applies the resource effects and the conditions of the item, then
-calls `consume_item()`.
+mutators.
 
 ## Spell API
 
@@ -520,7 +543,9 @@ still shows each hit and the hit points.
 `Header::new` builds the flat bar values. `Panel::sheet`, `Panel::inventory`,
 and `Panel::log` wrap to a column count. `Pager` splits the lines into pages by
 row count and keeps the page breaks of the panel. `View` names the fixed pages
-a reader shows: `Sheet`, `Map`, `Inventory`, `Log`, and `Menu`.
+a reader shows: `Sheet`, `Map`, `Inventory`, `Log`, and `Menu`. `View::New` is a
+page that an extension adds. `UiConfig::pages` names the extension, the title, and
+the button of each page.
 
 The `map` module is always compiled too. It builds the map page and marks
 the map picture:
@@ -601,15 +626,18 @@ let mut engine = archive.load(Some(7))?;
 `Archive::pack` needs the `fs` feature and compiles `story.ink` on the host.
 It collects `cover.png`, every `image:` and `portrait:` path in the two YAML
 documents, and every `# image:` tag in the story. The scan reads the story
-tags with the tag rules of the engine. The tag key may be in any case, the
+tags with the tag rules of the engine. It also collects the script and the
+`pictures` of each extension. An archive with scripts has version 2 and a
+`scripts` map from a path to its source. An archive without scripts keeps
+version 1, so an older player still opens it. The tag key may be in any case, the
 spacing is free, and the path may contain spaces. A compiled story stores its
 tags as output tokens. The scan reads those tokens too, so a bundle with only
 `story.ink.json` keeps its pictures. A referenced picture that is missing is
 an error. Picture paths must stay inside the bundle.
-`Archive::fingerprint` returns a stable 64-bit hash of the story and the
-rulebook. A player uses the hash to refuse a save written against other
-definitions. The hash leaves out the config, because the presentation does
-not change the saved state.
+`Archive::fingerprint` returns a stable 64-bit hash of the story, the
+rulebook, the scripts, and the `id` and `script` of each extension. A player uses
+the hash to refuse a save written against other definitions. The hash leaves out the
+rest of the config, because the presentation does not change the saved state.
 `Archive::decode` checks the format, the version, the picture paths, and the
 content limit, and reports a failure as `ArchiveError`. Two limits apply. The
 raw content must stay at or under 24 MiB before base64. The serialized

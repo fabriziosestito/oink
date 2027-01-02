@@ -1,6 +1,6 @@
 ---
 name: convert-gamebook
-version: 1.1.0
+version: 1.2.0
 description: |
   Convert an existing gamebook (PDF, EPUB, HTML, or text) into a playable
   oink bundle: story.ink scenes, rulebook.yaml rules, config.yaml ui, and
@@ -111,6 +111,22 @@ health resource to a bar in the ui block so the player sees it. After the
 approved additions, re-run the scratch load check from Phase 1 on the updated
 files: combat validation only runs when a rulebook holds enemies.
 
+### Mechanics that need an extension
+
+Some books have a mechanic that Ink and the rulebook cannot express: a pack with
+slots, a board or a card game, a fight with its own rules. An
+[extension](../../../docs/reference/extensions.md) is a script in the bundle that
+can do it. List these mechanics for the user with the section numbers, and give
+two options for each:
+
+- The nearest approximation from `references/mapping.md`.
+- An extension, with one line about what the reader would see and do.
+
+Use an extension only after the user chooses it. Then load the
+`write-extension` skill, and give it the rules of the book word for word. Convert
+the rest of the book first, with the approximation in place, so that the bundle
+plays before the script exists.
+
 ## Phase 5: generate the bundle
 
 Write the four parts. Follow every recipe in `references/mapping.md`.
@@ -219,5 +235,6 @@ Every walk and the audit must pass. Then run `make test` and `make lint`.
 - Do not invent rulebook definitions without approval.
 - Do not change the combat engine, add a new crate, or add a new playtest
   engine tool.
+- Do not write an extension for a mechanic that the user did not approve.
 - Do not run the conversion against the demo bundle.
 - Do not commit the venv, the workdir, or converted copyrighted text.

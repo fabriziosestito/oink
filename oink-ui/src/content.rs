@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use oink_core::markup::{self, Emphasis, Run};
 use oink_core::oink_rulebook::{Character, Rulebook};
-use oink_core::{CheckRecord, Combatant, Event};
+use oink_core::{CheckRecord, Combatant, Component, Event};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::config::{Stat, StatKind};
@@ -76,6 +76,8 @@ pub enum View {
     Inventory,
     Log,
     Menu,
+    /// A page that an extension adds, by its index in [`crate::PagesConfig`].
+    New(usize),
 }
 
 /// The tone of a span, mapped to a theme colour by the renderer.
@@ -201,6 +203,9 @@ pub struct Scene {
     pub checks: Vec<CheckRecord>,
     /// The fight a combat scene shows, with its fighters and round log.
     pub combat: Option<CombatScene>,
+    /// The page of a running extension. Its actions are also in `choices`, in
+    /// the same order, for a player that does not draw the page.
+    pub extension: Option<Component>,
     /// Choice text, each parsed into emphasis runs.
     pub choices: Vec<Vec<Run>>,
     /// True for the story ending.
@@ -222,6 +227,7 @@ impl Default for Scene {
             paragraphs: Vec::new(),
             checks: Vec::new(),
             combat: None,
+            extension: None,
             choices: Vec::new(),
             ending: false,
         }
@@ -260,6 +266,7 @@ impl Scene {
                     .collect(),
                 checks,
                 combat: None,
+                extension: None,
                 choices: choices
                     .iter()
                     .map(|choice| markup::parse(&choice.text))
@@ -311,6 +318,20 @@ impl Scene {
                         .map(|action| markup::parse(action.label()))
                         .collect()
                 },
+                ..Self::default()
+            },
+            Event::Extension { text, page } => Self {
+                paragraphs: text
+                    .iter()
+                    .map(|paragraph| markup::parse(paragraph))
+                    .collect(),
+                checks,
+                choices: page
+                    .choices()
+                    .iter()
+                    .map(|(label, _)| markup::parse(label))
+                    .collect(),
+                extension: Some(page.clone()),
                 ..Self::default()
             },
         }
@@ -369,6 +390,9 @@ impl Scene {
                     lines.extend(wrap_text(&text, columns, Tone::Dim));
                 }
             }
+        }
+        for text in self.extension.iter().flat_map(Component::lines) {
+            lines.extend(wrap_text(&text, columns, Tone::Dim));
         }
         if !self.choices.is_empty() {
             if !lines.is_empty() {

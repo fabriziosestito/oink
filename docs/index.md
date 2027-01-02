@@ -39,6 +39,8 @@ label. We personally recommend
      uses.
    - [UI configuration](reference/ui.md) for the bars, the portraits, and the
      maps.
+   - [Extensions](reference/extensions.md) for custom pages, custom
+     rules, and minigames.
 
 To start from a book that you own, see [Convert a gamebook](converting.md).
 

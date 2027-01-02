@@ -1,5 +1,6 @@
 import { call, listen } from './host.js';
 import { el, icons, marks, pieces } from './dom.js';
+import { extensionPage, picturesOf } from './extension.js';
 import { forgetGame, gamePicture, ownPicture } from './pictures.js';
 import { animated, change, choices, settings } from './settings.js';
 import { phosphors, SEPIA, themes } from './themes.js';
@@ -148,8 +149,10 @@ function panelShown() {
   if (state.page.picture) return 'picture';
   const offered = state.page.buttons;
   if (state.page.map && offered.includes('map')) return 'map';
-  return offered.find((name) => name in PANELS) ?? 'sheet';
+  return offered.find((name) => titleOf(name)) ?? 'sheet';
 }
+
+const titleOf = (name) => state.page.pages[name]?.title ?? PANELS[name];
 
 function running(list, title) {
   const shown = values(list);
@@ -171,19 +174,19 @@ function menuButton() {
 
 function tabs() {
   const { page } = state;
-  const names = page.buttons.filter((name) => name in PANELS);
+  const names = page.buttons.filter(titleOf);
   const shown = panelShown() ?? 'story';
   const first = state.spread ? (page.picture ? [['picture', 'Picture']] : []) : [['story', 'Story']];
   return el(
     'nav',
     { class: 'tabs' },
-    [...first, ...names.map((name) => [name, PANELS[name]])].map(([name, label]) =>
+    [...first, ...names.map((name) => [name, titleOf(name)])].map(([name, label]) =>
       el('button', {
         class: 'medal',
         'aria-label': label,
         title: label,
         'aria-pressed': String(name === shown),
-        html: icons[name],
+        html: icons[page.pages[name]?.icon ?? name],
         onclick: () => showPanel(name),
       }),
     ),
@@ -224,6 +227,8 @@ function storyBody() {
         choice('Return to the shelf', closeGame),
       ]),
     );
+  } else if (page.extension) {
+    body.push(extensionPage(page.extension, { pictures: state.pictures, send: (action) => sendAction('play_extension', { action }) }));
   } else {
     body.push(state.pickingChoiceIndex === null ? storyChoices() : pickChoices());
   }
@@ -302,7 +307,12 @@ function panel(name) {
   if (name === 'picture') {
     return { kind: 'picture', body: [figure(page.picture.name, page.picture.alt, 'plate-page')] };
   }
-  const title = el('h2', {}, PANELS[name]);
+  const title = el('h2', {}, titleOf(name));
+  const drawn = page.pages[name];
+  if (drawn) {
+    const send = (action) => sendAction('extension_input', { page: name, action });
+    return { kind: name, body: [title, extensionPage(drawn.content, { pictures: state.pictures, send })] };
+  }
   const body = {
     sheet: () =>
       page.sheet.map((group) =>
@@ -446,24 +456,48 @@ const RELOADS_THE_GAME = ['open_game', 'restart'];
 function step(command, args) {
   return alone(async () => {
     const page = await ask(command, args);
+    if (page !== FAILED) await show(page, command);
+  });
+}
+
+async function show(page, command) {
+  if (page.warning) toast(page.warning);
+  const release = RELOADS_THE_GAME.includes(command) ? forgetGame() : () => {};
+  const pictures = await loadPictures(page);
+  for (const roll of page.rolls) await showRoll(roll);
+  await move(true, () => {
+    state.page = page;
+    state.pictures = pictures;
+    state.pickingChoiceIndex = null;
+    state.at = { left: 0, right: 0 };
+    if (command === 'open_game' || !state.spread || page.picture) state.chosenPanel = null;
+  });
+  release();
+}
+
+function sendAction(command, args) {
+  return alone(async () => {
+    const page = await ask(command, args);
     if (page === FAILED) return;
+    if (command === 'play_extension' && !page.extension) {
+      await show(page, command);
+      return;
+    }
     if (page.warning) toast(page.warning);
-    const release = RELOADS_THE_GAME.includes(command) ? forgetGame() : () => {};
-    const pictures = await loadPictures(page);
-    for (const roll of page.rolls) await showRoll(roll);
-    await move(true, () => {
-      state.page = page;
-      state.pictures = pictures;
-      state.pickingChoiceIndex = null;
-      state.at = { left: 0, right: 0 };
-      if (command === 'open_game' || !state.spread || page.picture) state.chosenPanel = null;
-    });
-    release();
+    const controls = () => [...document.querySelectorAll('.extension [data-action]')];
+    const place = controls().findIndex((node) => node.dataset.action === args.action);
+    // The story did not move, so its dice do not roll again.
+    state.pictures = await loadPictures(page);
+    state.page = { ...page, rolls: [] };
+    paint();
+    const now = controls();
+    const same = now.find((node) => node.dataset.action === args.action) ?? now[Math.min(place, now.length - 1)];
+    same?.focus({ preventScroll: true });
   });
 }
 
 async function loadPictures(page) {
-  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image)].filter(Boolean);
+  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image), ...[...Object.values(page.pages).map(({ content }) => content), page.extension].filter(Boolean).flatMap(picturesOf)].filter(Boolean);
   const pictures = {};
   for (const name of new Set(names)) pictures[name] = await gamePicture(name, pictureStyle()).catch(() => null);
   return pictures;

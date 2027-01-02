@@ -11,8 +11,11 @@ build:
 run:
 	cargo run -p oink-cli -- run examples/high-pass $(ARGS)
 
+# The second run builds the libraries without their extra features, like a
+# player that leaves them out.
 test:
 	cargo test --workspace
+	cargo test -p oink-core -p oink-bundle -p oink-ui
 
 check:
 	cargo check --workspace
@@ -22,6 +25,7 @@ fmt:
 
 lint:
 	cargo clippy --workspace -- -D warnings
+	cargo clippy -p oink-core -p oink-bundle -p oink-ui --all-targets -- -D warnings
 
 clean:
 	cargo clean

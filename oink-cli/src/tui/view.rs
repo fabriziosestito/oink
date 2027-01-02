@@ -18,13 +18,17 @@ use oink_bundle::THE_END;
 
 use super::app::{App, Screen, Side, Status};
 use super::dice::{self, DiceArt};
+use super::extension::ExtensionView;
 use super::map::MapArt;
 use super::text;
 use super::theme::Theme;
+use super::Loader;
 
 pub struct ComposedArt {
     pub dice: DiceArt,
     pub map: MapArt,
+    /// The pictures on the pages of extensions.
+    pub pages: Loader,
 }
 
 impl ComposedArt {
@@ -32,6 +36,7 @@ impl ComposedArt {
         Self {
             dice: DiceArt::new(painter.clone()),
             map: MapArt::new(dir, painter.clone()),
+            pages: Loader::new(dir, painter.clone()),
         }
     }
 }
@@ -77,11 +82,8 @@ pub fn draw(
     .areas(area);
     let title = match app.screen {
         Screen::Cover => String::new(),
-        Screen::Panel(View::Sheet) => "Sheet".to_string(),
         Screen::Panel(View::Map) => app.map_title(),
-        Screen::Panel(View::Inventory) => "Inventory".to_string(),
-        Screen::Panel(View::Log) => "Log".to_string(),
-        Screen::Panel(_) => String::new(),
+        Screen::Panel(view) => app.pages.title(view).to_string(),
         Screen::Menu => "Menu".to_string(),
         Screen::Item => app.detail_title(),
         Screen::Dice => app
@@ -94,12 +96,22 @@ pub fn draw(
             .map(|view| view.enemy.name.clone())
             .unwrap_or_else(|| "Combat".to_string()),
         Screen::CombatPick(kind) => kind.title().to_string(),
-        Screen::Page | Screen::End => app.title.clone(),
+        Screen::Page | Screen::End | Screen::Extension => app.title.clone(),
     };
     draw_header(frame, header, &title, app, theme);
     let column = column(body);
     match app.screen {
         Screen::Cover => draw_cover(frame, column, app, theme, cover),
+        Screen::Extension => {
+            if let Some(view) = &mut app.story_extension {
+                draw_extension(frame, column, view, theme, &mut composed.pages);
+            }
+        }
+        Screen::Panel(_) if app.extension.is_some() => {
+            if let Some(view) = &mut app.extension {
+                draw_extension(frame, column, view, theme, &mut composed.pages);
+            }
+        }
         Screen::Panel(View::Map) => draw_map(frame, column, app, theme, &mut composed.map),
         Screen::Panel(view) => draw_panel(frame, column, app, theme, view),
         Screen::Menu => draw_menu(frame, column, app, theme),
@@ -111,6 +123,27 @@ pub fn draw(
     }
     if footer_height > 0 {
         draw_footer(frame, footer, app, theme);
+    }
+}
+
+/// The page of an extension. A picture covers its name when it is ready.
+fn draw_extension(
+    frame: &mut Frame,
+    column: Rect,
+    view: &mut ExtensionView,
+    theme: &Theme,
+    pages: &mut Loader,
+) {
+    view.draw(frame.buffer_mut(), column, theme, pages.draws_small());
+    for (name, area) in view.pictures() {
+        let key = format!("{name} {}x{}", area.width, area.height);
+        pages.want_copy(&key, name);
+        if let Art::Ready(picture) = pages.art(Some(&key)) {
+            for position in area.positions() {
+                frame.buffer_mut()[position].set_symbol(" ");
+            }
+            picture.render(frame, *area);
+        }
     }
 }
 
@@ -168,6 +201,17 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             "1-9 · ↑↓ · Enter · q",
             "q",
         ],
+        Screen::Extension => &[
+            "arrows move · Enter select · q quit",
+            "arrows · Enter · q",
+            "q",
+        ],
+        Screen::Panel(_) if app.extension.is_some() => &[
+            "arrows move · Enter select · Backspace back · q quit",
+            "arrows · Enter · Backspace · q",
+            "Backspace · q",
+            "q",
+        ],
         Screen::Panel(View::Inventory) => &[
             "↑↓ select · Enter open · PgUp/PgDn page · Backspace back · q quit",
             "↑↓ · Enter · Backspace · q",
@@ -215,7 +259,7 @@ fn draw_bar(
     frame: &mut Frame,
     area: Rect,
     status: &Status,
-    buttons: &[View],
+    buttons: &[(View, String)],
     hints: &[&str],
     theme: &Theme,
 ) -> Vec<(View, Rect)> {
@@ -1614,6 +1658,7 @@ mod tests {
             bottom_bar: ui.bottom_bar,
             characters: ui.characters,
             maps: ui.maps,
+            pages: ui.pages,
             marks: crate::tui::theme::Marks::Unicode,
         };
         let saves = crate::saves::Saves::new(std::env::temp_dir().join("oink-map-view-saves"), 3);

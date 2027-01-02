@@ -11,10 +11,10 @@ use std::rc::Rc;
 use oink_bundle::Archive;
 use oink_core::data::GameData;
 use oink_core::oink_rulebook::{Character, Rulebook, StateChange};
-use oink_core::{CheckRecord, Engine, Event};
+use oink_core::{CheckRecord, Component, Engine, Event, PageMap};
 use oink_ui::config::UiConfig;
 use oink_ui::content::{self, Log, Scene};
-use oink_ui::map::MapView;
+use oink_ui::map::{page_map, MapView};
 use oink_ui::reader;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,8 @@ pub struct Story {
     /// The active checks whose dice the scene asks to show as pictures, in
     /// roll order. Empty for a scene that keeps the text line.
     pub dice_queue: VecDeque<CheckRecord>,
+    /// What the last action of an extension page changed.
+    pub page_notes: Vec<Block>,
 }
 
 impl Story {
@@ -61,7 +63,7 @@ impl Story {
         } else {
             data.config.title.clone()
         };
-        let mut engine = Engine::from_json(&archive.story_json, data)
+        let mut engine = Engine::from_json(&archive.story_json, data.with_scripts(archive.scripts))
             .map_err(|error| format!("the story does not load: {error}"))?;
         if let Some(seed) = seed {
             engine.set_seed(seed);
@@ -86,6 +88,7 @@ impl Story {
             page: 0,
             active_map: None,
             dice_queue: VecDeque::new(),
+            page_notes: Vec::new(),
         };
         for warning in warnings {
             story.log.push(warning);
@@ -106,6 +109,72 @@ impl Story {
             .map_err(|error| format!("that choice does not work: {error}"))?;
         self.after(event);
         Ok(())
+    }
+
+    /// Send an action of the page that the story opened to its extension.
+    pub fn play_extension(&mut self, action: &str) -> Result<(), String> {
+        let event = self
+            .engine
+            .play_extension(action)
+            .map_err(|error| format!("that does not work: {error}"))?;
+        let page = self.page;
+        self.after(event);
+        if self.scene.extension.is_some() {
+            self.page = page;
+        }
+        Ok(())
+    }
+
+    /// The content of the page `name`, which an extension draws.
+    pub fn extension_page(&self, name: &str) -> Result<Component, String> {
+        let id = self.extension_of(name)?;
+        self.engine
+            .extension_page(id, self.page_map().as_ref())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Send an action of the page `name` to its extension.
+    pub fn extension_input(&mut self, name: &str, action: &str) -> Result<(), String> {
+        let id = self.extension_of(name)?.to_owned();
+        let map = self.page_map();
+        self.engine
+            .extension_input(&id, map.as_ref(), action)
+            .map_err(|error| format!("that does not work: {error}"))?;
+        let changes = self.engine.take_changes();
+        self.page_notes = notice_blocks(&changes, &self.rulebook);
+        self.log_changes(&changes);
+        Ok(())
+    }
+
+    fn extension_of(&self, name: &str) -> Result<&str, String> {
+        self.ui
+            .pages
+            .extension(name)
+            .ok_or_else(|| format!("no extension draws the page {name}"))
+    }
+
+    fn page_map(&self) -> Option<PageMap> {
+        let id = self.active_map.as_deref()?;
+        Some(page_map(&self.ui.maps, id, &self.engine.map_marks()))
+    }
+
+    /// The pages that a button can open, by name.
+    pub fn page_names(&self) -> Vec<String> {
+        let new = self
+            .ui
+            .pages
+            .names()
+            .filter(|name| self.ui.pages.new_page(name).is_some());
+        ["sheet", "map", "inventory", "log"]
+            .into_iter()
+            .chain(new)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn page_title(&self, name: &str) -> Option<&str> {
+        let view = self.ui.pages.view(name)?;
+        Some(self.ui.pages.title(view))
     }
 
     /// The save state: the engine snapshot and the session state the engine
@@ -178,10 +247,9 @@ impl Story {
             }
         }
         if buttons.is_empty() {
-            return oink_ui::BarConfig::BUTTONS
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect();
+            let mut names = self.page_names();
+            names.push("menu".to_owned());
+            return names;
         }
         buttons
     }
@@ -369,13 +437,17 @@ impl Story {
         // The log holds reader notices only, with display names.
         // Environments and tags are internal rules details that the prose
         // describes; check calculations never reach the log either.
-        for change in &changes {
+        self.log_changes(&changes);
+        if self.scene.ending {
+            self.log.push(THE_END_LINE);
+        }
+    }
+
+    fn log_changes(&mut self, changes: &[StateChange]) {
+        for change in changes {
             if let Some(notice) = reader::notice(change, &self.rulebook) {
                 self.log.push(notice.text);
             }
-        }
-        if self.scene.ending {
-            self.log.push(THE_END_LINE);
         }
     }
 }
@@ -421,12 +493,16 @@ fn scene_blocks(scene: &Scene, changes: &[StateChange], rulebook: &Rulebook) -> 
     if let Some(combat) = &scene.combat {
         blocks.extend(fight_blocks(combat));
     }
-    for change in changes {
-        if let Some(notice) = reader::notice(change, rulebook) {
-            blocks.push(notice_block(&notice));
-        }
-    }
+    blocks.extend(notice_blocks(changes, rulebook));
     blocks
+}
+
+fn notice_blocks(changes: &[StateChange], rulebook: &Rulebook) -> Vec<Block> {
+    changes
+        .iter()
+        .filter_map(|change| reader::notice(change, rulebook))
+        .map(|notice| notice_block(&notice))
+        .collect()
 }
 
 fn fight_blocks(combat: &content::CombatScene) -> Vec<Block> {

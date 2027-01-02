@@ -4,6 +4,7 @@
 
 mod app;
 mod dice;
+mod extension;
 mod faces;
 mod map;
 mod text;
@@ -116,6 +117,7 @@ fn play(
         bottom_bar: ui.bottom_bar,
         characters: ui.characters,
         maps: ui.maps,
+        pages: ui.pages,
         marks: theme.marks,
     };
     let mut app = App::new(
@@ -137,11 +139,13 @@ fn play(
         // broken file warns in the status bar.
         let portraits_loaded = portraits.poll();
         let scenes_loaded = scenes.poll();
-        dirty |= portraits_loaded.changed || scenes_loaded.changed;
+        let pages_loaded = composed.pages.poll();
+        dirty |= portraits_loaded.changed || scenes_loaded.changed || pages_loaded.changed;
         for warning in portraits_loaded
             .warnings
             .into_iter()
             .chain(scenes_loaded.warnings)
+            .chain(pages_loaded.warnings)
         {
             app.notice = Some(warning);
         }
@@ -179,7 +183,7 @@ fn play(
         // decoding so it shows as soon as it can. Everything that queued up
         // meanwhile is handled before the next frame, so a burst of mouse
         // motion costs one draw, not one per move.
-        let timeout = if portraits.pending() || scenes.pending() {
+        let timeout = if portraits.pending() || scenes.pending() || composed.pages.pending() {
             LOAD_POLL
         } else {
             IDLE_POLL
@@ -222,7 +226,18 @@ fn apply(app: &mut App, event: TermEvent) -> Result<bool, Box<dyn Error>> {
 /// hovered record and the pick row belong to it: entering, switching, or
 /// leaving a record, and moving the combat pick highlight, must repaint,
 /// or the debug tooltip and the highlighted row never show.
-fn highlight(app: &App) -> (Screen, usize, usize, usize, usize, Option<usize>) {
+#[allow(clippy::type_complexity)]
+fn highlight(
+    app: &App,
+) -> (
+    Screen,
+    usize,
+    usize,
+    usize,
+    usize,
+    Option<usize>,
+    Option<String>,
+) {
     (
         app.screen,
         app.selected,
@@ -230,6 +245,8 @@ fn highlight(app: &App) -> (Screen, usize, usize, usize, usize, Option<usize>) {
         app.item_selection,
         app.pick_selection,
         app.hovered,
+        app.shown_extension()
+            .and_then(|view| view.focus().map(str::to_string)),
     )
 }
 
@@ -273,13 +290,19 @@ impl Loader {
     /// Start decoding `key` unless the player already asked for it or draws
     /// no pictures at all.
     fn want(&mut self, key: &str) {
+        self.want_copy(key, key);
+    }
+
+    /// Like `want`, for a picture that is on the page in more than one size.
+    /// A terminal keeps one size for each picture, so each size has a key.
+    fn want_copy(&mut self, key: &str, path: &str) {
         if !self.painter.graphics() || self.entries.contains_key(key) {
             return;
         }
         self.entries.insert(key.to_string(), Entry::Loading);
         let sender = self.sender.clone();
         let painter = self.painter.clone();
-        let path = self.dir.join(key);
+        let path = self.dir.join(path);
         let key = key.to_string();
         std::thread::spawn(move || {
             let message = match image::open(&path) {
@@ -299,6 +322,11 @@ impl Loader {
             };
             let _ = sender.send(message);
         });
+    }
+
+    /// Whether a picture of a few cells is clear. Half blocks are too coarse.
+    fn draws_small(&self) -> bool {
+        self.painter.graphics() && !self.painter.half_blocks()
     }
 
     /// What the view draws for `key`.
@@ -387,11 +415,14 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::Enter | KeyCode::Char(' ') => Some(Action::Confirm),
         KeyCode::Up | KeyCode::Char('k') => Some(Action::Up),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::Down),
+        KeyCode::Left => Some(Action::Left),
+        KeyCode::Right => Some(Action::Right),
         KeyCode::PageUp => Some(Action::PageUp),
         KeyCode::PageDown => Some(Action::PageDown),
         KeyCode::Home => Some(Action::ScrollTop),
         KeyCode::End => Some(Action::ScrollBottom),
         KeyCode::Backspace => Some(Action::Close),
+        KeyCode::Tab => Some(Action::NextPage),
         KeyCode::Char('s') => Some(Action::Open(View::Sheet)),
         KeyCode::Char('a') => Some(Action::Open(View::Map)),
         KeyCode::Char('i') => Some(Action::Open(View::Inventory)),

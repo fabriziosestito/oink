@@ -5,16 +5,21 @@
 
 use oink_core::markup::{self, Run};
 use oink_core::oink_rulebook::{Character, Item, Rulebook};
-use oink_core::{CheckRecord, CombatAction, Combatant, Engine, EngineError, Event, DEFAULT_MODE};
+use oink_core::{
+    CheckRecord, CombatAction, Combatant, Component, Engine, EngineError, Event, PageMap,
+    DEFAULT_MODE,
+};
 use oink_ui::{
+    page_map,
     reader::{self, ReaderNotice},
-    BarConfig, CharacterConfig, Log, MapConfig, MapView, Pager, Panel, Stat, StatKind, TextStyle,
-    Tone, View, LOG_ENTRIES,
+    BarConfig, CharacterConfig, Log, MapConfig, MapView, Pager, PagesConfig, Panel, Stat, StatKind,
+    TextStyle, Tone, View, LOG_ENTRIES,
 };
 use ratatui::layout::{Position, Rect};
 use std::collections::{BTreeMap, VecDeque};
 use unicode_width::UnicodeWidthStr;
 
+use super::extension::ExtensionView;
 use super::theme::Marks;
 use crate::saves::{Saves, SlotState};
 
@@ -32,6 +37,8 @@ pub struct Presentation {
     pub characters: BTreeMap<String, CharacterConfig>,
     /// The maps of the fixed map page, keyed by id.
     pub maps: BTreeMap<String, MapConfig>,
+    /// The pages that extensions draw.
+    pub pages: PagesConfig,
     pub marks: Marks,
 }
 
@@ -45,6 +52,7 @@ impl Default for Presentation {
             bottom_bar: BarConfig::default(),
             characters: BTreeMap::new(),
             maps: BTreeMap::new(),
+            pages: PagesConfig::default(),
             marks: Marks::default(),
         }
     }
@@ -53,6 +61,8 @@ impl Default for Presentation {
 /// Which screen is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    /// An extension that the story opened.
+    Extension,
     /// The cover picture and the title, before the first scene.
     Cover,
     /// A scene with choices.
@@ -109,6 +119,8 @@ pub struct PickList {
 pub enum Action {
     Up,
     Down,
+    Left,
+    Right,
     /// A choice by 0-based index, from a number key.
     Pick(usize),
     /// Take the highlighted choice, or leave the cover and ending screens.
@@ -124,6 +136,8 @@ pub enum Action {
     Hover(Position),
     /// Open a fixed page: the sheet, map, inventory, log, or menu.
     Open(View),
+    /// Open the next page of the bars, so each page has a key.
+    NextPage,
     /// Leave the open page.
     Close,
     Quit,
@@ -272,6 +286,12 @@ pub struct App {
     pub button_areas: Vec<(View, Rect)>,
     /// The open panel, paged by the view.
     pub panel_pager: Pager,
+    /// The pages that extensions draw.
+    pub pages: PagesConfig,
+    /// The open panel, when an extension draws it.
+    pub extension: Option<ExtensionView>,
+    /// The page of the extension that the story opened.
+    pub story_extension: Option<ExtensionView>,
     /// The session log behind the log panel.
     pub log: Log,
     pub quit: bool,
@@ -357,6 +377,7 @@ impl App {
             bottom_bar,
             characters,
             maps,
+            pages,
             marks,
         } = presentation;
         let event = engine.start()?;
@@ -374,6 +395,9 @@ impl App {
             choice_areas: Vec::new(),
             button_areas: Vec::new(),
             panel_pager: Pager::new(Vec::new(), 0),
+            pages,
+            extension: None,
+            story_extension: None,
             log: Log::new(LOG_ENTRIES),
             quit: false,
             menu_selection: 0,
@@ -431,6 +455,13 @@ impl App {
             self.quit = true;
             return Ok(());
         }
+        let action = match action {
+            Action::NextPage => match self.next_page() {
+                Some(view) => Action::Open(view),
+                None => return Ok(()),
+            },
+            action => action,
+        };
         match self.screen {
             Screen::Cover => {
                 if matches!(action, Action::Confirm | Action::Click(_)) {
@@ -503,6 +534,10 @@ impl App {
                 }
                 _ => {}
             },
+            Screen::Extension => self.update_extension(action),
+            Screen::Panel(_) if self.extension.is_some() => {
+                self.update_extension(action);
+            }
             Screen::Panel(view) => match action {
                 Action::Close => self.screen = self.panel_return,
                 Action::Open(view) => self.open_panel(view),
@@ -677,11 +712,13 @@ impl App {
 
     fn open_panel(&mut self, view: View) {
         match view {
-            View::Sheet | View::Map | View::Inventory | View::Log => {
+            View::Sheet | View::Map | View::Inventory | View::Log | View::New(_) => {
                 if !matches!(self.screen, Screen::Panel(_) | Screen::Menu | Screen::Item) {
                     self.panel_return = self.screen;
                 }
                 self.item_detail = None;
+                self.extension = None;
+                self.read_extension(view);
                 self.screen = Screen::Panel(view);
             }
             View::Menu => {
@@ -696,6 +733,144 @@ impl App {
             }
             View::Reader => {}
         }
+    }
+
+    /// Read the page of the extension again, when one draws `view`. When the
+    /// script fails, the reader gets the plain page and a notice. A new page
+    /// has no plain form, so it shows the problem.
+    fn read_extension(&mut self, view: View) {
+        let Some(id) = self.pages.extension(self.pages.name(view)) else {
+            return;
+        };
+        let page = match self.engine.extension_page(id, self.page_map().as_ref()) {
+            Ok(page) => page,
+            Err(error) if matches!(view, View::New(_)) => Component::Text {
+                text: error.to_string(),
+                dim: true,
+            },
+            Err(error) => {
+                self.extension = None;
+                self.notice = Some(error.to_string());
+                return;
+            }
+        };
+        match &mut self.extension {
+            Some(view) => view.replace_page(page),
+            None => self.extension = Some(ExtensionView::new(page)),
+        }
+    }
+
+    fn page_map(&self) -> Option<PageMap> {
+        let id = self.active_map.as_deref()?;
+        Some(page_map(&self.maps, id, &self.engine.map_marks()))
+    }
+
+    /// The page after the open one, in the order of the bars.
+    fn next_page(&self) -> Option<View> {
+        let mut views: Vec<View> = Vec::new();
+        for (view, _) in self.top_buttons().into_iter().chain(self.bottom_buttons()) {
+            if view != View::Menu && !views.contains(&view) {
+                views.push(view);
+            }
+        }
+        let open = match self.screen {
+            Screen::Panel(view) => views.iter().position(|other| *other == view),
+            _ => None,
+        };
+        let next = open.map_or(0, |open| (open + 1) % views.len());
+        views.get(next).copied()
+    }
+
+    pub fn shown_extension(&self) -> Option<&ExtensionView> {
+        match self.screen {
+            Screen::Extension => self.story_extension.as_ref(),
+            Screen::Panel(_) => self.extension.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The extension page on the screen: a panel, or the one that the story
+    /// opened.
+    fn open_extension(&mut self) -> Option<&mut ExtensionView> {
+        match self.screen {
+            Screen::Extension => self.story_extension.as_mut(),
+            _ => self.extension.as_mut(),
+        }
+    }
+
+    fn update_extension(&mut self, action: Action) {
+        match action {
+            Action::Close if self.screen != Screen::Extension => self.screen = self.panel_return,
+            Action::Open(view) => self.open_panel(view),
+            Action::Click(position) if self.button_at(position).is_some() => {
+                if let Some(view) = self.button_at(position) {
+                    self.open_panel(view);
+                }
+            }
+            action => {
+                let selected = self.open_extension().and_then(|view| {
+                    let selected = view.update(&action);
+                    view.focus().filter(|_| selected).map(str::to_string)
+                });
+                if let Some(selected) = selected {
+                    self.send_to_extension(&selected);
+                }
+            }
+        }
+    }
+
+    fn send_to_extension(&mut self, action: &str) {
+        let sent = match self.screen {
+            Screen::Panel(view) => self.send_to_page(view, action),
+            _ => self
+                .engine
+                .play_extension(action)
+                .map(|event| self.show(event)),
+        };
+        if let Err(error) = sent {
+            self.notice = Some(error.to_string());
+        }
+    }
+
+    fn send_to_page(&mut self, view: View, action: &str) -> Result<(), EngineError> {
+        let map = self.page_map();
+        if let Some(id) = self.pages.extension(self.pages.name(view)) {
+            self.engine.extension_input(id, map.as_ref(), action)?;
+            self.log_changes();
+            self.read_extension(view);
+        }
+        Ok(())
+    }
+
+    /// Log what a page changed, and show the new values in the bars.
+    fn log_changes(&mut self) {
+        for change in self.engine.take_changes() {
+            if let Some(notice) = reader::notice(&change, &self.engine.data.rulebook) {
+                self.log.push(notice.text);
+            }
+        }
+        self.top_status = status(&self.engine, &self.top_bar.stats);
+        self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
+        self.panel_stale = true;
+    }
+
+    /// Show the page that the story opened, below the prose of its scene.
+    fn show_extension(&mut self, text: &[String], page: Component) {
+        let prose = text.iter().map(|paragraph| Component::Text {
+            text: markup::parse(paragraph)
+                .into_iter()
+                .map(|run| run.text)
+                .collect(),
+            dim: false,
+        });
+        let page = Component::Column {
+            children: prose.chain([page]).collect(),
+        };
+        match &mut self.story_extension {
+            Some(view) => view.replace_page(page),
+            None => self.story_extension = Some(ExtensionView::new(page)),
+        }
+        self.open_scene(Screen::Extension);
     }
 
     /// Show the dice overlay when checks are waiting. The cover keeps its
@@ -744,9 +919,8 @@ impl App {
         };
         if view.actions.is_empty() {
             // The last screen of the fight: any pick hands the story back.
-            let event = self.engine.choose(0)?;
-            self.show(event);
-            return Ok(());
+            let result = self.engine.choose(0);
+            return self.take_step(result);
         }
         let Some(action) = view.actions.get(index).copied() else {
             return Ok(());
@@ -813,8 +987,8 @@ impl App {
                 self.screen = Screen::CombatPick(PickKind::Spell);
             }
             _ => {
-                let event = self.engine.choose(index)?;
-                self.show(event);
+                let result = self.engine.choose(index);
+                self.take_step(result)?;
             }
         }
         Ok(())
@@ -1073,8 +1247,18 @@ impl App {
     }
 
     fn choose(&mut self, index: usize) -> Result<(), EngineError> {
-        let event = self.engine.choose(index)?;
-        self.show(event);
+        let result = self.engine.choose(index);
+        self.take_step(result)
+    }
+
+    /// Show the event of a step. In a game with extensions the engine undoes a
+    /// step that fails, so the reader stays where the step began.
+    fn take_step(&mut self, result: Result<Event, EngineError>) -> Result<(), EngineError> {
+        match result {
+            Ok(event) => self.show(event),
+            Err(error) if self.engine.data.config.extensions.is_empty() => return Err(error),
+            Err(error) => self.notice = Some(error.to_string()),
+        }
         Ok(())
     }
 
@@ -1250,20 +1434,20 @@ impl App {
     }
 
     /// The fixed-page buttons of the bottom bar, in display order.
-    pub fn bottom_buttons(&self) -> Vec<View> {
-        self.bottom_bar
-            .buttons
-            .iter()
-            .filter_map(|name| button_view(name))
-            .collect()
+    pub fn bottom_buttons(&self) -> Vec<(View, String)> {
+        self.buttons(&self.bottom_bar)
     }
 
     /// The fixed-page buttons of the top bar, in display order.
-    pub fn top_buttons(&self) -> Vec<View> {
-        self.top_bar
-            .buttons
+    pub fn top_buttons(&self) -> Vec<(View, String)> {
+        self.buttons(&self.top_bar)
+    }
+
+    fn buttons(&self, bar: &BarConfig) -> Vec<(View, String)> {
+        bar.buttons
             .iter()
-            .filter_map(|name| button_view(name))
+            .filter_map(|name| self.pages.view(name))
+            .map(|view| (view, self.pages.title(view).to_string()))
             .collect()
     }
 
@@ -1292,11 +1476,53 @@ impl App {
         mood.style.unwrap_or_default()
     }
 
+    /// Open a screen that the story pauses for, with nothing left from the
+    /// screen before it.
+    fn open_scene(&mut self, screen: Screen) {
+        self.top_status = status(&self.engine, &self.top_bar.stats);
+        self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
+        self.dice_return = screen;
+        self.screen = screen;
+        self.open_dice();
+        self.selected = 0;
+        self.scroll = 0;
+        self.combat_areas.clear();
+        self.pick_areas.clear();
+        self.choice_areas.clear();
+        self.button_areas.clear();
+        self.hovered = None;
+        self.record_areas.clear();
+        self.menu_message = None;
+        self.menu_areas.clear();
+        self.item_detail = None;
+        self.item_selection = 0;
+        self.panel_items.clear();
+        self.item_areas.clear();
+    }
+
     fn show(&mut self, event: Event) {
         let checks = self.engine.take_checks();
         let changes = self.engine.take_changes();
         let rulebook = &self.engine.data.rulebook;
         self.panel_stale = true;
+        let event = match event {
+            Event::Extension { text, page } => {
+                for change in &changes {
+                    if let Some(notice) = reader::notice(change, rulebook) {
+                        self.log.push(notice.text.clone());
+                    }
+                }
+                let passive = checks
+                    .iter()
+                    .filter(|check| check.dice.is_none())
+                    .map(|check| reader::passive_result(check, rulebook));
+                let text: Vec<String> = text.into_iter().chain(passive).collect();
+                self.show_extension(&text, page);
+                return;
+            }
+            event => event,
+        };
+        self.story_extension = None;
         // A running fight draws its own screen: the paused scene, both
         // columns, the round log, and the action menu. Notices still reach
         // the log, and the dice of the round open the overlay when the
@@ -1330,25 +1556,7 @@ impl App {
             });
             self.combat_pick = None;
             self.pick_selection = 0;
-            self.top_status = status(&self.engine, &self.top_bar.stats);
-            self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
-            self.dice_return = Screen::Combat;
-            self.screen = Screen::Combat;
-            self.open_dice();
-            self.selected = 0;
-            self.scroll = 0;
-            self.combat_areas.clear();
-            self.pick_areas.clear();
-            self.choice_areas.clear();
-            self.button_areas.clear();
-            self.hovered = None;
-            self.record_areas.clear();
-            self.menu_message = None;
-            self.menu_areas.clear();
-            self.item_detail = None;
-            self.item_selection = 0;
-            self.panel_items.clear();
-            self.item_areas.clear();
+            self.open_scene(Screen::Combat);
             return;
         }
         let (mode, speaker, mood, portrait_tag, side, map, image, alt, dice, text, choices, screen) =
@@ -1393,7 +1601,9 @@ impl App {
                     Vec::new(),
                     Screen::End,
                 ),
-                Event::Combat { .. } => unreachable!("the combat screen returned above"),
+                Event::Combat { .. } | Event::Extension { .. } => {
+                    unreachable!("the paused screens returned above")
+                }
             };
         // The `# dice: overlay` tag makes the overlay the only
         // presentation of the scene's active checks: the page draws no
@@ -1477,18 +1687,6 @@ impl App {
         self.item_selection = 0;
         self.panel_items.clear();
         self.item_areas.clear();
-    }
-}
-
-/// The fixed page a button name opens.
-pub fn button_view(name: &str) -> Option<View> {
-    match name {
-        "sheet" => Some(View::Sheet),
-        "map" => Some(View::Map),
-        "inventory" => Some(View::Inventory),
-        "log" => Some(View::Log),
-        "menu" => Some(View::Menu),
-        _ => None,
     }
 }
 
@@ -1747,6 +1945,50 @@ Two ways down.
             },
             ..Presentation::default()
         }
+    }
+
+    #[test]
+    fn a_script_that_fails_keeps_the_reader_at_the_choice() {
+        let data = GameData::from_yaml(
+            "title: T\nextensions: [{ id: game, script: game.rhai }]",
+            "{}",
+        )
+        .unwrap()
+        .with_scripts(
+            [(
+                "game.rhai".to_string(),
+                "fn start(s, h, a) { throw \"torn\" } fn view(s, h) { text(\"\") } fn input(s, h, a) { s }"
+                    .to_string(),
+            )]
+            .into(),
+        );
+        let story = r#"
+EXTERNAL start_extension(id, argument)
+-> hall
+=== hall ===
+Hall.
++ [Play]
+    -> table
++ [Leave]
+    -> yard
+=== table ===
+Table.
+~ start_extension("game", "")
++ [On]
+    -> END
+=== yard ===
+Outside.
++ [On]
+    -> END
+"#;
+        let engine = Engine::new(story, data).unwrap();
+        let mut app = App::new(engine, false, Presentation::default(), saves(), false).unwrap();
+        assert_eq!(app.page.choices.len(), 2, "{:?}", app.page);
+        app.update(Action::Pick(0)).unwrap();
+        assert!(app.notice.as_deref().unwrap().contains("torn"));
+        assert_eq!(app.page.choices.len(), 2);
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.page.choices.len(), 1);
     }
 
     pub(crate) fn app() -> App {
@@ -3095,5 +3337,56 @@ starting_character:
             app.selected, 2,
             "the menu does not scroll past its last row"
         );
+    }
+
+    #[test]
+    fn the_tab_key_goes_through_the_pages_and_a_new_page_answers() {
+        let config = "title: T\nextensions: [{ id: count, script: c.rhai }, { id: bad, script: b.rhai }]\nui:\n  pages:\n    sheet: count\n    notes: { extension: count, title: Notes }\n    inventory: bad\n  top_bar: { buttons: [sheet, notes, inventory, menu] }\n  bottom_bar: { buttons: [] }\n";
+        let count = r#"
+fn init(hero) { #{ seen: 0 } }
+fn view(state, hero) { column([text("Seen " + state.seen), button("More", "more")]) }
+fn input(state, hero, action) { state.seen += 1; state }
+"#;
+        let data = GameData::from_yaml(config, "dice: { default: d, profiles: { d: { notation: 2d6, direction: over, degrees: margin, outcomes: [{ outcome: success }] } } }")
+            .unwrap()
+            .with_scripts(BTreeMap::from([
+                ("c.rhai".to_string(), count.to_string()),
+                (
+                    "b.rhai".to_string(),
+                    "fn view(s, h) { nothing() }".to_string(),
+                ),
+            ]));
+        let engine = Engine::new("Hello.\n+ [On]\n    -> END\n", data).unwrap();
+        let ui = oink_ui::UiConfig::from_config(config).unwrap();
+        let presentation = Presentation {
+            top_bar: ui.top_bar,
+            bottom_bar: ui.bottom_bar,
+            pages: ui.pages,
+            ..Presentation::default()
+        };
+        let mut app = App::new(engine, false, presentation, saves(), false).unwrap();
+
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Sheet));
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::New(0)));
+        app.send_to_extension("more");
+        assert_eq!(app.notice, None);
+        let Screen::Panel(view) = app.screen else {
+            panic!("the page closed")
+        };
+        assert_eq!(app.pages.title(view), "Notes");
+        let map = app.page_map();
+        let page = app.engine.extension_page("count", map.as_ref()).unwrap();
+        assert_eq!(page.lines(), ["Seen 1"]);
+
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Inventory));
+        assert!(app.extension.is_none(), "the plain inventory stays");
+        assert!(app.notice.as_deref().unwrap().contains("nothing"));
+        app.update(Action::NextPage).unwrap();
+        assert_eq!(app.screen, Screen::Panel(View::Sheet));
+        app.update(Action::Close).unwrap();
+        assert_eq!(app.screen, Screen::Page);
     }
 }

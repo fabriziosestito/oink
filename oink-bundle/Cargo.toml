@@ -11,6 +11,8 @@ default = ["fs"]
 # Filesystem access: Bundle::open and Archive::pack. Device players that
 # receive bytes through a brokered service use the crate without it.
 fs = ["dep:bladeink-compiler", "dep:serde_yaml"]
+# Run the extension scripts of a game.
+extensions = ["oink-core/extensions"]
 
 [dependencies]
 oink-core = { path = "../oink-core" }

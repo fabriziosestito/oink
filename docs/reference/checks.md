@@ -94,7 +94,8 @@ then adds the ability level. If the character does not own the ability, the
 level is 0.
 
 The engine then adds the matching modifiers from carried items, owned perks,
-active conditions, and active environments. A characteristic modifier applies
+active conditions, and active environments. An [extension](extensions.md) can
+leave out a carried item and add modifiers of its own. A characteristic modifier applies
 to checks based on that characteristic. An ability modifier applies only to
 checks of that ability. A tag modifier applies to a check that has the tag.
 

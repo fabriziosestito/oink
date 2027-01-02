@@ -23,11 +23,11 @@ use oink_bundle::Archive;
 use oink_core::data::GameData;
 use oink_core::markup::{Emphasis, Run};
 use oink_core::oink_rulebook::Rulebook;
-use oink_core::{CombatAction, Engine};
+use oink_core::{CombatAction, Component, Engine, PageMap};
 use oink_ui::config::{TextStyle, UiConfig};
 use oink_ui::content;
 use oink_ui::content::{Log, Scene};
-use oink_ui::map::MapView;
+use oink_ui::map::{page_map, MapView};
 use oink_ui::reader;
 
 pub struct Story {
@@ -60,6 +60,8 @@ pub struct Story {
     /// bundle-relative path, read from `<art_root>/art/index.txt`. Empty
     /// when the game keeps its pictures inside the archive.
     pub art_names: BTreeSet<String>,
+    /// What the last action of an extension page changed.
+    pub page_notes: Vec<Block>,
 }
 
 impl Story {
@@ -76,7 +78,7 @@ impl Story {
         } else {
             data.config.title.clone()
         };
-        let mut engine = Engine::from_json(&archive.story_json, data)
+        let mut engine = Engine::from_json(&archive.story_json, data.with_scripts(archive.scripts))
             .map_err(|error| format!("the story does not load: {error}"))?;
         if let Some(seed) = seed {
             engine.set_seed(seed);
@@ -101,6 +103,7 @@ impl Story {
             active_map: None,
             art_root: art_root.to_owned(),
             art_names: read_art_index(art_root),
+            page_notes: Vec::new(),
         };
         let event = story
             .engine
@@ -118,6 +121,53 @@ impl Story {
             .map_err(|error| format!("that choice does not work: {error}"))?;
         self.after(event);
         Ok(())
+    }
+
+    /// Send an action of the page that the story opened to its extension.
+    pub fn play_extension(&mut self, action: &str) -> Result<(), String> {
+        let event = self
+            .engine
+            .play_extension(action)
+            .map_err(|error| format!("that does not work: {error}"))?;
+        self.after(event);
+        Ok(())
+    }
+
+    /// The content of the page `name`, when an extension draws it.
+    pub fn extension_page(&self, name: &str) -> Option<Result<Component, String>> {
+        let id = self.ui.pages.extension(name)?;
+        Some(
+            self.engine
+                .extension_page(id, self.page_map().as_ref())
+                .map_err(|error| error.to_string()),
+        )
+    }
+
+    /// Send an action of the page `name` to its extension.
+    pub fn extension_input(&mut self, name: &str, action: &str) -> Result<(), String> {
+        let id = self
+            .ui
+            .pages
+            .extension(name)
+            .ok_or_else(|| format!("no extension draws the page {name}"))?
+            .to_owned();
+        let map = self.page_map();
+        self.engine
+            .extension_input(&id, map.as_ref(), action)
+            .map_err(|error| format!("that does not work: {error}"))?;
+        self.page_notes.clear();
+        for change in &self.engine.take_changes() {
+            if let Some(notice) = reader::notice(change, &self.rulebook) {
+                self.page_notes.push(notice_block(&notice));
+                self.log.push(notice.text);
+            }
+        }
+        Ok(())
+    }
+
+    fn page_map(&self) -> Option<PageMap> {
+        let id = self.active_map.as_deref()?;
+        Some(page_map(&self.ui.maps, id, &self.engine.map_marks()))
     }
 
     /// The action the fight menu offers at one index. `None` outside a

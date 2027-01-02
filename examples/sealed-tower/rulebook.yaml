@@ -1,0 +1,115 @@
+# The `data` block of an item holds values that only the extension reads:
+# the size in the bag, and the slot that the item goes into.
+difficulties:
+  medium: 10
+  hard: 12
+
+dice:
+  default: standard
+  profiles:
+    standard:
+      notation: "2d6"
+      direction: over
+      degrees: margin
+      passive: 6
+      outcomes:
+        - { margin_at_least: 0, outcome: success }
+        - { outcome: failure }
+
+characteristics:
+  mind:
+    name: Mind
+    min: 1
+    max: 10
+    default: 5
+    bonus: { thresholds: [{ at: 1, bonus: 0 }, { at: 8, bonus: 1 }] }
+
+abilities:
+  sorcery: { name: Sorcery, characteristic: mind, description: Throw a spell and hit. }
+  ward: { name: Ward, characteristic: mind, description: Turn a spell away. }
+  sight: { name: Sight, characteristic: mind, description: See what a lock hides. }
+
+resources:
+  health: { name: Health, max: 12, start: 12 }
+
+items:
+  rod:
+    name: Amethyst Rod
+    description: The crystal hums when you close your hand around it.
+    image: art/rod.png
+    modifiers: { abilities: { sorcery: 2 } }
+    effects: { damage: 3 }
+    data: { width: 1, height: 3, slot: hand }
+  bow:
+    name: Yew Bow
+    description: It sharpens the eye more than it hurts the enemy.
+    image: art/bow.png
+    modifiers: { abilities: { sight: 2 } }
+    effects: { damage: 2 }
+    data: { width: 2, height: 3, slot: hand }
+  hood:
+    name: Mage's Hood
+    description: Under it, nobody can read your face.
+    image: art/hood.png
+    modifiers: { abilities: { ward: 1 } }
+    data: { width: 2, height: 2, slot: head }
+  robe:
+    name: Mage's Robe
+    description: The hem is torn, but the spells in the seams still hold.
+    image: art/robe.png
+    modifiers: { abilities: { ward: 2 } }
+    data: { width: 2, height: 3, slot: body }
+  ring:
+    name: Ring
+    description: The stone is warm, even in the cold of the tower.
+    image: art/ring.png
+    modifiers: { abilities: { sorcery: 1 } }
+    data: { width: 1, height: 1, slot: finger }
+  spellbook:
+    name: Spellbook
+    description: The clasps open only for the hand that holds it.
+    image: art/spellbook.png
+    modifiers: { abilities: { sorcery: 1, sight: 1 } }
+    data: { width: 2, height: 2, slot: off_hand }
+  potion:
+    name: Healing Potion
+    description: It tastes of iron and honey.
+    image: art/potion.png
+    consumable: true
+    effects: { resources: { health: 6 } }
+    data: { width: 1, height: 2 }
+
+combat:
+  hp_resource: health
+  attack_ability: sorcery
+  player_defense: 10
+  damage_per_degree: 0
+
+enemies:
+  armour:
+    name: Empty Armour
+    hp: 9
+    attack: { ability: sorcery, level: 1 }
+    defense: 8
+    damage: 2
+  # Only the duel script fights this one.
+  reflection:
+    name: Your Reflection
+    hp: 14
+    attack: { ability: sorcery, level: 3 }
+    defense: 9
+    damage: 3
+
+# The studies script spends these points, and the story adds the first items.
+character_creation:
+  pools: { ability_points: 3 }
+  presets:
+    apprentice:
+      name: Apprentice
+      abilities: { sorcery: 1, ward: 1, sight: 1 }
+    duellist:
+      name: Duellist
+      abilities: { sorcery: 2, ward: 1 }
+    burglar:
+      name: Burglar
+      abilities: { sight: 2, ward: 1 }

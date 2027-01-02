@@ -16,6 +16,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::{FilePath, FsExt};
 
+/// Counts the memory, so a script of a game cannot take all of it.
+#[global_allocator]
+static MEMORY: oink_core::memory::Counted = oink_core::memory::Counted;
+
 type Job = Box<dyn FnOnce(&mut Library) + Send>;
 
 struct LibraryThread(Mutex<Sender<Job>>);
@@ -23,7 +27,9 @@ struct LibraryThread(Mutex<Sender<Job>>);
 impl LibraryThread {
     fn start(folder: PathBuf, saves: PathBuf) -> Self {
         let (sender, jobs) = channel::<Job>();
-        thread::spawn(move || {
+        // A script can need more than the usual stack of a thread.
+        let player = thread::Builder::new().stack_size(16 * 1024 * 1024);
+        let started = player.spawn(move || {
             let demo = include_str!(concat!(env!("OUT_DIR"), "/demo.oink"));
             let mut library = Library::new(folder, saves, demo);
             for job in jobs {
@@ -33,6 +39,7 @@ impl LibraryThread {
                 }
             }
         });
+        started.expect("the thread of the game starts");
         Self(Mutex::new(sender))
     }
 
@@ -97,6 +104,29 @@ async fn use_item(library_thread: State<'_, LibraryThread>, id: String) -> Resul
 async fn cast_spell(library_thread: State<'_, LibraryThread>, id: String) -> Result<Page, String> {
     library_thread.ask(move |library| {
         library.play_and_autosave(|story| story.cast_spell(&id))?;
+        library.page()
+    })
+}
+
+#[tauri::command]
+async fn extension_input(
+    library_thread: State<'_, LibraryThread>,
+    page: String,
+    action: String,
+) -> Result<Page, String> {
+    library_thread.ask(move |library| {
+        library.play_and_autosave(|story| story.extension_input(&page, &action))?;
+        library.page()
+    })
+}
+
+#[tauri::command]
+async fn play_extension(
+    library_thread: State<'_, LibraryThread>,
+    action: String,
+) -> Result<Page, String> {
+    library_thread.ask(move |library| {
+        library.play_and_autosave(|story| story.play_extension(&action))?;
         library.page()
     })
 }
@@ -312,6 +342,8 @@ pub fn run() {
             choose,
             use_item,
             cast_spell,
+            extension_input,
+            play_extension,
             slots,
             save,
             load,

@@ -7,6 +7,7 @@
 
 mod dice_art;
 mod dice_faces;
+mod extension;
 mod pages;
 mod story;
 mod view;
@@ -92,6 +93,8 @@ pub enum View {
     Loading,
     Reading,
     Panel(Panel),
+    /// A page that an extension draws, by its name in the `ui` block.
+    Page(String),
     /// The list of fixed pages.
     Menu,
     /// One item of the inventory, with its picture.
@@ -128,16 +131,6 @@ impl Panel {
             Self::Map => "Map",
             Self::Inventory => "Inventory",
             Self::Log => "Log",
-        }
-    }
-
-    /// The action name that opens the panel.
-    pub const fn button(self) -> &'static str {
-        match self {
-            Self::Sheet => "sheet",
-            Self::Map => "map",
-            Self::Inventory => "inventory",
-            Self::Log => "log",
         }
     }
 }
@@ -197,6 +190,9 @@ pub struct App {
     pub reading_cache: std::cell::RefCell<Option<view::ReadingCache>>,
     pub more_open: bool,
     pub map_picture: Option<MapPicture>,
+    /// The extension page on show.
+    pub sheet: Option<extension::Sheet>,
+    pub art: extension::Art,
 }
 
 pub struct MapPicture {
@@ -230,6 +226,8 @@ impl Default for App {
             reading_cache: std::cell::RefCell::new(None),
             more_open: false,
             map_picture: None,
+            sheet: None,
+            art: extension::Art::default(),
         }
     }
 }
@@ -511,6 +509,72 @@ impl App {
         if let Some(map) = self.map_picture.take() {
             context.drop_picture(map.picture.handle);
         }
+        self.drop_sheet(context);
+        self.art.clear();
+    }
+
+    fn drop_sheet(&mut self, context: &mut Context) {
+        if let Some(mut sheet) = self.sheet.take() {
+            for picture in sheet.take_pictures().into_values() {
+                context.drop_picture(picture.handle);
+            }
+        }
+    }
+
+    /// Lay out the extension page of the current view, and hand over the
+    /// pictures of the part on show. A picture that did not change stays.
+    pub fn prepare_extension(&mut self, context: &mut Context) {
+        let metrics = context.metrics();
+        let Some(mut sheet) = self.lay_out_extension(metrics) else {
+            self.drop_sheet(context);
+            return;
+        };
+        let last = sheet.pages.len().saturating_sub(1);
+        let page = match (&self.view, &mut self.story) {
+            (View::Reading, Some(story)) => &mut story.page,
+            _ => &mut self.panel_page,
+        };
+        *page = (*page).min(last);
+        let page = *page;
+        let mut old = self
+            .sheet
+            .take()
+            .map(|mut sheet| sheet.take_pictures())
+            .unwrap_or_default();
+        for drawing in sheet.drawings(page) {
+            let key = drawing.key();
+            if sheet.picture(&drawing).is_some() {
+                continue;
+            }
+            let picture = old.remove(&key).or_else(|| {
+                let images = &self.story.as_ref()?.images;
+                let (width, height, grey) = drawing.paint(metrics, images, &self.art);
+                let handle = PictureHandle(self.next_picture);
+                self.next_picture = self.next_picture.saturating_add(1);
+                context.put_picture(handle, width, height, grey)
+            });
+            if let Some(picture) = picture {
+                sheet.keep_picture(key, picture);
+            }
+        }
+        for picture in old.into_values() {
+            context.drop_picture(picture.handle);
+        }
+        self.sheet = Some(sheet);
+    }
+
+    fn send_to_extension(&mut self, context: &mut Context, action: &str) {
+        let Some(story) = &mut self.story else { return };
+        let sent = match &self.view {
+            View::Page(name) => story.extension_input(name, action),
+            _ => story.play_extension(action),
+        };
+        self.notice = sent.err().map(|error| (BannerLevel::Error, error));
+        if story.dice_check().is_some() {
+            self.open_dice(context);
+            return;
+        }
+        self.show(context);
     }
 
     pub fn prepare_map(&mut self, context: &mut Context) {
@@ -620,6 +684,9 @@ impl App {
         if story.ended() {
             return view::ending_pages(context.metrics(), story).len().max(1);
         }
+        if let Some(sheet) = &self.sheet {
+            return sheet.pages.len().max(1);
+        }
         if let View::Panel(panel) = self.view {
             if panel == Panel::Inventory {
                 return view::inventory_pages(context, story).len().max(1);
@@ -637,6 +704,20 @@ impl App {
         self.notice = None;
         self.view = View::Item(id.to_owned());
         self.show(context);
+    }
+
+    /// Open a page by its name in the `ui` block.
+    fn open_page(&mut self, context: &mut Context, name: &str) {
+        let Some(story) = &mut self.story else { return };
+        if story.ui.pages.extension(name).is_some() {
+            story.page_notes.clear();
+            self.notice = None;
+            self.panel_page = 0;
+            self.view = View::Page(name.to_owned());
+            self.show(context);
+        } else if let Some(panel) = Panel::from_name(name) {
+            self.open_panel(context, panel);
+        }
     }
 
     fn open_panel(&mut self, context: &mut Context, panel: Panel) {
@@ -664,7 +745,7 @@ impl App {
                 self.view = View::Panel(Panel::Inventory);
                 self.show(context);
             }
-            View::Panel(_) | View::Menu => {
+            View::Panel(_) | View::Page(_) | View::Menu => {
                 self.notice = None;
                 self.view = View::Reading;
                 self.show(context);
@@ -788,6 +869,14 @@ impl KoboApp for App {
             self.open_shelf(context, &name);
             return;
         }
+        let part = self.sheet.as_ref().and_then(|sheet| {
+            let name = |offered: &&String| action == action_id(&extension::action_name(offered));
+            sheet.actions.iter().find(name).cloned()
+        });
+        if let Some(part) = part {
+            self.send_to_extension(context, &part);
+            return;
+        }
         let choices = self
             .story
             .as_ref()
@@ -869,13 +958,20 @@ impl KoboApp for App {
             self.show(context);
             return;
         }
-        for name in ["sheet", "map", "inventory", "log"] {
+        let names = self.story.as_ref().map(Story::page_names);
+        for name in names.unwrap_or_default() {
             if action == action_id(&format!("panel.{name}")) {
-                if let Some(panel) = view::panel_action(name) {
-                    self.open_panel(context, panel);
-                }
+                self.open_page(context, &name);
                 return;
             }
+        }
+        if action == action_id(extension::PLAIN_PAGE) {
+            if let View::Page(name) = &self.view {
+                if let Some(panel) = Panel::from_name(name) {
+                    self.open_panel(context, panel);
+                }
+            }
+            return;
         }
         if let Some(slot) = slot_in(action, "save.") {
             self.save_slot(context, slot);
@@ -1076,6 +1172,10 @@ impl KoboApp for App {
 fn describe(error: &StoreError) -> String {
     error.to_string()
 }
+
+/// Counts the memory, so a script of a game cannot take all of it.
+#[global_allocator]
+static MEMORY: oink_core::memory::Counted = oink_core::memory::Counted;
 
 fn main() -> ExitCode {
     match kobo_sdk::run("oink", App::default()) {

@@ -146,6 +146,10 @@ the files, and four of its rules shape the player:
   local build has no signature, so the install builds a whole Cobalt with oink
   inside.
 
+Cobalt takes taps on its own controls and not on a picture. The player therefore
+paints the board of an extension page as one picture with numbered pieces, puts a
+key for each number under it, and sends a new picture only when the board changes.
+
 The dice photos are compiled into the program, so the reader needs no loose
 picture files. A die without a photo uses a generated picture.
 
@@ -165,6 +169,11 @@ Decoding a PNG is slow on this hardware, so pictures take one of two paths:
 - Other games carry PNG files. The player decodes them on a separate thread,
   shrinks large ones to at most twice the page size, and converts them to the
   texture layout of the console.
+
+An extension page is split over the two screens: what answers a tap goes on the touch
+page, and the rest on the reading page. The GPU filter breaks thin lines when a large
+picture draws in a small piece, so the decode thread shrinks each PNG to the size of
+its piece. A converted texture has one size and looks rougher there.
 
 The built-in game keys its saves by a fingerprint of its story, so two builds with
 different games never share saves.
