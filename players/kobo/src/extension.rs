@@ -5,7 +5,7 @@
 //! number under it. A plain board of equal squares becomes a Cobalt grid, where
 //! the squares themselves take the tap.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -36,6 +36,9 @@ pub const PLAIN_PAGE: &str = "plain-page";
 const LONGEST_LABEL: usize = 60;
 /// Longer captions of a board get a part of their own, which can turn the page.
 const LONGEST_CAPTION: usize = 300;
+/// The labels and the pictures of pieces that one page draws anew. Each one takes
+/// time on a reader. A label beyond them stands below its board.
+const MOST_NEW: usize = 150;
 const MAX_CACHED_PIXELS: usize = 8 * 1024 * 1024;
 /// How much a picture outside a board grows.
 const LARGEST_PIXEL: f32 = 3.0;
@@ -144,6 +147,9 @@ pub struct Art {
     decoded: RefCell<Images>,
     scaled: RefCell<Scaled>,
     labels: RefCell<BTreeMap<(String, i32), Rc<Picture>>>,
+    /// What the current page has drawn anew.
+    new_labels: Cell<usize>,
+    new_pictures: Cell<usize>,
 }
 
 impl Art {
@@ -153,6 +159,8 @@ impl Art {
 
     /// Start again when the pictures of old labels fill too much memory.
     pub fn trim(&self) {
+        self.new_labels.set(0);
+        self.new_pictures.set(0);
         let pixels = |picture: &Rc<Picture>| picture.grey().len();
         if self.labels.borrow().values().map(pixels).sum::<usize>() > MAX_CACHED_PIXELS {
             self.labels.borrow_mut().clear();
@@ -188,9 +196,16 @@ impl Art {
         height: u32,
     ) -> Option<Rc<Picture>> {
         let source = self.decoded(images, name)?;
+        let key = (name.to_owned(), width, height);
+        if !self.scaled.borrow().contains_key(&key) {
+            if self.new_pictures.get() >= MOST_NEW {
+                return None;
+            }
+            self.new_pictures.set(self.new_pictures.get() + 1);
+        }
         self.scaled
             .borrow_mut()
-            .entry((name.to_owned(), width, height))
+            .entry(key)
             .or_insert_with(|| {
                 source
                     .prepare(width, height, FitMode::ContainEnlarging)
@@ -198,6 +213,11 @@ impl Art {
                     .map(Rc::new)
             })
             .clone()
+    }
+
+    fn can_draw(&self, text: &str, width: i32) -> bool {
+        self.new_labels.get() < MOST_NEW
+            || self.labels.borrow().contains_key(&(text.to_owned(), width))
     }
 
     /// The ink of `text`, wrapped to `width`.
@@ -209,6 +229,7 @@ impl Art {
         if let Some(label) = self.labels.borrow().get(&key) {
             return Rc::clone(label);
         }
+        self.new_labels.set(self.new_labels.get() + 1);
         let metrics = DisplayMetrics {
             width: width + 2 * metrics.screen_margin(),
             height: metrics.tenth_mm(400),
@@ -287,9 +308,14 @@ impl Reader<'_> {
             }
             Component::Heading { text } => self.long(text),
             Component::Text { text, .. } if text.trim().is_empty() => {}
-            Component::Text { text, dim: true } => self.parts.push(Part::Dim(text.clone())),
-            Component::Text { text, .. } => {
-                self.parts.push(Part::Block(Block::plain(text.clone())));
+            Component::Text { text, dim } => {
+                for line in text.lines().filter(|line| !line.trim().is_empty()) {
+                    self.parts.push(if *dim {
+                        Part::Dim(line.to_owned())
+                    } else {
+                        Part::Block(Block::plain(line))
+                    });
+                }
             }
             Component::Bar { label, value, max } => {
                 let label = self.label(label);
@@ -709,6 +735,9 @@ impl Spot {
         {
             return None;
         }
+        if !art.can_draw(&self.label, frame.width) {
+            return None;
+        }
         let ink = art.label(metrics, &self.label, frame.width);
         let fits = |pixels: u32, room: i32| i32::try_from(pixels).is_ok_and(|size| size <= room);
         (fits(ink.width(), frame.width) && fits(ink.height(), frame.height)).then_some(ink)
@@ -987,12 +1016,19 @@ pub fn spread_captions(parts: Vec<Part>, metrics: DisplayMetrics, art: &Art) -> 
             spread.push(part);
             continue;
         };
-        let smallest = Placed {
-            height: HEIGHTS[HEIGHTS.len() - 1],
-            ..placed.clone()
+        let at = |height| {
+            let placed = Placed {
+                height,
+                ..placed.clone()
+            };
+            placed.captions(metrics, art).join("  ·  ")
         };
-        let captions = smallest.captions(metrics, art).join("  ·  ");
-        let captioned = captions.chars().count() > LONGEST_CAPTION;
+        let captioned = at(HEIGHTS[0]).chars().count() > LONGEST_CAPTION;
+        let captions = if captioned {
+            at(HEIGHTS[HEIGHTS.len() - 1])
+        } else {
+            String::new()
+        };
         spread.push(Part::Drawing(Placed {
             captioned,
             ..placed
@@ -1026,11 +1062,10 @@ pub fn paginate(
     fits: &dyn Fn(&[Part], bool) -> bool,
 ) -> Vec<Vec<Part>> {
     let drawn = parts.iter().any(|part| matches!(part, Part::Drawing(_)));
-    for height in &HEIGHTS[..if drawn { HEIGHTS.len() } else { 1 }] {
-        let sized: Vec<Part> = parts.iter().map(|part| at_height(part, *height)).collect();
-        if fits(&sized, false) {
-            return vec![sized];
-        }
+    let sized =
+        |height| -> Vec<Part> { parts.iter().map(|part| at_height(part, height)).collect() };
+    if let Some(height) = tallest(drawn, |height| fits(&sized(height), false)) {
+        return vec![sized(height)];
     }
     let mut pages = Vec::new();
     let mut page: Vec<Part> = Vec::new();
@@ -1060,6 +1095,27 @@ pub fn paginate(
     pages
 }
 
+/// The tallest height that fits. Only a drawing has more than one.
+fn tallest(drawn: bool, fits: impl Fn(i32) -> bool) -> Option<i32> {
+    if fits(HEIGHTS[0]) {
+        return Some(HEIGHTS[0]);
+    }
+    let last = HEIGHTS.len() - 1;
+    if !drawn || !fits(HEIGHTS[last]) {
+        return None;
+    }
+    let (mut high, mut low) = (0, last);
+    while low - high > 1 {
+        let middle = usize::midpoint(low, high);
+        if fits(HEIGHTS[middle]) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Some(HEIGHTS[low])
+}
+
 fn at_height(part: &Part, height: i32) -> Part {
     match part {
         Part::Drawing(placed) => Part::Drawing(Placed {
@@ -1072,16 +1128,12 @@ fn at_height(part: &Part, height: i32) -> Part {
 
 /// The part at the tallest size that still fits under `page`.
 fn added(page: &[Part], part: &Part, fits: &dyn Fn(&[Part], bool) -> bool) -> Option<Part> {
-    let heights = if matches!(part, Part::Drawing(_)) {
-        &HEIGHTS[..]
-    } else {
-        &HEIGHTS[..1]
-    };
-    heights.iter().find_map(|height| {
+    let height = tallest(matches!(part, Part::Drawing(_)), |height| {
         let mut page = page.to_vec();
-        page.push(at_height(part, *height));
-        fits(&page, true).then(|| page.pop()).flatten()
-    })
+        page.push(at_height(part, height));
+        fits(&page, true)
+    })?;
+    Some(at_height(part, height))
 }
 
 /// A part that is too long for a page of its own, as one that fits and the rest.
@@ -1126,14 +1178,29 @@ fn divided(
             (with(first), rest)
         }
         Part::Drawing(placed) => {
+            let Range { start, end } = placed.keys;
+            let one = |height, captioned| {
+                Part::Drawing(Placed {
+                    height,
+                    captioned,
+                    keys: start..(start + 1).min(end),
+                    ..placed.clone()
+                })
+            };
+            // A key matters more than a caption that leaves no room for it.
+            let (height, captioned) = HEIGHTS[HEIGHTS.len() / 2..]
+                .iter()
+                .map(|height| (*height, placed.captioned))
+                .find(|(height, captioned)| fits(&[one(*height, *captioned)], true))
+                .unwrap_or((HEIGHTS[HEIGHTS.len() / 2], true));
             let with = |keys: Range<usize>| {
                 Part::Drawing(Placed {
-                    height: HEIGHTS[HEIGHTS.len() / 2],
+                    height,
+                    captioned,
                     keys,
                     ..placed.clone()
                 })
             };
-            let Range { start, end } = placed.keys;
             let split = if start == end {
                 end
             } else {
@@ -1369,6 +1436,25 @@ mod tests {
             }
         }
         assert_eq!(keys, 2);
+    }
+
+    #[test]
+    fn short_labels_in_their_cells_do_not_repeat_below() {
+        let pieces = (0..81)
+            .map(|n| Piece {
+                action: None,
+                ..piece(n % 9, n / 9, &n.to_string())
+            })
+            .collect();
+        let pages = pages_of(&Component::Board {
+            columns: 9,
+            rows: 9,
+            pieces,
+        });
+        assert!(
+            matches!(pages.as_slice(), [page] if page.len() == 1),
+            "{pages:?}"
+        );
     }
 
     #[test]
