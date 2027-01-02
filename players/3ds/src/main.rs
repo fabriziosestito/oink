@@ -456,7 +456,7 @@ impl Rig {
     }
 
     unsafe fn parse(&self, s: &str, face: Face) -> C2D_Text {
-        let c = CString::new(s).unwrap();
+        let c = c_text(s);
         let mut text: C2D_Text = std::mem::zeroed();
         C2D_TextFontParse(&mut text, self.font(face, s), self.buf, c.as_ptr());
         C2D_TextOptimize(&text);
@@ -488,7 +488,7 @@ impl Rig {
     /// The width of one text at scale 1, straight from citro2d.
     unsafe fn measure(&self, s: &str, face: Face) -> f32 {
         C2D_TextBufClear(self.measure);
-        let c = CString::new(s).unwrap();
+        let c = c_text(s);
         let mut text: C2D_Text = std::mem::zeroed();
         C2D_TextFontParse(&mut text, self.font(face, s), self.measure, c.as_ptr());
         let mut width = 0.0;
@@ -1026,8 +1026,11 @@ unsafe fn ensure_picture(
     }
 }
 
-/// Marks the cache name of a picture that is made for one box size.
-const SMALL: char = '@';
+/// Marks the cache name of a picture that is made for one box size. No file
+/// name has it.
+const SMALL: char = '\n';
+/// The small pictures to keep before the ones out of sight go.
+const MAX_SMALL: usize = 64;
 
 /// The cache name of a picture at the size of its box.
 fn small_name(name: &str, (w, h): (u32, u32)) -> String {
@@ -1343,6 +1346,12 @@ fn main() {
 /// The decoded pixels of one PNG, reported by the decode thread.
 type Decoded = Result<(Vec<u8>, u32, u32), String>;
 
+/// The text for citro2d. A game can carry a zero character, which would end it.
+fn c_text(text: &str) -> CString {
+    let bytes = text.bytes().filter(|byte| *byte != 0).collect::<Vec<_>>();
+    CString::new(bytes).unwrap_or_default()
+}
+
 /// The splash: the mascot with "powered by oink" on the reading page, and
 /// a blank touch page. Drawn once, before the story loads: the LCD keeps
 /// the frame until the first page replaces it, so the load happens behind
@@ -1607,12 +1616,6 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         current_lines.push(PageLine::plain("", false));
                         current_lines.push(PageLine::plain("Press SELECT to open it.", false));
                     }
-                    if let Some(error) = scene_error.as_ref() {
-                        current_lines.push(PageLine::plain("", false));
-                        for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
-                            current_lines.push(PageLine::plain(line, false));
-                        }
-                    }
                     let page = story
                         .as_ref()
                         .and_then(|story| Some((story, story.scene.extension.clone()?)));
@@ -1623,7 +1626,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         });
                         current_lines.clone_from(&laid_out.lines);
                         extension_page = Some(laid_out);
-                    } else {
+                    }
+                    if let Some(error) = scene_error.as_ref() {
+                        current_lines.push(PageLine::plain("", false));
+                        for line in wrap(&rig, &format!("Error: {error}"), SCALE, PROSE_MAX_W) {
+                            current_lines.push(PageLine::plain(line, false));
+                        }
+                    }
+                    if extension_page.is_none() {
                         scene_lines = Some(current_lines.clone());
                     }
                 }
@@ -3194,7 +3204,14 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         draw_paper(paper_tex.as_ref(), 240.0, 320.0);
         draw_spine(false, 320.0);
         if let Some(page) = extension_page.as_ref().filter(|_| !dice_shown) {
-            for (name, size) in page.pictures(extension_screen) {
+            // The last frame is complete here, so the GPU reads none of them.
+            let shown = page.pictures(extension_screen);
+            picture_cache.trim(SMALL, MAX_SMALL, &|small| {
+                shown
+                    .iter()
+                    .any(|(name, size)| small_name(name, *size) == small)
+            });
+            for (name, size) in shown {
                 ensure_small_picture(name, size, story.as_ref(), &mut picture_cache, &mut pending);
             }
             page.draw(&rig, extension_screen, touch, &picture_cache);

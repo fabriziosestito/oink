@@ -315,13 +315,13 @@ impl Page {
         self.screens.get(screen).map_or(&[], Vec::as_slice)
     }
 
-    /// The action under a tap. A later piece covers an earlier one, and a
-    /// piece without an action lets the tap through.
+    /// The action under a tap. A later piece covers an earlier one, also when
+    /// it has no action.
     pub fn hit(&self, screen: usize, at: (f32, f32)) -> Option<Action> {
         self.targets(screen)
             .iter()
             .rev()
-            .find(|target| target.action.is_some() && target.rect.holds(at))
+            .find(|target| target.rect.holds(at))
             .and_then(|target| target.action)
     }
 
@@ -336,7 +336,8 @@ impl Page {
         let pressed = touch.and_then(|at| {
             targets
                 .iter()
-                .rposition(|target| target.action.is_some() && target.rect.holds(at))
+                .rposition(|target| target.rect.holds(at))
+                .filter(|index| targets[*index].action.is_some())
         });
         // Each piece takes its own depth, because a later one covers the
         // earlier ones.

@@ -251,6 +251,16 @@ impl Cache {
         self.images.contains_key(name)
     }
 
+    /// Drops the pictures with `mark` in their name that are not `shown`, when
+    /// there are more than `most`.
+    pub fn trim(&mut self, mark: char, most: usize, shown: &dyn Fn(&str) -> bool) {
+        let marked = self.images.keys().filter(|name| name.contains(mark));
+        if marked.count() > most {
+            self.images
+                .retain(|name, _| !name.contains(mark) || shown(name));
+        }
+    }
+
     /// Records the result of one load.
     pub fn insert(&mut self, name: &str, image: Option<Image>) {
         self.images.insert(name.to_owned(), image);
