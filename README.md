@@ -115,6 +115,12 @@ If you own a gamebook as a PDF or an EPUB, the `convert-gamebook` agent skill
 can turn it into an oink game and playtest it. See
 [Convert a gamebook](docs/converting.md).
 
+When a game needs a page, a minigame, or a fight of its own, an
+[extension](docs/reference/extensions.md) adds it with a script inside the game.
+[`examples/sealed-tower`](examples/sealed-tower) has a backpack with slots, a lock to
+pick, and a duel. The `write-extension` agent skill writes and tests one from your
+description.
+
 ## Play on a computer
 
 The desktop player opens a game as a book, with pages that turn. It has six
@@ -150,8 +156,6 @@ onto a console.
 ## Roadmap
 
 - iOS and Android players.
-- Scriptable minigames, proposed in
-  [#7](https://github.com/fabriziosestito/oink/issues/7).
 
 ## Documentation
 

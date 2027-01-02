@@ -1,5 +1,6 @@
 //! `oink`: play a game bundle in the terminal.
 
+mod extension;
 mod picture;
 mod player;
 mod saves;
@@ -37,6 +38,32 @@ enum Command {
     /// The archive holds the two YAML documents, the story compiled to
     /// JSON, and every referenced picture. The device never compiles Ink.
     Pack(PackArgs),
+    /// Show the page of an extension and send actions to it, to test a script.
+    ///
+    /// Each step prints the parts of the page, its actions, and the saved
+    /// state. The command fails when the script fails.
+    Extension(ExtensionArgs),
+}
+
+#[derive(Args)]
+struct ExtensionArgs {
+    /// Directory with config.yaml, rulebook.yaml, and story.ink.
+    bundle: PathBuf,
+    /// The id of the extension. Leave it out for the one that the story opens.
+    id: Option<String>,
+    /// Seed the dice so every run rolls the same.
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Play these picks of the story first, for example 1,3,2. Picks are
+    /// numbered from 1.
+    #[arg(long, value_delimiter = ',', value_name = "N,N,...")]
+    choices: Vec<usize>,
+    /// Send these actions to the page, for example take:rod,wear:hand.
+    #[arg(long, value_delimiter = ',', value_name = "ACTION,...")]
+    actions: Vec<String>,
+    /// Then take this many random actions, and count the outcomes.
+    #[arg(long, default_value_t = 0, value_name = "STEPS")]
+    explore: usize,
 }
 
 #[derive(Args)]
@@ -85,6 +112,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Run(args) => run(args),
         Command::Pack(args) => pack(args),
+        Command::Extension(args) => try_extension(args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -95,17 +123,28 @@ fn main() -> ExitCode {
     }
 }
 
+/// Turns picks that count from 1 into indexes.
+fn indexes(numbers: Vec<usize>) -> Result<Vec<usize>, &'static str> {
+    numbers
+        .into_iter()
+        .map(|number| number.checked_sub(1).ok_or("choice numbers start at 1"))
+        .collect()
+}
+
+fn try_extension(args: ExtensionArgs) -> Result<(), Box<dyn Error>> {
+    let options = extension::Options {
+        id: args.id,
+        seed: args.seed,
+        choices: indexes(args.choices)?,
+        actions: args.actions,
+        explore: args.explore,
+    };
+    extension::run(&args.bundle, options, &mut std::io::stdout())
+}
+
 fn run(args: RunArgs) -> Result<(), Box<dyn Error>> {
     let bundle = Bundle::open(&args.bundle)?;
-    let choices = match args.choices {
-        Some(numbers) => Some(
-            numbers
-                .into_iter()
-                .map(|number| number.checked_sub(1).ok_or("choice numbers start at 1"))
-                .collect::<Result<Vec<usize>, _>>()?,
-        ),
-        None => None,
-    };
+    let choices = args.choices.map(indexes).transpose()?;
     let options = Options {
         seed: args.seed,
         choices,

@@ -10,8 +10,11 @@ change what counts in a check, and run a minigame or a fight that the story
 opens. Extensions are written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
 player. A script cannot read files, use the network, or start programs.
 
-The terminal, desktop, and Kobo players run extensions. The 3DS player refuses a
-game that has one, and says why.
+Every player runs extensions, so one game file works on all of them.
+
+To have an agent write one, describe what the reader sees and what each tap does.
+The [`write-extension`](https://github.com/fabriziosestito/oink/blob/main/.agents/skills/write-extension/SKILL.md)
+skill writes the script from a template and tests it.
 
 [`examples/sealed-tower`](https://github.com/fabriziosestito/oink/tree/main/examples/sealed-tower)
 is a complete example: a backpack with slots, where only worn gear counts, a new
@@ -60,6 +63,9 @@ and `input`.
 | `input(state, hero, action)` | The new state | When the reader selects something on the page |
 | `item_active(state, hero, id)` | `true` or `false` | In each check and each hit, for each carried item |
 | `check_modifiers(state, hero, check)` | A list of `#{ source, value }` | In each check of the hero |
+
+The scripts can also use the functions of Rhai for text, lists, and maps. They have no
+decimal numbers.
 
 The state is an object map, such as `#{ worn: [] }`. It can hold text, integers,
 booleans, lists, and maps. The engine saves it with the game. Only `init`,
@@ -155,7 +161,8 @@ The side door has an old lock.
 
 The script ends the game when `input` sets `state.outcome` to a text. The story
 goes on at once, so show a result in the story or behind a button. The engine
-removes the outcome before the next `start`. While the game runs, its page must
+removes the outcome before the next `start`. The text of the knot stays above the page
+until the script ends. While the game runs, its page must
 offer at least one action.
 
 ```js
@@ -233,11 +240,31 @@ A player that draws `image` leaves out the label. The terminal player draws pict
 only in a terminal with a graphics protocol, and shows the label in any other one and on a very small piece, so
 give every piece a label. The Kobo player shows the label on the key of a piece
 that has an action. Keep the label short, and use words where a sign such as `+`
-says too little.
+says too little. The 3DS player puts boards, buttons, and lists on the touch screen and the rest
+on the reading page. A label that does not fit its piece shows there in full.
 
 An action is a text that the script chooses. The engine passes it to `input`
 only when the current page offers it. Design for a tap and not for a drag,
 because a reader can use the arrow keys.
+
+## Test a script
+
+`oink extension` shows a page as text, with its actions and the state of the script:
+
+```sh
+cargo run -p oink-cli -- extension examples/sealed-tower backpack --choices 5,3,1 --actions take:rod,wear:hand
+```
+
+Without an `id`, it shows the extension that the story opened, so `--choices` must
+lead to it. `--explore` takes random actions in many walks, each with its own seed. It
+counts the outcomes, and names the seed and the actions that repeat an error:
+
+```sh
+cargo run -p oink-cli -- extension examples/sealed-tower --choices 5,3,1,4 --explore 2000
+```
+
+`--seed` changes the dice. The command fails when the script fails, or when a page
+names a picture that `oink pack` leaves out.
 
 ## Limits and errors
 

@@ -1,0 +1,11 @@
+title: Extension template
+
+extensions:
+  - id: satchel
+    script: extensions/satchel.rhai
+  - id: dice-game
+    script: extensions/dice-game.rhai
+
+ui:
+  pages:
+    inventory: satchel

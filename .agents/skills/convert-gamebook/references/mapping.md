@@ -399,7 +399,8 @@ story scene boundaries. Report a book that ticks an effect per round.
 
 Every item id needs a rulebook definition. Add missing items through the
 approved diff. The engine has no equipment slots and no carrying limit.
-Report both as approximations when the book enforces them. Combat use takes
+Report both as approximations when the book enforces them, or propose an
+extension that draws the inventory. Combat use takes
 consumables only, the same as `use_item` in the story.
 
 ## Character creation
@@ -470,7 +471,9 @@ as a choice, so use `_italic_` there. Keep every other character verbatim.
 
 | Book mechanic | Approach |
 | --- | --- |
-| Equipment slots, carrying limit | item tags and modifiers; report the limit as unenforced |
+| Equipment slots, carrying limit | item tags and modifiers; report the limit as unenforced. An extension can enforce both |
+| Board, card, or dice game with its own rules | Ink choices when they are enough; otherwise propose an extension |
+| Fight with rules that the combat block cannot express | the nearest engine fight; or propose an extension |
 | World flags, counters | Ink variables |
 | Simultaneous combats | one engine fight at a time, sequential; report |
 | One-sided book combat | the engine rolls an enemy answer each round; report |
