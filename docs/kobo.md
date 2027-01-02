@@ -160,7 +160,7 @@ board. A page that is too long for the screen has page arrows.
 
 On a board of equal squares without pictures, tap the squares themselves. This
 works for a single board of up to 12 columns and 81 squares, when at least half
-of the squares do something.
+of the squares do something and each label fits in its square.
 
 If the script of a page fails, the player shows the error. On the inventory, the
 sheet, and the map, tap **Show the plain page** to see the page without the
