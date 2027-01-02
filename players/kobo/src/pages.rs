@@ -225,22 +225,28 @@ mod tests {
 
     #[test]
     fn a_long_text_with_double_spaces_and_accents_loses_nothing() {
-        for gap in [" ", "  ", "  ·  "] {
-            for length in 200..260 {
-                let words = ["città", "è", "perché", "salì", "“no”", "più"];
-                let text: String = (0..length)
-                    .map(|n| format!("{}{gap}", words[n * n % words.len()]))
-                    .collect();
-                let blocks = [Block::plain(text.as_str())];
-                let pages = paginate(CLARA_BW_METRICS, &blocks, true, 0, 0);
-                let letters = |text: &str| text.split_whitespace().collect::<String>();
-                let shown: String = pages
-                    .iter()
-                    .flatten()
-                    .map(|block| letters(&block.text))
-                    .collect();
-                assert_eq!(shown, letters(&text));
+        let words = [
+            "città", "la", "notte", "è", "perché", "“no”", "mago", "salì", "più",
+        ];
+        let mut random: u64 = 99;
+        for length in 0..100 {
+            let mut text = String::new();
+            while text.len() < 1500 + 40 * (length % 60) {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                text += words[(random >> 9) as usize % words.len()];
+                text += if random.is_multiple_of(9) { ".  " } else { " " };
             }
+            let blocks = [Block::plain(text.as_str())];
+            let pages = paginate(CLARA_BW_METRICS, &blocks, true, 0, 0);
+            let letters = |text: &str| text.split_whitespace().collect::<String>();
+            let shown: String = pages
+                .iter()
+                .flatten()
+                .map(|block| letters(&block.text))
+                .collect();
+            assert_eq!(shown, letters(&text));
         }
     }
 
