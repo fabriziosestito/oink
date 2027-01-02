@@ -20,8 +20,10 @@ emulator, using a small edge-case game that the demo can't cover on its own.
 
 ## Driving it with drive3ds.py
 
-You need Azahar in `~/Applications` and a fresh `make 3ds-release` (the dev
-container in `.devcontainer/` can build it). From the repository root:
+You need Azahar, the `.app` bundle in `~/Applications` on macOS or the
+`Azahar.AppImage` there on Linux (`AZAHAR=/path/to/azahar` names another one),
+and a fresh `make 3ds-release` (the dev container in `.devcontainer/` can build
+it). From the repository root:
 
 ```sh
 T=.agents/skills/verify-oink/scripts/drive3ds.py
@@ -29,18 +31,19 @@ cargo run -p oink-cli -- pack .agents/skills/verify-oink/edge-game -o target/edg
 $T start target/edge.oink
 ```
 
-- **Views.** Run `$T tap 1 3`, then `$T press L` and `$T expect 3`. One press goes from Text back to Saves. Run `$T press R` and `$T expect 2`.
-- **No map.** Run `$T tap 1`, `$T tap 1`, `$T press R`, `$T press R`, and `$T snap map`. The edge game names no map, so the page shows `No map referenced yet.`. Run `$T press L` and `$T press L`.
-- **Speaker.** Run `$T tap 2` and `$T snap speaker`. The page starts with `The Shrine-Keeper`.
-- **Picture.** Run `$T tap 3`, `$T expect 1`, and `$T snap picture`. Run `$T tap 1`.
-- **Saves.** Run `$T press L`, `$T tap 2`, and `$T saves`. The list has `slot-1.json` and `auto.json`, and no `.tmp` file. Run `$T tap 5` and `$T expect 3`. The load returns to the scene.
-- **Long list.** Run `$T press SELECT`, `$T tap 3 3`, `$T tap 5`, and `$T expect 6`. The middle page has both More and Previous. Run `$T tap 6` and `$T expect 5`.
-- **Five dice.** Run `$T tap 2 1`, `$T expect 1`, and `$T snap dice`. All five dice fit on the page. Run `$T tap 1` and `$T tap 1`.
-- **Damaged picture.** Run `$T tap 1`, `$T tap 2 1`, and `$T snap damaged`. The box shows `No picture` below the title bar. Run `$T tap 1` and `$T tap 1`.
-- **Long ending.** Run `$T tap 3`, `$T expect 1`, `$T tap 1`, `$T expect 2`, and `$T snap ending`. The last page has Previous and Restart.
-- **Look once.** Run `$T sheet all map speaker picture dice damaged ending`, then open `target/verify-oink/3ds/evidence/all.png`.
+The library lists the built-in game first, so `edge` is its second row. Every step below says how many rows the touch page has after it.
+
+- **Views.** Run `$T expect 2`, `$T tap 2 3`, and `$T expect 5`: the edge game opens on a list of four choices and More choices. Run `$T press L` and `$T expect 4`: one press goes from Text back to Saves, with three slots and the dice switch. Run `$T press R` and `$T expect 5`.
+- **Long list.** Run `$T tap 5` and `$T expect 6`: the middle page has both More and Previous. Run `$T tap 6` and `$T expect 5`.
+- **No map.** Run `$T press R`, `$T press R`, and `$T snap map`. The edge game names no map, so the page shows `No map referenced yet.` Run `$T press L` and `$T press L`.
+- **Five dice.** Run `$T tap 2 1`, `$T expect 1`, and `$T snap dice`. All five dice fit on the page, and Continue is the only row. Run `$T tap 1`, `$T expect 1`, and `$T tap 1`: Continue leaves the Back choice, and Back returns to the list.
+- **Damaged picture.** Run `$T tap 1 1`, `$T expect 2`, `$T tap 2 1`, and `$T snap damaged`. The image scene offers Back and Show picture; the picture page shows a `No picture` box and Back to text. Run `$T tap 1`, `$T expect 2`, and `$T tap 1`.
+- **Long ending.** Run `$T tap 3`, `$T expect 1`, `$T tap 1`, `$T expect 2`, and `$T snap ending`. The first page has only Next page; the last page has Restart and Previous page.
+- **Saves.** Run `$T press L`, `$T expect 5`, and `$T tap 1`: the Saves view has three slots, Load autosave, and the dice switch, and the tap saves into slot 1. Run `$T expect 6`, `$T saves`, and `$T tap 5`. The list has `slot-0.json` and `auto.json`, and no `.tmp` file. Load from slot 1 returns to the first page of the ending: `$T expect 1`.
+- **Library.** Run `$T press SELECT` and `$T expect 3`: Back to game comes before the two titles. Run `$T tap 1` and `$T expect 1`.
+- **Look once.** Run `$T sheet all map dice damaged ending`, then open `target/verify-oink/3ds/evidence/all.png`.
 - **Clean up.** Run `$T stop`.
-- **Demo map.** Run `$T start` with no archive, then `$T tap 1 1.5` to open The High Pass. Run `$T tap 1`, `$T tap 1`, `$T press R`, `$T press R`, and `$T snap demo-map`. The top screen shows the map picture, with a bullseye at the cairn and a disc with `1` at the shrine. The touch screen shows `You are here: Warning cairn` and `The shrine`, each after a small copy of its marker. Run `$T stop`.
+- **Demo map and speaker.** Run `$T start` with no archive, `$T expect 1`, and `$T tap 1 1.5` to open The High Pass. Run `$T tap 1` (the veteran preset) and `$T tap 1` (Shoulder the pack). Run `$T press R` and `$T press R`, then `$T snap demo-map`. The top screen shows the map picture, with a bullseye at the cairn and a disc with `1` at the shrine. The touch screen shows `You are here: Warning cairn` and `The shrine`, each after a small copy of its marker; `rows` counts the legend as one row. Run `$T press L`, `$T press L`, and `$T tap 1` (Climb the rockfall) to reach the shrine-keeper. Run `$T snap demo-keeper`: the dialog names The Shrine-Keeper. Run `$T stop`.
 
 ## Gotchas
 

@@ -7,9 +7,9 @@
 //!
 //! An archive builds the engine through `oink-bundle`. The reading page
 //! shows the prose and the descriptions; the touch page shows the story
-//! choices as a book list and, along its bottom edge, the view tabs and
-//! the page arrows. The shoulder buttons cycle the reading views too: the
-//! scene, then the menus.
+//! choices as a book list, the page-turn rows under them, and the view tabs
+//! along its bottom edge. The shoulder buttons cycle the reading views too:
+//! the scene, then the menus.
 //!
 //! The console reads correctly held with the hinge on the right, like a book
 //! with the spine on the right: the reading page (top screen) sits on the
@@ -140,8 +140,8 @@ const MAP_FRAME_PAD: f32 = 9.0;
 const DICE_ANIM_MS: u64 = 800;
 const DICE_STAGGER_MS: u64 = 90;
 
-// The touch page: the choices as a book list, then a bottom bar with the
-// page arrows and the view tabs. A row wraps its label to more lines,
+// The touch page: the choices and page-turn rows as a book list, then a
+// bottom bar with the view tabs. A row wraps its label to more lines,
 // because a choice in Italian or in French runs longer than the same
 // choice in English. The text keeps a 198 px column beside the spine
 // shade.
@@ -152,14 +152,15 @@ const ROW_TEXT_W: f32 = 198.0;
 const ROW_TOP: f32 = 10.0;
 const ROW_BOTTOM: f32 = 276.0;
 const ROW_PAD: f32 = 8.0;
+/// The padding a row keeps on a full page. Below it, a label loses a line
+/// instead, because an ellipsis hides more than a tight page does.
+const ROW_PAD_MIN: f32 = 3.0;
 const ROW_GAP: f32 = 6.0;
 const ROW_MAX_LINES: usize = 3;
 const CHOICES_PER_PAGE: usize = 4;
-/// The bottom bar of the touch page: the page arrows at the two ends and
-/// six view tabs between them.
+/// The bottom bar of the touch page: six full-width view tabs.
 const STRIP_Y: f32 = 284.0;
 const STRIP_H: f32 = 36.0;
-const STRIP_ARROW_W: f32 = 24.0;
 /// The width of the spine shade on the hinge edge of each page.
 const SPINE_W: f32 = 12.0;
 
@@ -243,25 +244,15 @@ impl Action {
     }
 }
 
-/// One entry of the touch page's bottom bar: a page arrow at each end and
-/// a view tab between them.
+/// One view tab of the touch page's bottom bar.
 #[derive(Clone)]
 struct StripItem {
     x0: f32,
     x1: f32,
-    kind: StripKind,
-    /// The view of a tab, or zero for an arrow.
+    /// The view the tab opens.
     tab: usize,
-    /// `None` when the arrow is at the end of its range or the tab is the
-    /// view already shown.
+    /// `None` when the view is already shown.
     action: Option<Action>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StripKind {
-    Back,
-    Forward,
-    Tab,
 }
 
 /// The pick list a fight action opens: the consumables behind "use item",
@@ -814,11 +805,12 @@ struct RowBox {
 
 /// Lays the touch rows out under the bar. Each row wraps its label to
 /// `ROW_MAX_LINES` lines at most. When the rows do not fit the touch page
-/// the gap shrinks first, then the line count drops, and one line per row
-/// is the last resort.
+/// the gap shrinks first, then the padding of the rows, and only then the
+/// line count drops. One line per row is the last resort.
 unsafe fn layout_rows(rig: &Rig, rows: &[(String, Action)]) -> Vec<RowBox> {
     let avail = ROW_BOTTOM - ROW_TOP;
     let mut gap = ROW_GAP;
+    let mut pad = ROW_PAD;
     let mut max_lines = ROW_MAX_LINES;
     loop {
         let lines: Vec<Vec<String>> = rows
@@ -827,7 +819,7 @@ unsafe fn layout_rows(rig: &Rig, rows: &[(String, Action)]) -> Vec<RowBox> {
             .collect();
         let heights: Vec<f32> = lines
             .iter()
-            .map(|lines| lines.len() as f32 * LINE_H + ROW_PAD * 2.0)
+            .map(|lines| lines.len() as f32 * LINE_H + pad * 2.0)
             .collect();
         let total = heights.iter().sum::<f32>() + gap * rows.len().saturating_sub(1) as f32;
         if total <= avail {
@@ -841,11 +833,13 @@ unsafe fn layout_rows(rig: &Rig, rows: &[(String, Action)]) -> Vec<RowBox> {
         }
         if gap > 2.0 {
             gap = (gap - 2.0).max(2.0);
+        } else if pad > ROW_PAD_MIN {
+            pad -= 1.0;
         } else if max_lines > 1 {
-            // One line fewer, with the full gap back: a wrapped row beats
-            // a squeezed page.
+            // One line fewer, with the full gap and padding back.
             max_lines -= 1;
             gap = ROW_GAP;
+            pad = ROW_PAD;
         } else {
             // More rows than the page holds even at one line: pack them
             // tight, so the bottom rows stay tappable.
@@ -1311,6 +1305,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     let mut pages;
     let mut choice_page = 0usize;
     let mut item_page = 0usize;
+    // The first line of every inventory entry on the reading page of the
+    // list. The list and the reading page follow each other through it.
+    let mut inventory_starts: Vec<usize> = Vec::new();
     let mut selected_item: Option<String> = None;
     let mut item_image = false;
     // The fight pick list the touch page shows, and the last action that
@@ -1350,6 +1347,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
     macro_rules! relayout {
         () => {
             current_lines.clear();
+            inventory_starts.clear();
             if view == VIEW_LIBRARY {
                 // The library page lists the titles of this touch page, so
                 // the reading page and the rows never disagree.
@@ -1577,6 +1575,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                                         }
                                     }
                                     let start = current_lines.len();
+                                    inventory_starts.push(start);
                                     let wrapped = match image {
                                         Some(_) => wrap_pieces_with(&rig, &pieces, SCALE, |line| {
                                             if line < THUMB_SLOTS {
@@ -1668,8 +1667,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             if view != VIEW_INVENTORY {
                 selected_item = None;
                 item_image = false;
-                item_page = 0;
             }
+            // A view opens on its first page, and the inventory list on
+            // its first items.
+            item_page = 0;
             combat_menu = None;
             scene_error = None;
             page = 0;
@@ -1802,6 +1803,47 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             && story
                 .as_ref()
                 .is_some_and(|story| story.dice_check().is_some());
+
+        // True while the reading page shows a picture or the dice overlay:
+        // the page-turn entries stay away then, like the old strip arrows.
+        macro_rules! pages_blocked {
+            () => {{
+                let map_picture = view == VIEW_MAP
+                    && story
+                        .as_ref()
+                        .is_some_and(|story| story.map_picture().is_some());
+                dice_shown
+                    || (view == VIEW_SCENE && scene_image)
+                    || (view == VIEW_INVENTORY && item_image)
+                    || map_picture
+            }};
+        }
+        // The labelled page-turn rows of the touch list. The library turns
+        // its title list; every other view turns the reading page. They sit
+        // under the choices or entries of the view.
+        macro_rules! page_rows {
+            () => {{
+                let mut page_rows: Vec<(String, Action)> = Vec::new();
+                if !pages_blocked!() {
+                    if view == VIEW_LIBRARY {
+                        if (library_page + 1) * CHOICES_PER_PAGE < library.len() {
+                            page_rows.push(("Next page →".to_owned(), Action::NextGames));
+                        }
+                        if library_page > 0 {
+                            page_rows.push(("← Previous page".to_owned(), Action::PreviousGames));
+                        }
+                    } else if story.is_some() {
+                        if page + 1 < pages {
+                            page_rows.push(("Next page →".to_owned(), Action::PageForward));
+                        }
+                        if page > 0 {
+                            page_rows.push(("← Previous page".to_owned(), Action::PageBack));
+                        }
+                    }
+                }
+                page_rows
+            }};
+        }
 
         // The rows of the touch page for the state being shown, with their
         // actions. An ended story offers a restart; a menu offers only the
@@ -1964,7 +2006,7 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         ));
                     }
                     // The library: the titles of this touch page and a way
-                    // back to the open game. The strip arrows turn the pages.
+                    // back to the open game. The page rows turn the titles.
                     VIEW_LIBRARY => {
                         if story.is_some() {
                             rows.push(("Back to game".to_owned(), Action::CloseMenu));
@@ -1983,10 +2025,11 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                         }
                     }
                     // The other menus have no rows of their own: the strip
-                    // tabs and arrows drive them, and the descriptions show on
-                    // the reading page.
+                    // tabs drive them, and the descriptions show on the
+                    // reading page.
                     _ => {}
                 }
+                rows.extend(page_rows!());
                 if dice_shown {
                     rows.clear();
                     rows.push(("Continue".to_owned(), Action::NextDice));
@@ -1997,66 +2040,23 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 rows
             }};
         }
-        // The bottom bar of the touch page: one arrow at each end, and the
-        // view tabs between them when a story is open. The arrows page the
-        // reading page, or the library list while the library is shown.
+        // The bottom bar of the touch page: the view tabs when a story is
+        // open, across the full width.
         macro_rules! build_strip {
             () => {{
                 let mut items = Vec::new();
-                let (back_action, forward_action, back_on, forward_on) = if view == VIEW_LIBRARY {
-                    (
-                        Action::PreviousGames,
-                        Action::NextGames,
-                        library_page > 0,
-                        (library_page + 1) * CHOICES_PER_PAGE < library.len(),
-                    )
-                } else {
-                    let map_picture = view == VIEW_MAP
-                        && story.as_ref().is_some_and(|story| {
-                            story.map_view().is_some_and(|map| {
-                                map.image
-                                    .as_ref()
-                                    .is_some_and(|name| story.has_picture(name))
-                            })
-                        });
-                    let picture = dice_shown
-                        || (view == VIEW_SCENE && scene_image)
-                        || (view == VIEW_INVENTORY && item_image)
-                        || map_picture;
-                    (
-                        Action::PageBack,
-                        Action::PageForward,
-                        !picture && page > 0,
-                        !picture && page + 1 < pages,
-                    )
-                };
-                items.push(StripItem {
-                    x0: 0.0,
-                    x1: STRIP_ARROW_W,
-                    kind: StripKind::Back,
-                    tab: 0,
-                    action: back_on.then_some(back_action),
-                });
                 if story.is_some() {
-                    let tab_w = (240.0 - 2.0 * STRIP_ARROW_W) / STORY_VIEWS as f32;
+                    let tab_w = 240.0 / STORY_VIEWS as f32;
                     for tab in 0..STORY_VIEWS {
-                        let x0 = STRIP_ARROW_W + tab_w * tab as f32;
+                        let x0 = tab_w * tab as f32;
                         items.push(StripItem {
                             x0,
                             x1: x0 + tab_w,
-                            kind: StripKind::Tab,
                             tab,
                             action: (view != tab).then_some(Action::ShowView(tab)),
                         });
                     }
                 }
-                items.push(StripItem {
-                    x0: 240.0 - STRIP_ARROW_W,
-                    x1: 240.0,
-                    kind: StripKind::Forward,
-                    tab: 0,
-                    action: forward_on.then_some(forward_action),
-                });
                 items
             }};
         }
@@ -2171,13 +2171,41 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                 }
             };
         }
+        // The inventory list and its reading page show the same items: a
+        // turn of the page moves the list to the item the page opens on,
+        // and a turn of the list opens the page where its first item
+        // starts.
+        macro_rules! follow_page {
+            () => {
+                if view == VIEW_INVENTORY && selected_item.is_none() && !inventory_starts.is_empty()
+                {
+                    let first_line = page * LINES_PER_PAGE;
+                    let first = inventory_starts
+                        .iter()
+                        .rposition(|&start| start <= first_line)
+                        .unwrap_or(0);
+                    item_page = first / CHOICES_PER_PAGE;
+                }
+            };
+        }
+        macro_rules! follow_list {
+            () => {
+                if view == VIEW_INVENTORY && selected_item.is_none() && !inventory_starts.is_empty()
+                {
+                    let first = (item_page * CHOICES_PER_PAGE).min(inventory_starts.len() - 1);
+                    page = inventory_starts[first] / LINES_PER_PAGE;
+                }
+            };
+        }
         match tapped {
             Some(Action::PageForward) => {
                 page = (page + 1).min(pages - 1);
+                follow_page!();
                 dirty = true;
             }
             Some(Action::PageBack) => {
                 page = page.saturating_sub(1);
+                follow_page!();
                 dirty = true;
             }
             Some(Action::ShowView(target)) => {
@@ -2189,8 +2217,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     if view != VIEW_INVENTORY {
                         selected_item = None;
                         item_image = false;
-                        item_page = 0;
                     }
+                    // A view opens on its first page, and the inventory
+                    // list on its first items.
+                    item_page = 0;
                     combat_menu = None;
                     scene_error = None;
                     page = 0;
@@ -2295,9 +2325,9 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             Some(Action::ItemBack) => {
                 selected_item = None;
                 item_image = false;
-                page = 0;
-                dirty = true;
                 relayout!();
+                follow_list!();
+                dirty = true;
             }
             Some(Action::ShowItemImage) => {
                 item_image = true;
@@ -2309,10 +2339,12 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
             }
             Some(Action::MoreItems) => {
                 item_page += 1;
+                follow_list!();
                 dirty = true;
             }
             Some(Action::LessItems) => {
                 item_page = item_page.saturating_sub(1);
+                follow_list!();
                 dirty = true;
             }
             Some(Action::NextDice) => {
@@ -2520,10 +2552,10 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
         } else {
             None
         };
-        let map_picture = map_view
+        let map_picture = story
             .as_ref()
-            .and_then(|map| map.image.clone())
-            .filter(|name| story.as_ref().is_some_and(|story| story.has_picture(name)));
+            .filter(|_| view == VIEW_MAP)
+            .and_then(Story::map_picture);
         let title_source = if view == VIEW_LIBRARY {
             String::from("Library")
         } else if let Some(check) = story.as_ref().filter(|_| dice_shown).and_then(|story| {
@@ -2953,63 +2985,39 @@ unsafe fn play(apt: &Apt, hid: &mut Hid, gfx: &Gfx) {
                     WASH,
                 );
             }
-            match item.kind {
-                StripKind::Back | StripKind::Forward => {
-                    let glyph = match item.kind {
-                        StripKind::Back => "←",
-                        _ => "→",
-                    };
-                    let color = if item.action.is_some() { INK } else { RULE };
-                    let w = rig.width(Face::Body, glyph, SCALE);
-                    let text = rig.parse(glyph, Face::Body);
-                    let arrow_scale = rig.draw_scale(Face::Body, glyph, SCALE);
-                    C2D_DrawText(
-                        &text,
-                        C2D_WITH_COLOR,
-                        (item.x0 + item.x1) / 2.0 - w / 2.0,
-                        STRIP_Y + (STRIP_H - 30.0 * SCALE) / 2.0,
-                        0.6,
-                        arrow_scale,
-                        arrow_scale,
-                        color,
-                    );
-                }
-                StripKind::Tab => {
-                    let active = view == item.tab && view != VIEW_LIBRARY;
-                    let color = if active { INK } else { MUTED_INK };
-                    let (label, scale) = fit_text(
-                        &rig,
-                        Face::Hint,
-                        STRIP_TITLES[item.tab],
-                        SCALE_HINT,
-                        0.3,
-                        item.x1 - item.x0 - 4.0,
-                    );
-                    let w = rig.width(Face::Hint, &label, scale);
-                    let text = rig.parse(&label, Face::Hint);
-                    let label_scale = rig.draw_scale(Face::Hint, &label, scale);
-                    C2D_DrawText(
-                        &text,
-                        C2D_WITH_COLOR,
-                        (item.x0 + item.x1) / 2.0 - w / 2.0,
-                        STRIP_Y + (STRIP_H - 30.0 * scale) / 2.0,
-                        0.6,
-                        label_scale,
-                        label_scale,
-                        color,
-                    );
-                    if active {
-                        let mark_w = (item.x1 - item.x0 - 12.0).max(8.0);
-                        rect_solid(
-                            (item.x0 + item.x1) / 2.0 - mark_w / 2.0,
-                            STRIP_Y + 26.0,
-                            0.55,
-                            mark_w,
-                            2.0,
-                            INK,
-                        );
-                    }
-                }
+            let active = view == item.tab && view != VIEW_LIBRARY;
+            let color = if active { INK } else { MUTED_INK };
+            let (label, scale) = fit_text(
+                &rig,
+                Face::Hint,
+                STRIP_TITLES[item.tab],
+                SCALE_HINT,
+                0.3,
+                item.x1 - item.x0 - 4.0,
+            );
+            let w = rig.width(Face::Hint, &label, scale);
+            let text = rig.parse(&label, Face::Hint);
+            let label_scale = rig.draw_scale(Face::Hint, &label, scale);
+            C2D_DrawText(
+                &text,
+                C2D_WITH_COLOR,
+                (item.x0 + item.x1) / 2.0 - w / 2.0,
+                STRIP_Y + (STRIP_H - 30.0 * scale) / 2.0,
+                0.6,
+                label_scale,
+                label_scale,
+                color,
+            );
+            if active {
+                let mark_w = (item.x1 - item.x0 - 12.0).max(8.0);
+                rect_solid(
+                    (item.x0 + item.x1) / 2.0 - mark_w / 2.0,
+                    STRIP_Y + 26.0,
+                    0.55,
+                    mark_w,
+                    2.0,
+                    INK,
+                );
             }
         }
 

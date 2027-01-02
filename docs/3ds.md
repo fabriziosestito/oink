@@ -133,7 +133,9 @@ screen and tap on the bottom screen.
 | SELECT | Open the library, or return to the game |
 | START | Exit to the Homebrew Launcher |
 
-The views are Text, Sheet, Map, Inventory, Log, and Saves.
+The views are Text, Sheet, Map, Inventory, Log, and Saves. The touch page
+turns the reading page and the library list with the `Next page →` and
+`← Previous page` rows.
 
 The values of the game's bottom bar show in a thin line at the foot of the
 text, with the page number of a long scene at the right. The values of its
@@ -166,7 +168,9 @@ its label and legend as text on the top screen.
 
 - Long scenes and lists have buttons for the next and the previous page.
 - In the Inventory, each entry shows its description and weight, with a small
-  picture beside it when the game has one. Tap an item to see its details;
+  picture beside it when the game has one. **Next page →** and **More items →**
+  turn the reading page and the list together, so the two stay on the same
+  items. Tap an item to see its details;
   **Show picture** opens its picture full page and **Back to details** returns.
 
 ![The Inventory on a 3DS, with item thumbnails, names, descriptions, and weights on the reading page, and item rows on the touch page](../assets/player-3ds-inventory.png)
@@ -225,8 +229,8 @@ builds reuse them. If you change one, convert it again before you build:
 
 ## Know the limits
 
-- The Sheet, Map, and Log views turn their pages with the page arrows in the
-  bottom bar.
+- The Sheet, Map, and Log views turn their pages with the `Next page →` and
+  `← Previous page` rows on the touch page.
 - A picture that the console cannot read does not show.
 - There is no `.cia` file to install on the home menu. That build needs makerom
   and bannertool, which the devkitPro repositories do not have.

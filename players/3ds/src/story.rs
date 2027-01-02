@@ -709,6 +709,13 @@ impl Story {
         Some(MapView::new(&self.ui.maps, id, &self.engine.map_marks()))
     }
 
+    /// The picture of the active map, when the game includes it. The Map
+    /// view shows it full page.
+    pub fn map_picture(&self) -> Option<String> {
+        let name = self.map_view()?.image?;
+        self.has_picture(&name).then_some(name)
+    }
+
     /// The map page as text, for a map without a picture: the map name,
     /// then the legend.
     pub fn map_lines(&self) -> Vec<PanelLine> {
