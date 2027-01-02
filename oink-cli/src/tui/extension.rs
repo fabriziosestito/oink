@@ -218,6 +218,7 @@ impl ExtensionView {
                 (
                     Some(action) != self.focus.as_ref(),
                     (x - other_x).abs() + (y - other_y).abs(),
+                    *area != self.focus_area,
                 )
             })
             .cloned();
@@ -713,6 +714,23 @@ mod tests {
             }
             assert_eq!(view.focus(), Some("side"), "{pile:?}");
         }
+    }
+
+    #[test]
+    fn a_card_and_its_icon_with_one_action_do_not_hold_the_focus() {
+        let piece = |x: u16, y: u16, width: u16, height: u16, action: &str| serde_json::json!({ "x": x, "y": y, "width": width, "height": height, "action": action });
+        let mut view = view(
+            serde_json::json!({ "type": "board", "columns": 7, "rows": 4, "pieces": [
+                piece(0, 0, 3, 4, "one"), piece(1, 1, 1, 2, "one"),
+                piece(4, 0, 3, 4, "two"), piece(5, 1, 1, 2, "two"),
+            ]}),
+        );
+        draw(&mut view, 80, 20);
+        for _ in 0..2 {
+            view.move_focus(1, 0);
+            draw(&mut view, 80, 20);
+        }
+        assert_eq!(view.focus(), Some("two"));
     }
 
     #[test]
