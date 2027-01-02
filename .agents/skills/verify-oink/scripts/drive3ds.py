@@ -101,9 +101,12 @@ def rows():
     # sits at raw (40 + y, 480 - x). The rows read from x 12 to 226, clear
     # of the spine shade on the right.
     for along in range(ROW_BOTTOM + 2):
-        line = [pixel(x, along) for x in range(12, 227)]
-        rule.append(sum(is_rule(p) for p in line) > 30)
-        ink.append(any(max(p) < 0x90 for p in line))
+        line = [(x, pixel(x, along)) for x in range(12, 227)]
+        rule_xs = [x for x, p in line if is_rule(p)]
+        # A choice underline spans the label column only (16 to 214); a
+        # dotted rule reaches past it, to the full width of the row.
+        rule.append(len(rule_xs) > 30 and any(x >= 215 for x in rule_xs))
+        ink.append(any(max(p) < 0x90 for _, p in line))
     rules, start = [], None
     for y, on in enumerate(rule + [False]):
         if on and start is None:
