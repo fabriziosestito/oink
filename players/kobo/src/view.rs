@@ -58,7 +58,7 @@ impl App {
         }
         self.art.trim();
         let mut parts: Vec<Part> = notes.iter().cloned().map(Part::Block).collect();
-        parts.extend(extension::parts(&page, &story.images, &self.art));
+        parts.extend(extension::parts(&page, &story.images, &self.art, metrics));
         let mut parts = extension::spread_captions(parts, metrics, &self.art);
         if plain_page {
             parts.push(Part::PlainPage);

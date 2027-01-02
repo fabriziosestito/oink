@@ -157,7 +157,7 @@ pub fn paginate(
             cursors.insert(index, end);
             pieces.push(Block {
                 spans: rebase(&block.spans, start, end),
-                text: block.text[start..end].to_owned(),
+                text: block.text[start..end].replace('\n', " "),
             });
         }
         if !pieces.is_empty() {

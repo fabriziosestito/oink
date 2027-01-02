@@ -266,11 +266,17 @@ fn ink_of(surface: &Surface) -> Picture {
 }
 
 /// Read a page into parts, in reading order.
-pub fn parts(page: &Component, images: &BTreeMap<String, Vec<u8>>, art: &Art) -> Vec<Part> {
+pub fn parts(
+    page: &Component,
+    images: &BTreeMap<String, Vec<u8>>,
+    art: &Art,
+    metrics: DisplayMetrics,
+) -> Vec<Part> {
     let mut reader = Reader {
         images,
         art,
         parts: Vec::new(),
+        metrics,
         numbers: 0,
         labels: 0,
         pictures: BTreeSet::new(),
@@ -283,6 +289,7 @@ struct Reader<'a> {
     images: &'a BTreeMap<String, Vec<u8>>,
     art: &'a Art,
     parts: Vec<Part>,
+    metrics: DisplayMetrics,
     numbers: usize,
     labels: usize,
     pictures: BTreeSet<(String, u16, u16)>,
@@ -349,7 +356,7 @@ impl Reader<'_> {
                 columns,
                 rows,
                 pieces,
-            } => match squares(*columns, *rows, pieces) {
+            } => match squares(*columns, *rows, pieces, self.metrics) {
                 Some((columns, cells)) => self.parts.push(Part::Grid { columns, cells }),
                 None => self.boards(&[("", *columns, *rows, pieces)]),
             },
@@ -519,9 +526,14 @@ fn titled_board(component: &Component) -> Option<TitledBoard<'_>> {
     }
 }
 
-/// The board as a grid, when its pieces are equal squares without pictures and
-/// the reader can use at least half of them.
-fn squares(columns: u16, rows: u16, pieces: &[Piece]) -> Option<(u8, Vec<Square>)> {
+/// The board as a grid, when its pieces are equal squares without pictures, each
+/// label fits in its square, and the reader can use at least half of them.
+fn squares(
+    columns: u16,
+    rows: u16,
+    pieces: &[Piece],
+    metrics: DisplayMetrics,
+) -> Option<(u8, Vec<Square>)> {
     let side = pieces.first()?.width;
     let used = pieces.iter().filter(|piece| piece.action.is_some()).count();
     let even = pieces.iter().all(|piece| {
@@ -541,6 +553,12 @@ fn squares(columns: u16, rows: u16, pieces: &[Piece]) -> Option<(u8, Vec<Square>
     let across = u8::try_from(columns / side)
         .ok()
         .filter(|across| *across <= MAX_COLUMNS)?;
+    let room = metrics.content_width() / i32::from(across).max(1) - metrics.tenth_mm(20);
+    let wide =
+        |piece: &Piece| kobo_ui::measure_text(&piece.label, kobo_ui::FontSize::Body).0 > room;
+    if pieces.iter().any(wide) {
+        return None;
+    }
     let mut cells = vec![Square::default(); usize::from(across) * usize::from(rows / side)];
     if cells.len() > MAX_CELLS {
         return None;
@@ -1303,7 +1321,7 @@ mod tests {
     }
 
     fn read(page: &Component) -> Vec<Part> {
-        parts(page, &BTreeMap::new(), &Art::default())
+        parts(page, &BTreeMap::new(), &Art::default(), CLARA_BW_METRICS)
     }
 
     fn screen(parts: &[Part]) -> Screen {
@@ -1460,6 +1478,26 @@ mod tests {
     }
 
     #[test]
+    fn squares_with_wide_labels_become_one_numbered_board() {
+        for (side, label) in [(6, "old red key"), (8, "Room 12")] {
+            let pages = pages_of(&board(side, label));
+            let boards = pages.iter().flatten();
+            assert!(boards.clone().all(|part| matches!(part, Part::Drawing(_))));
+            let keys: usize = boards
+                .map(|part| match part {
+                    Part::Drawing(placed) => placed.keys.len(),
+                    _ => 0,
+                })
+                .sum();
+            assert_eq!(keys, usize::from(side * side));
+        }
+        assert!(matches!(
+            read(&board(8, "12")).as_slice(),
+            [Part::Grid { .. }]
+        ));
+    }
+
+    #[test]
     fn a_numbered_board_looks_the_same_at_each_view() {
         let pieces = (0..100)
             .map(|n| Piece {
@@ -1476,7 +1514,7 @@ mod tests {
         let mut views = Vec::new();
         for _ in 0..2 {
             art.trim();
-            let parts = parts(&board, &BTreeMap::new(), &art);
+            let parts = parts(&board, &BTreeMap::new(), &art, CLARA_BW_METRICS);
             let [Part::Drawing(placed)] = &spread_captions(parts, CLARA_BW_METRICS, &art)[..]
             else {
                 panic!("one drawing without captions")
