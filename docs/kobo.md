@@ -159,7 +159,8 @@ the pieces of a board carry numbers. Tap the key with the same number under the
 board. A page that is too long for the screen has page arrows.
 
 On a board of equal squares without pictures, tap the squares themselves. This
-works for boards of up to 12 columns and 81 squares.
+works for a single board of up to 12 columns and 81 squares, when at least half
+of the squares do something.
 
 If the script of a page fails, the player shows the error. On the inventory, the
 sheet, and the map, tap **Show the plain page** to see the page without the

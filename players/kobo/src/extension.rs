@@ -31,6 +31,12 @@ const BUTTON_COLUMNS: usize = 3;
 
 pub const PLAIN_PAGE: &str = "plain-page";
 
+/// The most letters that a label shows beside its control. A longer one stands
+/// above it as text, which can turn the page.
+const LONGEST_LABEL: usize = 60;
+/// How much a picture outside a board grows.
+const LARGEST_PIXEL: f32 = 3.0;
+
 /// The action of a control that does nothing.
 const IDLE: &str = "idle";
 
@@ -253,23 +259,45 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn read(&mut self, component: &Component) {
         match component {
-            Component::Heading { text } => self.parts.push(Part::Heading(text.clone())),
+            Component::Heading { text } if short(text) => {
+                self.parts.push(Part::Heading(text.clone()));
+            }
+            Component::Heading { text } => self.long(text),
             Component::Text { text, .. } if text.trim().is_empty() => {}
             Component::Text { text, dim: true } => self.parts.push(Part::Dim(text.clone())),
             Component::Text { text, .. } => {
                 self.parts.push(Part::Block(Block::plain(text.clone())));
             }
-            Component::Bar { label, value, max } => self.parts.push(Part::Bar {
-                label: label.clone(),
-                value: *value,
-                max: *max,
-            }),
-            Component::Button { label, action } => self.parts.push(Part::Button {
-                label: label.clone(),
-                action: action.clone(),
-            }),
+            Component::Bar { label, value, max } => {
+                let label = self.label(label);
+                self.parts.push(Part::Bar {
+                    label,
+                    value: *value,
+                    max: *max,
+                });
+            }
+            Component::Button { label, action } => {
+                let label = self.label(label);
+                self.parts.push(Part::Button {
+                    label,
+                    action: action.clone(),
+                });
+            }
             Component::List { entries } => {
-                self.parts.extend(entries.iter().cloned().map(Part::Entry));
+                for entry in entries {
+                    let label = self.label(&entry.label);
+                    let detail = if entry.detail.chars().count() > 4 * LONGEST_LABEL {
+                        self.long(&entry.detail);
+                        String::new()
+                    } else {
+                        entry.detail.clone()
+                    };
+                    self.parts.push(Part::Entry(Entry {
+                        label,
+                        detail,
+                        ..entry.clone()
+                    }));
+                }
             }
             Component::Picture { image, alt } => self.picture(image, alt),
             Component::Column { children } => children.iter().for_each(|child| self.read(child)),
@@ -289,6 +317,18 @@ impl Reader<'_> {
                 None => self.boards(&[("", *columns, *rows, pieces)]),
             },
         }
+    }
+
+    fn long(&mut self, text: &str) {
+        self.parts.push(Part::Block(Block::plain(text)));
+    }
+
+    /// The label for a control. A long one also becomes a text above it.
+    fn label(&mut self, label: &str) -> String {
+        if !short(label) {
+            self.long(label);
+        }
+        shortened(label)
     }
 
     fn boards(&mut self, boards: &[TitledBoard<'_>]) {
@@ -375,6 +415,18 @@ impl Reader<'_> {
             keys,
         }));
     }
+}
+
+fn short(label: &str) -> bool {
+    label.chars().count() <= LONGEST_LABEL
+}
+
+fn shortened(label: &str) -> String {
+    if short(label) {
+        return label.to_owned();
+    }
+    let start: String = label.chars().take(LONGEST_LABEL - 1).collect();
+    format!("{}…", start.trim_end())
 }
 
 /// Give the lowest numbers to the named keys, so an item keeps its number when
@@ -486,6 +538,8 @@ impl Placed {
             (metrics.content_width() as f32 / columns).min(room as f32 / f32::from(rows));
         if drawing.framed {
             unit = unit.min(metrics.tenth_mm(UNIT) as f32);
+        } else {
+            unit = unit.min(LARGEST_PIXEL);
         }
         let side = |units: f32| (units * unit).floor().max(1.0) as u32;
         Plan {
@@ -862,7 +916,14 @@ fn add_keys(mut builder: ScreenBuilder, keys: &[Key], metrics: DisplayMetrics) -
 
 fn key_label(key: &Key) -> String {
     if key.named() {
-        format!("{} {}", key.number, key.label)
+        let words = key.label.chars().filter(|letter| !letter.is_control());
+        let words: String = words.take(LONGEST_LABEL / 2).collect();
+        let more = if words.len() < key.label.len() {
+            "…"
+        } else {
+            ""
+        };
+        format!("{} {words}{more}", key.number)
     } else {
         key.number.to_string()
     }
@@ -965,6 +1026,33 @@ fn divided(
             let first = pieces.next().unwrap_or(Part::Block(block));
             (first, pieces.collect())
         }
+        Part::Dim(text) => {
+            let (first, rest) = divided(Part::Block(Block::plain(text)), metrics, fits);
+            let dim = |part| match part {
+                Part::Block(block) => Part::Dim(block.text),
+                other => other,
+            };
+            (dim(first), rest.into_iter().map(dim).collect())
+        }
+        Part::Grid { columns, cells } => {
+            let across = usize::from(columns);
+            let with = |cells: &[Square]| Part::Grid {
+                columns,
+                cells: cells.to_vec(),
+            };
+            let split = (1..cells.len().div_ceil(across))
+                .rev()
+                .map(|rows| rows * across)
+                .find(|split| fits(&[with(&cells[..*split])], true))
+                .unwrap_or(across.min(cells.len()));
+            let (first, rest) = cells.split_at(split);
+            let rest = if rest.is_empty() {
+                Vec::new()
+            } else {
+                vec![with(rest)]
+            };
+            (with(first), rest)
+        }
         Part::Drawing(placed) => {
             let with = |keys: Range<usize>| {
                 Part::Drawing(Placed {
@@ -977,7 +1065,7 @@ fn divided(
             let split = (start + 1..end)
                 .rev()
                 .find(|split| fits(&[with(start..*split)], true))
-                .unwrap_or(end);
+                .unwrap_or((start + 1).min(end));
             let rest = if split < end {
                 vec![with(split..end)]
             } else {
@@ -993,14 +1081,17 @@ fn divided(
 pub struct Sheet {
     pub pages: Vec<Vec<Part>>,
     pub actions: Vec<String>,
+    /// What the pages were laid out from, so turning a page measures nothing.
+    pub source: u64,
     pictures: BTreeMap<u64, TilePicture>,
 }
 
 impl Sheet {
-    pub fn new(pages: Vec<Vec<Part>>, actions: Vec<String>) -> Self {
+    pub fn new(pages: Vec<Vec<Part>>, actions: Vec<String>, source: u64) -> Self {
         Self {
             pages,
             actions,
+            source,
             pictures: BTreeMap::new(),
         }
     }
@@ -1032,6 +1123,12 @@ impl Sheet {
 /// A picture of the right size for measuring.
 pub fn stand_in(_: &Placed, width: u32, height: u32) -> Option<TilePicture> {
     Some(TilePicture::new(PictureHandle(0), width, height))
+}
+
+pub fn source_of(parts: &impl std::fmt::Debug) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{parts:?}").hash(&mut hasher);
+    hasher.finish()
 }
 
 #[cfg(test)]
@@ -1109,6 +1206,68 @@ mod tests {
             }
         }
         assert_eq!(keys, (1..=169).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_tall_grid_and_long_labels_reach_every_page() {
+        let tall = Component::Board {
+            columns: 3,
+            rows: 24,
+            pieces: (0..72).map(|n| piece(n % 3, n / 3, "x")).collect(),
+        };
+        let pages = pages_of(&tall);
+        let squares: usize = pages
+            .iter()
+            .flatten()
+            .map(|part| match part {
+                Part::Grid { cells, .. } => cells.len(),
+                other => panic!("only squares: {other:?}"),
+            })
+            .sum();
+        assert_eq!(squares, 72);
+        assert!(pages
+            .iter()
+            .all(|page| fits(&screen(page), CLARA_BW_METRICS)));
+
+        let long = "word ".repeat(900);
+        let mut pieces: Vec<Piece> = (0..20).map(|n| piece(n % 5, n / 5, "Card")).collect();
+        pieces[7].label.clone_from(&long);
+        pieces[7].width = 2;
+        let entry = Entry {
+            label: long.clone(),
+            detail: long.clone(),
+            action: Some("go".into()),
+            selected: false,
+        };
+        let bar = Component::Bar {
+            label: long.clone(),
+            value: 1,
+            max: 2,
+        };
+        for page in [
+            Component::Board {
+                columns: 6,
+                rows: 4,
+                pieces,
+            },
+            Component::Text {
+                text: long.clone(),
+                dim: true,
+            },
+            Component::Heading { text: long.clone() },
+            Component::List {
+                entries: vec![entry],
+            },
+            Component::Button {
+                label: long,
+                action: "go".into(),
+            },
+            bar,
+        ] {
+            for page in pages_of(&page) {
+                assert!(fits(&screen(&page), CLARA_BW_METRICS), "{page:?}");
+            }
+        }
     }
 
     #[test]

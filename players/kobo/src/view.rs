@@ -47,6 +47,15 @@ impl App {
             ),
             _ => return None,
         };
+        let source = extension::source_of(&(
+            (&self.view, notes, &page, plain_page),
+            (&self.notice, self.more_open, self.title_line(story)),
+            (story.top_values(), story.bottom_values()),
+        ));
+        let actions = page.actions().into_iter().map(str::to_owned).collect();
+        if let Some(sheet) = self.sheet.as_ref().filter(|sheet| sheet.source == source) {
+            return Some(Sheet::new(sheet.pages.clone(), actions, source));
+        }
         let mut parts: Vec<Part> = notes.iter().cloned().map(Part::Block).collect();
         parts.extend(extension::parts(&page, &story.images, &self.art));
         if plain_page {
@@ -64,10 +73,10 @@ impl App {
                 .build();
             extension::fits(&screen, metrics)
         };
-        let actions = page.actions().into_iter().map(str::to_owned).collect();
         Some(Sheet::new(
             extension::paginate(parts, metrics, &fits),
             actions,
+            source,
         ))
     }
 

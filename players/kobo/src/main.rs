@@ -543,6 +543,9 @@ impl App {
             .unwrap_or_default();
         for drawing in sheet.drawings(page) {
             let key = drawing.key();
+            if sheet.picture(&drawing).is_some() {
+                continue;
+            }
             let picture = old.remove(&key).or_else(|| {
                 let images = &self.story.as_ref()?.images;
                 let (width, height, grey) = drawing.paint(metrics, images, &self.art);
