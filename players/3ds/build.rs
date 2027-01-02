@@ -35,6 +35,7 @@ fn main() {
         .compile("oink3ds_c");
 
     // Static link order: citro2d first, then the citro3d it depends on.
+    println!("cargo:rerun-if-changed=c");
     println!("cargo:rustc-link-search=native={dkp}/libcitro2d/lib");
     println!("cargo:rustc-link-search=native={dkp}/libcitro3d/lib");
     println!("cargo:rustc-link-lib=citro2d");

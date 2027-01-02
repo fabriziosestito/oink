@@ -170,6 +170,11 @@ Decoding a PNG is slow on this hardware, so pictures take one of two paths:
   shrinks large ones to at most twice the page size, and converts them to the
   texture layout of the console.
 
+An extension page is split over the two screens: what answers a tap goes on the touch
+page, and the rest on the reading page. The GPU filter breaks thin lines when a large
+picture draws in a small piece, so the decode thread shrinks each PNG to the size of
+its piece. A converted texture has one size and looks rougher there.
+
 The built-in game keys its saves by a fingerprint of its story, so two builds with
 different games never share saves.
 

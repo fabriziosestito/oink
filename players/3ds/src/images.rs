@@ -41,9 +41,9 @@ extern "C" {
         insize: usize,
     ) -> c_int;
     fn free(ptr: *mut c_void);
-    fn image_tex_new(w: c_int, h: c_int) -> C3D_Tex;
+    fn image_tex_new(w: c_int, h: c_int, soft: bool) -> C3D_Tex;
     fn image_tex_delete(tex: C3D_Tex);
-    fn image_tex_load(tex: C3D_Tex, data: *const u16);
+    fn image_tex_load(tex: C3D_Tex, data: *const c_void);
     fn image_tex_import(data: *const u8, size: usize, subtex: *mut Tex3DS_SubTexture) -> C3D_Tex;
 }
 
@@ -92,50 +92,104 @@ pub unsafe fn decode_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((pixels, w, h))
 }
 
-/// Uploads linear RGBA8 pixels as a GPU texture, padded to powers of two.
-/// Pixels outside the picture stay transparent.
-pub unsafe fn upload_rgba(pixels: &[u8], w: u32, h: u32) -> Result<Image, String> {
+/// Averages a decoded picture down to the largest size that fits a box. The
+/// GPU filter reads only four pixels, which breaks thin lines in a picture
+/// that draws much smaller than its texture.
+pub fn shrink(pixels: &[u8], w: u32, h: u32, (box_w, box_h): (u32, u32)) -> (Vec<u8>, u32, u32) {
+    let scale = (box_w as f32 / w as f32).min(box_h as f32 / h as f32);
+    if scale >= 1.0 {
+        return (pixels.to_vec(), w, h);
+    }
+    let small_w = ((w as f32 * scale) as u32).max(1);
+    let small_h = ((h as f32 * scale) as u32).max(1);
+    let mut small = Vec::with_capacity((small_w * small_h * 4) as usize);
+    for y in 0..small_h {
+        let (top, bottom) = (
+            y * h / small_h,
+            ((y + 1) * h / small_h).max(y * h / small_h + 1),
+        );
+        for x in 0..small_w {
+            let (left, right) = (
+                x * w / small_w,
+                ((x + 1) * w / small_w).max(x * w / small_w + 1),
+            );
+            let mut sum = [0u32; 3];
+            let mut alpha = 0u32;
+            for row in top..bottom {
+                for column in left..right {
+                    let base = ((row * w + column) * 4) as usize;
+                    let a = u32::from(pixels[base + 3]);
+                    for (channel, total) in sum.iter_mut().enumerate() {
+                        *total += u32::from(pixels[base + channel]) * a;
+                    }
+                    alpha += a;
+                }
+            }
+            small.extend(sum.map(|total| (total / alpha.max(1)) as u8));
+            small.push((alpha / ((bottom - top) * (right - left))) as u8);
+        }
+    }
+    (small, small_w, small_h)
+}
+
+/// Uploads linear RGBA8 pixels as a GPU texture. A `soft` picture keeps its
+/// half transparent edges, and takes twice the memory.
+pub unsafe fn upload_rgba(pixels: &[u8], w: u32, h: u32, soft: bool) -> Result<Image, String> {
+    if soft {
+        // The PICA keeps RGBA8 as one word with red in the top byte.
+        upload(pixels, (w, h), soft, u32::from_be_bytes)
+    } else {
+        // The PICA channel order for RGBA5551: red in the top five bits,
+        // green next, blue next, alpha in bit 0. Verified against tex3ds's
+        // encoder.
+        upload(pixels, (w, h), soft, |[r, g, b, a]| {
+            (((r >> 3) as u16) << 11)
+                | ((((g >> 3) as u16) << 6) & 0x7c0)
+                | ((((b >> 3) as u16) << 1) & 0x3e)
+                | u16::from(a >= 128)
+        })
+    }
+}
+
+/// Tiles the pixels into a texture padded to powers of two. Pixels outside
+/// the picture stay transparent.
+unsafe fn upload<T: Copy + Default>(
+    pixels: &[u8],
+    (w, h): (u32, u32),
+    soft: bool,
+    pack: impl Fn([u8; 4]) -> T,
+) -> Result<Image, String> {
     let pot_w = w.next_power_of_two().max(8);
     let pot_h = h.next_power_of_two().max(8);
     let tiles_x = pot_w / 8;
     let tiles_y = pot_h / 8;
-    let mut tiled = vec![0u16; (pot_w * pot_h) as usize];
+    let mut tiled = vec![T::default(); (pot_w * pot_h) as usize];
     for ty in 0..tiles_y {
         for tx in 0..tiles_x {
             for py in 0..8u32 {
                 for px in 0..8u32 {
                     let x = tx * 8 + px;
                     let y = ty * 8 + py;
-                    let (r, g, b, a) = if x < w && y < h {
+                    if x < w && y < h {
                         let base = ((y * w + x) * 4) as usize;
-                        (
+                        let tile = (ty * tiles_x + tx) as usize;
+                        tiled[tile * 64 + morton(px, py)] = pack([
                             pixels[base],
                             pixels[base + 1],
                             pixels[base + 2],
                             pixels[base + 3],
-                        )
-                    } else {
-                        (0, 0, 0, 0)
-                    };
-                    // The PICA channel order for RGBA5551: red in the top
-                    // five bits, green next, blue next, alpha in bit 0.
-                    // Verified against tex3ds's encoder.
-                    let value = (((r >> 3) as u16) << 11)
-                        | ((((g >> 3) as u16) << 6) & 0x7c0)
-                        | ((((b >> 3) as u16) << 1) & 0x3e)
-                        | u16::from(a >= 128);
-                    let tile = (ty * tiles_x + tx) as usize;
-                    tiled[tile * 64 + morton(px, py)] = value;
+                        ]);
+                    }
                 }
             }
         }
     }
 
-    let tex = image_tex_new(pot_w as c_int, pot_h as c_int);
+    let tex = image_tex_new(pot_w as c_int, pot_h as c_int, soft);
     if tex.is_null() {
         return Err(String::from("the texture does not allocate"));
     }
-    image_tex_load(tex, tiled.as_ptr());
+    image_tex_load(tex, tiled.as_ptr().cast());
     // The subtexture follows the tex3ds convention: `top` must stay above
     // `bottom` (v=1 at the image's first row, v=1-h/pot at the last), or
     // citro2d renders the picture rotated a quarter turn. The `.t3x`

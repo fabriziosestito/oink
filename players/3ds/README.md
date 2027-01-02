@@ -67,6 +67,10 @@ cache.
   opens its picture full page when the game has one. The page rows and the
   rows More items and Previous items keep the reading page and the list on
   the same items: a turn of either one moves both.
+- An extension page puts the pieces of its boards, its buttons, and its lists on
+  the touch page, and its text, bars, and pictures on the reading page. A game can
+  add up to two views, each with a tab before Saves. A page with more than the
+  touch page holds gets More and Back.
 - The Saves view is a framed dialog with Bookmarks and Settings. Bookmarks
   holds three save slots on the SD card, plus the autosave the player writes
   on every scene change. A tap saves into a slot, a filled slot offers Load,

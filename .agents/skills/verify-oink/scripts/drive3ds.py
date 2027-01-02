@@ -4,6 +4,7 @@
   start [ARCHIVE...]   start the release .3dsx, with these .oink files on the SD card
   rows                 print the number of touch rows and their positions
   tap N [WAIT]         tap row N (from 1), then wait (0.6 s by default)
+  touch X Y [WAIT]     touch the page at X, Y, in pixels of its 240x320 screen
   press BUTTON         press L, R, ZL, ZR, SELECT, or START
   expect N             exit 1 if the touch page does not have N rows
   snap NAME            save the two screens, upright, in the evidence folder
@@ -218,6 +219,13 @@ def tap(number, wait=0.6):
     time.sleep(wait)
 
 
+def touch(x, y, wait=0.6):
+    send(touch=(int(y), 240 - int(x)))
+    time.sleep(0.15)
+    send()
+    time.sleep(wait)
+
+
 def press(button):
     send(buttons=BUTTONS[button.upper()])
     time.sleep(0.12)
@@ -255,6 +263,8 @@ def main(args):
         print(len(found), found)
     elif command == "tap":
         tap(int(rest[0]), *map(float, rest[1:2]))
+    elif command == "touch":
+        touch(*map(float, rest))
     elif command == "press":
         press(rest[0])
     elif command == "expect":
