@@ -30,6 +30,8 @@ pub struct ExtensionView {
     /// Where the focus was drawn, so the nearest action takes over when the
     /// action itself goes away.
     focus_area: Rect,
+    /// Its place among the targets, because two can have the same action.
+    focus_index: usize,
     follow_focus: bool,
     scroll: u16,
     /// Where each action was drawn, in rows of the whole page.
@@ -49,6 +51,7 @@ impl ExtensionView {
             page,
             focus: None,
             focus_area: Rect::ZERO,
+            focus_index: 0,
             follow_focus: true,
             scroll: 0,
             targets: Vec::new(),
@@ -123,19 +126,14 @@ impl ExtensionView {
         }
         self.focus = Some(action.clone());
         self.focus_area = *area;
+        self.focus_index = index;
         true
     }
 
     /// Move the focus to the nearest action in one direction.
     fn move_focus(&mut self, across: i32, down: i32) {
         let (from_x, from_y) = center(self.focus_area);
-        let current = self
-            .targets
-            .iter()
-            .position(|(action, area)| {
-                *area == self.focus_area && Some(action) == self.focus.as_ref()
-            })
-            .unwrap_or(0);
+        let current = self.focus_index;
         let nearest = self
             .targets
             .iter()
@@ -145,13 +143,16 @@ impl ExtensionView {
                 let (x, y) = (x - from_x, y - from_y);
                 // Pieces with the same middle follow each other in drawing order.
                 if (x, y) == (0, 0) {
+                    if *area == self.focus_area && Some(action) == self.focus.as_ref() {
+                        return None;
+                    }
                     let behind = if across + down > 0 {
                         index.checked_sub(current)
                     } else {
                         current.checked_sub(index)
                     };
                     let steps = behind.filter(|steps| *steps > 0)?;
-                    return Some((0, count(steps).into(), action, area));
+                    return Some((0, count(steps).into(), index, action, area));
                 }
                 let same_columns =
                     area.x < self.focus_area.right() && self.focus_area.x < area.right();
@@ -168,23 +169,21 @@ impl ExtensionView {
                 // apart, so that counts only between equally near ones.
                 let in_line = same_columns && down != 0 || same_rows && across != 0;
                 let distance = ahead + if in_line { 0 } else { 2 * aside };
-                (ahead > 0).then_some((distance, aside, action, area))
+                (ahead > 0).then_some((distance, aside, index, action, area))
             })
-            .min_by_key(|(distance, aside, _, area)| (*distance, *aside, area.area()))
-            .map(|(_, _, action, area)| (action, area))
-            // A piece in the middle of a larger one is in no direction.
-            .or_else(|| {
-                self.targets
-                    .iter()
-                    .filter(|(_, area)| {
-                        *area != self.focus_area && center(*area) == (from_x, from_y)
-                    })
-                    .map(|(action, area)| (action, area))
-                    .next()
-            });
-        if let Some((action, area)) = nearest {
+            .min_by_key(|(distance, aside, _, _, area)| (*distance, *aside, area.area()));
+        // A piece in the middle of a larger one is in no other direction.
+        let same_middle = || {
+            let others = self.targets.iter().enumerate();
+            others
+                .filter(|(_, (_, area))| *area != self.focus_area)
+                .find(|(_, (_, area))| center(*area) == (from_x, from_y))
+                .map(|(index, (action, area))| (0, 0, index, action, area))
+        };
+        if let Some((_, _, index, action, area)) = nearest.or_else(same_middle) {
             self.focus = Some(action.clone());
             self.focus_area = *area;
+            self.focus_index = index;
             self.follow_focus = true;
         }
     }
@@ -232,6 +231,12 @@ impl ExtensionView {
             Some((action, area)) => (Some(action), area),
             None => (None, Rect::ZERO),
         };
+        let focused = |(action, area): &(String, Rect)| {
+            Some(action) == self.focus.as_ref() && *area == self.focus_area
+        };
+        if !canvas.targets.get(self.focus_index).is_some_and(focused) {
+            self.focus_index = canvas.targets.iter().position(focused).unwrap_or(0);
+        }
         if moved {
             canvas.targets.clear();
             canvas.covers.clear();
@@ -287,7 +292,16 @@ fn center(area: Rect) -> (i32, i32) {
 }
 
 fn lines(text: &str, width: u16) -> Vec<String> {
-    wrap_plain(text, usize::from(width.max(1)))
+    let width = usize::from(width.max(1));
+    text.split('\n')
+        .flat_map(|line| {
+            let mut lines = wrap_plain(line, width);
+            if lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines
+        })
+        .collect()
 }
 
 fn count(length: usize) -> u16 {
@@ -341,7 +355,7 @@ fn measure(component: &Component, width: u16, cell: u16, known: &Sizes) -> (u16,
         Component::List { entries } => {
             let rows = entries
                 .iter()
-                .map(|entry| text_size(&entry_text(entry), width).1);
+                .map(|entry| count(entry_lines(entry, width).len()));
             (width, rows.fold(0, u16::saturating_add))
         }
         Component::Board { columns, rows, .. } => {
@@ -412,10 +426,22 @@ fn button_text(label: &str) -> String {
     format!("[ {label} ]")
 }
 
-fn entry_text(entry: &Entry) -> String {
-    let mark = if entry.selected { "▸ " } else { "  " };
+/// The mark, then the label and the detail, wrapped beside the mark.
+fn entry_lines(entry: &Entry, width: u16) -> Vec<String> {
     let gap = if entry.detail.is_empty() { "" } else { "  " };
-    format!("{mark}{}{gap}{}", entry.label, entry.detail)
+    let text = format!("{}{gap}{}", entry.label, entry.detail);
+    let room = width.saturating_sub(2).max(1);
+    let wrapped = if text.width() <= usize::from(room) {
+        vec![text]
+    } else {
+        lines(&text, room)
+    };
+    let mark = if entry.selected { "▸ " } else { "  " };
+    let marks = std::iter::once(mark).chain(std::iter::repeat("  "));
+    marks
+        .zip(wrapped)
+        .map(|(mark, line)| format!("{mark}{line}"))
+        .collect()
 }
 
 fn picture_text(image: &str, alt: &str) -> String {
@@ -460,11 +486,14 @@ impl Canvas<'_> {
             Component::List { entries } => {
                 let mut y = area.y;
                 for entry in entries {
-                    let text = entry_text(entry);
-                    let (_, height) = text_size(&text, area.width);
+                    let lines = entry_lines(entry, area.width);
+                    let height = count(lines.len());
                     let area = Rect { y, height, ..area };
                     let style = self.target(entry.action.as_ref(), area, self.theme.choice);
-                    self.text(&text, area, style);
+                    let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+                    Paragraph::new(Text::from(lines))
+                        .style(style)
+                        .render(area.intersection(self.buffer.area), &mut self.buffer);
                     y = y.saturating_add(height);
                 }
             }
@@ -666,6 +695,43 @@ mod tests {
         assert_eq!(seen, ["table", "cloth", "card"]);
         view.move_focus(-1, 0);
         assert_eq!(view.focus(), Some("cloth"));
+    }
+
+    #[test]
+    fn two_pieces_with_one_action_do_not_hold_the_focus() {
+        let piece = |x: u16, action: &str| serde_json::json!({ "x": x, "y": 0, "width": 1, "height": 1, "action": action });
+        for pile in [vec!["a", "a"], vec!["a", "b", "a"]] {
+            let mut pieces: Vec<_> = pile.iter().map(|action| piece(0, action)).collect();
+            pieces.push(piece(1, "side"));
+            let mut view = view(
+                serde_json::json!({ "type": "board", "columns": 2, "rows": 1, "pieces": pieces }),
+            );
+            draw(&mut view, 40, 10);
+            for _ in 0..pile.len() {
+                view.move_focus(1, 0);
+                draw(&mut view, 40, 10);
+            }
+            assert_eq!(view.focus(), Some("side"), "{pile:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_keeps_its_lines_and_an_entry_its_indent() {
+        let mut view = view(serde_json::json!({ "type": "column", "children": [
+            { "type": "text", "text": "one\ntwo\n\nthree" },
+            { "type": "list", "entries": [
+                { "label": "Alpha", "detail": "one", "action": "a", "selected": true },
+                { "label": "Beta", "detail": "two", "action": "b" },
+                { "label": "", "action": "c" },
+            ]},
+        ]}));
+        let shown = draw(&mut view, 20, 12);
+        let rows: Vec<&str> = shown.lines().map(str::trim_end).collect();
+        assert_eq!(
+            rows[..7],
+            ["one", "two", "", "three", "", "▸ Alpha  one", "  Beta  two"]
+        );
+        assert_eq!(view.targets.len(), 3);
     }
 
     #[test]
