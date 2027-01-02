@@ -34,13 +34,18 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-features -- -D warnings
+        run: |
+          cargo clippy --workspace --all-features -- -D warnings
+          cargo clippy -p oink-core -p oink-bundle -p oink-ui --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --workspace
 
       - name: Test with all features
         run: cargo test --workspace --all-features
+
+      - name: Test the libraries without extra features
+        run: cargo test -p oink-core -p oink-bundle -p oink-ui
 
   player-3ds:
     name: 3ds
