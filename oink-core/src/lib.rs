@@ -9,6 +9,8 @@ pub mod engine;
 pub mod extension;
 mod external;
 pub mod markup;
+#[cfg(feature = "extensions")]
+pub mod memory;
 pub mod tags;
 
 pub use combat::{CombatAction, CombatTrigger, Combatant, Fight};

@@ -138,11 +138,12 @@ fn worn(state, hero, held) {
 fn packed(state, hero, held) {
     let bag = bag();
     let pieces = [];
+    let taken = if held == () { [] } else { taken(state, hero, held.id) };
     for y in 0..bag.rows {
         for x in 0..bag.columns {
             let cell = piece(x, y, 1, 1, "");
             cell.dim = true;
-            if held != () && fits(state, hero, held, x, y) {
+            if held != () && fits(taken, held, x, y) {
                 cell.label = "+";
                 cell.action = "put:" + x + ":" + y;
             }
@@ -220,9 +221,10 @@ fn worn_in(state, hero, slot) {
 // Put the item in the first free place. Without one, it has no place.
 fn pack(state, hero, item) {
     let bag = bag();
+    let taken = taken(state, hero, item.id);
     for y in 0..bag.rows {
         for x in 0..bag.columns {
-            if fits(state, hero, item, x, y) {
+            if fits(taken, item, x, y) {
                 state.places[item.id] = #{ x: x, y: y };
                 return state;
             }
@@ -231,14 +233,30 @@ fn pack(state, hero, item) {
     state
 }
 
-fn fits(state, hero, item, x, y) {
+// One value for each cell of the bag, row by row: true under another item.
+fn taken(state, hero, id) {
+    let bag = bag();
+    let cells = [];
+    cells.pad(bag.columns * bag.rows, false);
+    for item in hero.items {
+        let place = state.places[item.id];
+        if item.id == id || place == () || !("x" in place) { continue; }
+        for y in place.y..place.y + item.data.height {
+            for x in place.x..place.x + item.data.width {
+                cells[y * bag.columns + x] = true;
+            }
+        }
+    }
+    cells
+}
+
+fn fits(taken, item, x, y) {
     let bag = bag();
     if x + item.data.width > bag.columns || y + item.data.height > bag.rows { return false; }
-    for other in hero.items {
-        let place = state.places[other.id];
-        if other.id == item.id || place == () || !("x" in place) { continue; }
-        if x < place.x + other.data.width && place.x < x + item.data.width
-            && y < place.y + other.data.height && place.y < y + item.data.height { return false; }
+    for down in y..y + item.data.height {
+        for across in x..x + item.data.width {
+            if taken[down * bag.columns + across] { return false; }
+        }
     }
     true
 }

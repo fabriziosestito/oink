@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 use oink_core::data::GameData;
 use oink_core::{Component, Engine, EngineError, PageMap, PageSpot};
 
+#[global_allocator]
+static MEMORY: oink_core::memory::Counted = oink_core::memory::Counted;
+
 const RULEBOOK: &str = r#"
 dice:
   default: standard
@@ -754,6 +757,20 @@ fn a_save_that_does_not_load_leaves_the_game_as_it_was() {
     assert_eq!(second.snapshot().unwrap(), kept);
     assert_eq!(page_lines(second.last_event().unwrap()), before);
     second.play_extension("roll").unwrap();
+}
+
+#[test]
+fn a_script_cannot_hold_much_memory() {
+    let copies: String = (0..28).map(|n| format!("let v{n} = m;")).collect();
+    let script = format!(
+        "fn f(n, m) {{ {copies} if n > 0 {{ f(n - 1, m); }} 0 }}
+         fn input(s, h, a) {{
+             let m = []; for i in 0..1990 {{ m.push(#{{ a: #{{ b: #{{ c: 0 }} }} }}); }}
+             f(9, m); s
+         }}"
+    );
+    let error = press(&script).unwrap_err().to_string();
+    assert!(error.contains("too much memory"), "{error}");
 }
 
 #[test]

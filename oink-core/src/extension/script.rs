@@ -3,6 +3,7 @@
 use super::{shortened, Component, Effects, ExtensionConfig, PageMap, SavedStates};
 use crate::data::GameData;
 use crate::engine::EngineError;
+use crate::memory::live;
 use oink_rulebook::{
     BreakdownEntry, Character, CheckHooks, CheckRequest, Checks, CreationPointKind, Dice, Rulebook,
     SeededDice, StateChange,
@@ -20,8 +21,11 @@ use std::time::{Duration, Instant};
 /// fails at the same point on every device. All the calls of one step of the
 /// game share these steps.
 const MAX_OPERATIONS: u64 = 500_000;
-/// Stops a script whose few steps each copy or sort a large list.
+/// Stops a script whose few steps each copy or sort a large list. The time of
+/// the story between the calls does not count.
 const MAX_TIME: Duration = Duration::from_secs(5);
+/// What the calls of one step can hold at once, when the player counts it.
+const MAX_MEMORY: isize = 32 * 1024 * 1024;
 const MAX_SOURCE: usize = 64 * 1024;
 /// The limits on one value, its levels, and the number of values decide how much
 /// memory and stack a script can take. A player needs a stack of 4 MB.
@@ -63,34 +67,48 @@ struct Table {
     budget: Rc<Budget>,
 }
 
-/// What is left of the steps and the time of the running call.
+/// What one step of the game has used.
 #[derive(Default)]
 struct Budget {
+    /// Set while a step runs. The calls inside it do not start a new budget.
+    open: Cell<bool>,
     steps: Cell<u64>,
-    /// Set while a call runs. The calls inside it do not start a new budget.
-    since: Cell<Option<Instant>>,
+    spent: Cell<Duration>,
+    /// The start of the outermost running call, and the memory in use then.
+    call: Cell<Option<(Instant, isize)>>,
 }
 
 impl Budget {
     fn run<T>(&self, work: impl FnOnce() -> T) -> T {
-        if self.since.get().is_some() {
+        if self.open.replace(true) {
             return work();
         }
         self.steps.set(0);
-        self.since.set(Some(Instant::now()));
+        self.spent.set(Duration::ZERO);
         let answer = work();
-        self.since.set(None);
+        self.open.set(false);
+        answer
+    }
+
+    fn call<T>(&self, work: impl FnOnce() -> T) -> T {
+        if self.call.get().is_some() {
+            return work();
+        }
+        let start = Instant::now();
+        self.call.set(Some((start, live())));
+        let answer = work();
+        self.call.set(None);
+        self.spent.set(self.spent.get() + start.elapsed());
         answer
     }
 
     fn step(&self) -> bool {
         let steps = self.steps.get() + 1;
         self.steps.set(steps);
-        steps <= MAX_OPERATIONS
-            && self
-                .since
-                .get()
-                .is_none_or(|since| !steps.is_multiple_of(16) || since.elapsed() <= MAX_TIME)
+        let within = |(start, held): (Instant, isize)| {
+            self.spent.get() + start.elapsed() <= MAX_TIME && live() - held <= MAX_MEMORY
+        };
+        steps <= MAX_OPERATIONS && (!steps.is_multiple_of(16) || self.call.get().is_none_or(within))
     }
 }
 
@@ -457,18 +475,20 @@ impl Extensions {
         self.table
             .budget
             .run(|| {
-                self.runtime.call_fn_with_options(
-                    options,
-                    &mut Scope::new(),
-                    &script.ast,
-                    function,
-                    arguments,
-                )
+                self.table.budget.call(|| {
+                    self.runtime.call_fn_with_options(
+                        options,
+                        &mut Scope::new(),
+                        &script.ast,
+                        function,
+                        arguments,
+                    )
+                })
             })
             .map_err(|error| match error.unwrap_inner() {
-                EvalAltResult::ErrorTerminated(..) => {
-                    script.failure(format!("{function}() takes too many steps"))
-                }
+                EvalAltResult::ErrorTerminated(..) => script.failure(format!(
+                    "{function}() takes too many steps or too much memory"
+                )),
                 _ => script.failure(format!("{function}() failed: {error}")),
             })
     }
@@ -1072,7 +1092,10 @@ fn modifiers(answer: &Dynamic) -> Result<Vec<BreakdownEntry>, String> {
         .map_err(wrong)?;
     Ok(entries
         .into_iter()
-        .map(|Modifier { source, value }| BreakdownEntry { source, value })
+        .map(|Modifier { source, value }| BreakdownEntry {
+            source: shortened(&source),
+            value,
+        })
         .collect())
 }
 

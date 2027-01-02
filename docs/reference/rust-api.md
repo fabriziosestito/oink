@@ -57,7 +57,9 @@ live character. The `Rc` shares one `Rulebook` allocation within a thread.
 
 The `extensions` feature of `oink-core` and `oink-bundle` adds the script
 runtime. Without it, a game that declares an extension fails to load with
-`EngineError::Story`.
+`EngineError::Story`. A player with the feature sets
+`oink_core::memory::Counted` as its `#[global_allocator]`, so the runtime can limit
+the memory of a script.
 
 ## Engine
 

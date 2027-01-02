@@ -107,6 +107,10 @@ struct PackArgs {
     no_images: bool,
 }
 
+/// Counts the memory, so a script of a game cannot take all of it.
+#[global_allocator]
+static MEMORY: oink_core::memory::Counted = oink_core::memory::Counted;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {

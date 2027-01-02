@@ -274,7 +274,7 @@ names a picture that `oink pack` leaves out.
 | --- | --- |
 | Script file | 64 KB |
 | Extensions in a game | 16 |
-| One choice or one tap, for all the scripts together | 500,000 steps and 5 seconds |
+| One choice or one tap, for all the scripts together | 500,000 steps, 5 seconds, and 32 MB of memory |
 | Calls inside each other | 12 |
 | Variables in one function | 32 |
 | One value | 128 KB of text, 2048 list entries, and 6000 map fields, with everything inside it |
@@ -286,7 +286,7 @@ names a picture that `oink pack` leaves out.
 | A number | 32 bits |
 
 An expression with very many levels does not load. Divide it into variables. An
-action must not be empty. A line break in a label becomes a space, because only
+action has 1 to 200 characters in one line. A line break in a label becomes a space, because only
 `text(text)` has more than one line. `hero` counts as one value, with the
 descriptions of all its items.
 

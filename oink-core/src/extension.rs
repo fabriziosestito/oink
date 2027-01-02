@@ -407,6 +407,11 @@ fn words_problem(
     if actions.iter().any(|action| action.is_empty()) {
         return Some("an action is empty".to_string());
     }
+    if longer(actions, MAX_LABEL) || actions.iter().any(|text| text.contains(char::is_control)) {
+        return Some(format!(
+            "an action has a line break or more than {MAX_LABEL} characters"
+        ));
+    }
     match component {
         Component::Row { children } if children.len() > MAX_ROW => {
             Some(format!("a row has more than {MAX_ROW} children"))
@@ -455,7 +460,7 @@ pub(crate) struct Effects {
     pub(crate) changed: bool,
 }
 
-/// What a script says about a failure, short enough for a message.
+/// A text of a script, short enough for a message.
 #[cfg(feature = "extensions")]
 fn shortened(problem: &str) -> String {
     const MOST: usize = 500;
