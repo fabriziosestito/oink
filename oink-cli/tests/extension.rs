@@ -116,6 +116,33 @@ fn the_template_of_the_skill_works() {
 }
 
 #[test]
+fn a_game_that_opens_at_once_gets_new_dice_and_an_error_repeats() {
+    let dir = game(
+        "opening-game",
+        r#"
+fn start(state, hero, argument) { #{ card: roll(4) } }
+fn view(state, hero) { button("Turn the card", "turn") }
+fn input(state, hero, action) {
+    if state.card == 4 { throw "a joker"; }
+    state.outcome = "card " + state.card;
+    state
+}
+"#,
+    );
+    std::fs::write(
+        dir.join("story.ink"),
+        "EXTERNAL start_extension(id, argument)\nA card.\n~ start_extension(\"page\", \"\")\n+ [Play]\n-> END\n",
+    )
+    .unwrap();
+    let (ok, text) = oink(&dir, &["--explore", "200"]);
+    assert!(!ok, "{text}");
+    let repeat = text.split("to repeat it: ").nth(1).unwrap();
+    let arguments: Vec<&str> = repeat.lines().next().unwrap().split(' ').collect();
+    let (ok, text) = oink(&dir, &arguments);
+    assert!(!ok && text.contains("a joker"), "{text}");
+}
+
+#[test]
 fn each_random_walk_rolls_new_dice_when_the_game_starts() {
     let dir = game(
         "dealt-game",

@@ -31,17 +31,15 @@ pub fn run(dir: &Path, options: Options, out: &mut dyn Write) -> Result<(), Box<
     let bundle = Bundle::open(dir)?;
     let mut session = Session {
         engine: game::load(&bundle, Some(options.seed))?,
+        opening: String::new(),
         ui: UiConfig::from_config(&bundle.config)?,
         id: options.id,
         map: None,
         packed: Archive::pack(dir)?.images.into_keys().collect(),
         missing: BTreeSet::new(),
     };
-    let event = session.engine.start()?;
-    session.follow(&event);
+    session.opening = session.engine.snapshot()?;
     let opening = Opening {
-        save: session.engine.snapshot()?,
-        map: session.map.clone(),
         choices: options.choices,
         actions: options.actions,
     };
@@ -68,14 +66,14 @@ pub fn run(dir: &Path, options: Options, out: &mut dyn Write) -> Result<(), Box<
 
 /// What leads from the start of the story to the page.
 struct Opening {
-    save: String,
-    map: Option<String>,
     choices: Vec<usize>,
     actions: Vec<String>,
 }
 
 struct Session {
     engine: Engine,
+    /// The save before the story starts.
+    opening: String,
     ui: UiConfig,
     id: Option<String>,
     map: Option<String>,
@@ -91,11 +89,13 @@ impl Session {
         }
     }
 
-    /// Returns to the start of the story and plays the picks with new dice.
+    /// Starts the story again with new dice, and plays the picks.
     fn open(&mut self, opening: &Opening, seed: u64) -> Result<(), EngineError> {
-        self.engine.restore(&opening.save)?;
+        self.engine.restore(&self.opening)?;
         self.engine.set_seed(seed);
-        self.map.clone_from(&opening.map);
+        self.map = None;
+        let event = self.engine.start()?;
+        self.follow(&event);
         for &pick in &opening.choices {
             let event = self.engine.choose(pick)?;
             self.follow(&event);

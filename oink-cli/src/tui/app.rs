@@ -919,9 +919,8 @@ impl App {
         };
         if view.actions.is_empty() {
             // The last screen of the fight: any pick hands the story back.
-            let event = self.engine.choose(0)?;
-            self.show(event);
-            return Ok(());
+            let result = self.engine.choose(0);
+            return self.take_step(result);
         }
         let Some(action) = view.actions.get(index).copied() else {
             return Ok(());
@@ -988,8 +987,8 @@ impl App {
                 self.screen = Screen::CombatPick(PickKind::Spell);
             }
             _ => {
-                let event = self.engine.choose(index)?;
-                self.show(event);
+                let result = self.engine.choose(index);
+                self.take_step(result)?;
             }
         }
         Ok(())
@@ -1248,8 +1247,18 @@ impl App {
     }
 
     fn choose(&mut self, index: usize) -> Result<(), EngineError> {
-        let event = self.engine.choose(index)?;
-        self.show(event);
+        let result = self.engine.choose(index);
+        self.take_step(result)
+    }
+
+    /// Show the event of a step. In a game with extensions the engine undoes a
+    /// step that fails, so the reader stays where the step began.
+    fn take_step(&mut self, result: Result<Event, EngineError>) -> Result<(), EngineError> {
+        match result {
+            Ok(event) => self.show(event),
+            Err(error) if self.engine.data.config.extensions.is_empty() => return Err(error),
+            Err(error) => self.notice = Some(error.to_string()),
+        }
         Ok(())
     }
 
@@ -1503,6 +1512,11 @@ impl App {
                         self.log.push(notice.text.clone());
                     }
                 }
+                let passive = checks
+                    .iter()
+                    .filter(|check| check.dice.is_none())
+                    .map(|check| reader::passive_result(check, rulebook));
+                let text: Vec<String> = text.into_iter().chain(passive).collect();
                 self.show_extension(&text, page);
                 return;
             }
@@ -1931,6 +1945,50 @@ Two ways down.
             },
             ..Presentation::default()
         }
+    }
+
+    #[test]
+    fn a_script_that_fails_keeps_the_reader_at_the_choice() {
+        let data = GameData::from_yaml(
+            "title: T\nextensions: [{ id: game, script: game.rhai }]",
+            "{}",
+        )
+        .unwrap()
+        .with_scripts(
+            [(
+                "game.rhai".to_string(),
+                "fn start(s, h, a) { throw \"torn\" } fn view(s, h) { text(\"\") } fn input(s, h, a) { s }"
+                    .to_string(),
+            )]
+            .into(),
+        );
+        let story = r#"
+EXTERNAL start_extension(id, argument)
+-> hall
+=== hall ===
+Hall.
++ [Play]
+    -> table
++ [Leave]
+    -> yard
+=== table ===
+Table.
+~ start_extension("game", "")
++ [On]
+    -> END
+=== yard ===
+Outside.
++ [On]
+    -> END
+"#;
+        let engine = Engine::new(story, data).unwrap();
+        let mut app = App::new(engine, false, Presentation::default(), saves(), false).unwrap();
+        assert_eq!(app.page.choices.len(), 2, "{:?}", app.page);
+        app.update(Action::Pick(0)).unwrap();
+        assert!(app.notice.as_deref().unwrap().contains("torn"));
+        assert_eq!(app.page.choices.len(), 2);
+        app.update(Action::Pick(1)).unwrap();
+        assert_eq!(app.page.choices.len(), 1);
     }
 
     pub(crate) fn app() -> App {

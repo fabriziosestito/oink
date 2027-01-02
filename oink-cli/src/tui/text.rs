@@ -330,8 +330,9 @@ pub fn buttons_line(
     let mut x = 0;
     for (view, title) in buttons {
         let label = format!(" {title} ");
-        let width = label.chars().count();
-        spans.push(Span::styled(label, theme.hint));
+        let span = Span::styled(label, theme.hint);
+        let width = span.width();
+        spans.push(span);
         areas.push((*view, x, width));
         x += width;
     }
