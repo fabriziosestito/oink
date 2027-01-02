@@ -34,6 +34,9 @@ pub const PLAIN_PAGE: &str = "plain-page";
 /// The most letters that a label shows beside its control. A longer one stands
 /// above it as text, which can turn the page.
 const LONGEST_LABEL: usize = 60;
+/// Longer captions of a board get a part of their own, which can turn the page.
+const LONGEST_CAPTION: usize = 300;
+const MAX_CACHED_PIXELS: usize = 8 * 1024 * 1024;
 /// How much a picture outside a board grows.
 const LARGEST_PIXEL: f32 = 3.0;
 
@@ -85,6 +88,8 @@ pub struct Placed {
     drawing: Rc<Drawing>,
     height: i32,
     keys: Range<usize>,
+    /// The labels without room stand in a part of their own.
+    captioned: bool,
 }
 
 #[derive(Debug, Hash)]
@@ -144,6 +149,24 @@ pub struct Art {
 impl Art {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Start again when the pictures of old labels fill too much memory.
+    pub fn trim(&self) {
+        let pixels = |picture: &Rc<Picture>| picture.grey().len();
+        if self.labels.borrow().values().map(pixels).sum::<usize>() > MAX_CACHED_PIXELS {
+            self.labels.borrow_mut().clear();
+        }
+        let scaled = self
+            .scaled
+            .borrow()
+            .values()
+            .flatten()
+            .map(pixels)
+            .sum::<usize>();
+        if scaled > MAX_CACHED_PIXELS {
+            self.scaled.borrow_mut().clear();
+        }
     }
 
     fn decoded(&self, images: &BTreeMap<String, Vec<u8>>, name: &str) -> Option<Rc<Picture>> {
@@ -413,6 +436,7 @@ impl Reader<'_> {
             drawing: Rc::new(drawing),
             height: HEIGHTS[0],
             keys,
+            captioned: false,
         }));
     }
 }
@@ -567,6 +591,9 @@ impl Placed {
 
     /// The labels that have no room in their piece and no key.
     fn captions(&self, metrics: DisplayMetrics, art: &Art) -> Vec<&str> {
+        if self.captioned {
+            return Vec::new();
+        }
         let unit = self.plan(metrics).unit;
         let pieces = self.drawing.areas.iter().flat_map(|area| &area.pieces);
         pieces
@@ -673,6 +700,13 @@ impl Spot {
     fn ink(&self, metrics: DisplayMetrics, art: &Art, unit: f32) -> Option<Rc<Picture>> {
         let frame = Frame::of(self, unit, 0.0, 0).inset(PADDING);
         if self.label.trim().is_empty() || (self.number.is_some() && self.small(metrics, frame)) {
+            return None;
+        }
+        // Draw only a label that has a chance, because drawing takes time.
+        let (width, height) = kobo_ui::measure_text(&self.label, kobo_ui::FontSize::Body);
+        if i64::from(width) * i64::from(height) / 2
+            > i64::from(frame.width) * i64::from(frame.height)
+        {
             return None;
         }
         let ink = art.label(metrics, &self.label, frame.width);
@@ -945,6 +979,45 @@ pub fn fits(screen: &Screen, metrics: DisplayMetrics) -> bool {
     })
 }
 
+/// Move the long captions of a board into a text below it.
+pub fn spread_captions(parts: Vec<Part>, metrics: DisplayMetrics, art: &Art) -> Vec<Part> {
+    let mut spread = Vec::new();
+    for part in parts {
+        let Part::Drawing(placed) = part else {
+            spread.push(part);
+            continue;
+        };
+        let smallest = Placed {
+            height: HEIGHTS[HEIGHTS.len() - 1],
+            ..placed.clone()
+        };
+        let captions = smallest.captions(metrics, art).join("  ·  ");
+        let captioned = captions.chars().count() > LONGEST_CAPTION;
+        spread.push(Part::Drawing(Placed {
+            captioned,
+            ..placed
+        }));
+        if captioned {
+            spread.push(Part::Dim(captions));
+        }
+    }
+    spread
+}
+
+/// The largest count below `end` that `fits`, but at least one.
+fn most(end: usize, fits: impl Fn(usize) -> bool) -> usize {
+    let (mut low, mut high) = (1, end.max(2));
+    while high - low > 1 {
+        let middle = low.midpoint(high);
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
 /// Divide the parts into pages that fit. `fits` measures one page, and its
 /// second argument says whether there are others.
 pub fn paginate(
@@ -1040,11 +1113,10 @@ fn divided(
                 columns,
                 cells: cells.to_vec(),
             };
-            let split = (1..cells.len().div_ceil(across))
-                .rev()
-                .map(|rows| rows * across)
-                .find(|split| fits(&[with(&cells[..*split])], true))
-                .unwrap_or(across.min(cells.len()));
+            let rows = most(cells.len().div_ceil(across), |rows| {
+                fits(&[with(&cells[..rows * across])], true)
+            });
+            let split = (rows * across).min(cells.len());
             let (first, rest) = cells.split_at(split);
             let rest = if rest.is_empty() {
                 Vec::new()
@@ -1062,10 +1134,11 @@ fn divided(
                 })
             };
             let Range { start, end } = placed.keys;
-            let split = (start + 1..end)
-                .rev()
-                .find(|split| fits(&[with(start..*split)], true))
-                .unwrap_or((start + 1).min(end));
+            let split = if start == end {
+                end
+            } else {
+                start + most(end - start, |keys| fits(&[with(start..start + keys)], true))
+            };
             let rest = if split < end {
                 vec![with(split..end)]
             } else {
@@ -1174,7 +1247,8 @@ mod tests {
     }
 
     fn pages_of(page: &Component) -> Vec<Vec<Part>> {
-        paginate(read(page), CLARA_BW_METRICS, &|parts, _| {
+        let parts = spread_captions(read(page), CLARA_BW_METRICS, &Art::default());
+        paginate(parts, CLARA_BW_METRICS, &|parts, _| {
             fits(&screen(parts), CLARA_BW_METRICS)
         })
     }
@@ -1268,6 +1342,48 @@ mod tests {
                 assert!(fits(&screen(&page), CLARA_BW_METRICS), "{page:?}");
             }
         }
+    }
+
+    #[test]
+    fn many_captions_leave_every_key_in_reach() {
+        let mut pieces: Vec<Piece> = (0..576)
+            .map(|n| Piece {
+                action: None,
+                ..piece(n % 24, n / 24, "a label without room")
+            })
+            .collect();
+        pieces[40].action = Some("go".into());
+        pieces[500].action = Some("go".into());
+        let pages = pages_of(&Component::Board {
+            columns: 24,
+            rows: 24,
+            pieces,
+        });
+        let mut keys = 0;
+        for page in &pages {
+            assert!(fits(&screen(page), CLARA_BW_METRICS));
+            for part in page {
+                if let Part::Drawing(placed) = part {
+                    keys += placed.keys.len();
+                }
+            }
+        }
+        assert_eq!(keys, 2);
+    }
+
+    #[test]
+    fn a_board_with_many_named_keys_is_laid_out_fast() {
+        let board = Component::Board {
+            columns: 24,
+            rows: 24,
+            pieces: (0..576)
+                .map(|n| piece(n % 24, n / 24, &format!("Card {n}")))
+                .collect(),
+        };
+        let start = std::time::Instant::now();
+        let pages = pages_of(&board);
+        assert!(pages.len() > 2);
+        eprintln!("{} pages in {:?}", pages.len(), start.elapsed());
     }
 
     #[test]

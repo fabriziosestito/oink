@@ -56,8 +56,10 @@ impl App {
         if let Some(sheet) = self.sheet.as_ref().filter(|sheet| sheet.source == source) {
             return Some(Sheet::new(sheet.pages.clone(), actions, source));
         }
+        self.art.trim();
         let mut parts: Vec<Part> = notes.iter().cloned().map(Part::Block).collect();
         parts.extend(extension::parts(&page, &story.images, &self.art));
+        let mut parts = extension::spread_captions(parts, metrics, &self.art);
         if plain_page {
             parts.push(Part::PlainPage);
         }
