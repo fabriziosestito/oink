@@ -1,0 +1,30 @@
+# The Sealed Tower: a small game that shows extensions. One script draws the
+# inventory as a backpack with slots, and only worn gear counts in checks. The
+# other one is a lock that the story opens as a minigame.
+title: "The Sealed Tower"
+
+extensions:
+  - id: backpack
+    script: extensions/backpack.rhai
+    replaces: inventory
+    pictures:
+      - art/slot-head.png
+      - art/slot-body.png
+      - art/slot-hand.png
+      - art/slot-off-hand.png
+      - art/slot-finger.png
+  - id: lockpick
+    script: extensions/lockpick.rhai
+    pictures:
+      - art/pin-1.png
+      - art/pin-2.png
+      - art/pin-3.png
+      - art/spring-1.png
+      - art/spring-2.png
+
+ui:
+  top_bar:
+    buttons: [inventory, sheet, log, menu]
+  bottom_bar:
+    stats:
+      - { type: resource, name: health }

@@ -8,12 +8,16 @@ use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget};
 use unicode_width::UnicodeWidthStr;
 
+use super::app::Action;
 use super::theme::Theme;
 use crate::wrap::wrap_plain;
 
-const CELL_WIDTHS: std::ops::RangeInclusive<u16> = 4..=6;
-const CELL_HEIGHT: u16 = 3;
+const NARROWEST_CELL: u16 = 4;
+/// The widest board cell. A cell above `SMALL_CELL` has to fit the window.
+const WIDEST_CELL: u16 = 12;
+const SMALL_CELL: u16 = 6;
 const GAP: u16 = 2;
+const PICTURE_SIZE: (u16, u16) = (30, 10);
 
 pub struct ExtensionView {
     page: Component,
@@ -26,6 +30,9 @@ pub struct ExtensionView {
     /// Where each action was drawn, in rows of the whole page.
     targets: Vec<(String, Rect)>,
     window: Rect,
+    /// The pictures that the last frame has room for, by their place on the
+    /// screen.
+    pictures: Vec<(String, Rect)>,
 }
 
 impl ExtensionView {
@@ -38,7 +45,12 @@ impl ExtensionView {
             scroll: 0,
             targets: Vec::new(),
             window: Rect::ZERO,
+            pictures: Vec::new(),
         }
+    }
+
+    pub fn pictures(&self) -> &[(String, Rect)] {
+        &self.pictures
     }
 
     pub fn replace_page(&mut self, page: Component) {
@@ -50,13 +62,35 @@ impl ExtensionView {
         self.focus.as_deref()
     }
 
-    pub fn scroll_by(&mut self, rows: i32) {
+    /// Move the focus or the page. Returns true when the reader selected the
+    /// action that has the focus.
+    pub fn update(&mut self, action: &Action) -> bool {
+        match *action {
+            Action::Up => self.move_focus(0, -1),
+            Action::Down => self.move_focus(0, 1),
+            Action::Left => self.move_focus(-1, 0),
+            Action::Right => self.move_focus(1, 0),
+            Action::ScrollUp(rows) => self.scroll_by(-i32::from(rows)),
+            Action::ScrollDown(rows) => self.scroll_by(i32::from(rows)),
+            Action::PageUp => self.scroll_by(-10),
+            Action::PageDown => self.scroll_by(10),
+            Action::Hover(position) => {
+                self.focus_at(position);
+            }
+            Action::Click(position) => return self.focus_at(position),
+            Action::Confirm => return true,
+            _ => {}
+        }
+        false
+    }
+
+    fn scroll_by(&mut self, rows: i32) {
         self.follow_focus = false;
         self.scroll = self.scroll.saturating_add_signed(rows as i16);
     }
 
     /// Focus the action under the pointer. The last one drawn is on top.
-    pub fn focus_at(&mut self, position: Position) -> bool {
+    fn focus_at(&mut self, position: Position) -> bool {
         if !self.window.contains(position) {
             return false;
         }
@@ -78,7 +112,7 @@ impl ExtensionView {
     }
 
     /// Move the focus to the nearest action in one direction.
-    pub fn move_focus(&mut self, across: i32, down: i32) {
+    fn move_focus(&mut self, across: i32, down: i32) {
         let (from_x, from_y) = center(self.focus_area);
         let nearest = self
             .targets
@@ -86,6 +120,15 @@ impl ExtensionView {
             .filter_map(|(action, area)| {
                 let (x, y) = center(*area);
                 let (x, y) = (x - from_x, y - from_y);
+                let same_columns =
+                    area.x < self.focus_area.right() && self.focus_area.x < area.right();
+                let same_rows =
+                    area.y < self.focus_area.bottom() && self.focus_area.y < area.bottom();
+                // A wide button below a cell is not beside it, even when its
+                // middle is a little to one side.
+                if same_columns != same_rows && same_columns == (across != 0) {
+                    return None;
+                }
                 let ahead = x * across + y * down;
                 let aside = (x * down).abs() + (y * across).abs();
                 (ahead > 0).then_some((ahead + 2 * aside, action, area))
@@ -98,20 +141,23 @@ impl ExtensionView {
         }
     }
 
-    pub fn draw(&mut self, buffer: &mut Buffer, window: Rect, theme: &Theme) {
+    /// Draw the page. With `graphics`, the caller draws `pictures` on top.
+    pub fn draw(&mut self, buffer: &mut Buffer, window: Rect, theme: &Theme, graphics: bool) {
         let width = window.width;
-        let height = size(&self.page, width, *CELL_WIDTHS.end()).1.max(1);
+        let cell = (SMALL_CELL..=WIDEST_CELL)
+            .rev()
+            .find(|cell| size(&self.page, width, *cell, graphics).1 <= window.height)
+            .unwrap_or(SMALL_CELL);
+        let height = size(&self.page, width, cell, graphics).1.max(1);
         let mut canvas = Canvas {
             buffer: Buffer::empty(Rect::new(0, 0, width, height)),
             theme,
             focus: self.focus.clone(),
             targets: Vec::new(),
+            pictures: Vec::new(),
+            graphics,
         };
-        canvas.draw(
-            &self.page,
-            Rect::new(0, 0, width, height),
-            *CELL_WIDTHS.end(),
-        );
+        canvas.draw(&self.page, Rect::new(0, 0, width, height), cell);
         let (x, y) = center(self.focus_area);
         let focused = canvas
             .targets
@@ -131,13 +177,10 @@ impl ExtensionView {
         };
         if moved {
             canvas.targets.clear();
+            canvas.pictures.clear();
             canvas.buffer.reset();
             canvas.focus.clone_from(&self.focus);
-            canvas.draw(
-                &self.page,
-                Rect::new(0, 0, width, height),
-                *CELL_WIDTHS.end(),
-            );
+            canvas.draw(&self.page, Rect::new(0, 0, width, height), cell);
         }
         self.targets = canvas.targets;
         self.window = window;
@@ -151,7 +194,26 @@ impl ExtensionView {
                 buffer[(window.x + x, window.y + y)] = canvas.buffer[(x, y + self.scroll)].clone();
             }
         }
+        let scroll = self.scroll;
+        self.pictures = canvas
+            .pictures
+            .into_iter()
+            .filter(|(_, area)| area.y >= scroll && area.bottom() <= scroll + window.height)
+            .map(|(name, area)| {
+                let place = Rect {
+                    x: window.x + area.x,
+                    y: window.y + area.y - scroll,
+                    ..area
+                };
+                (name, place)
+            })
+            .collect();
     }
+}
+
+/// The rows of a board cell, which keep it about square.
+fn cell_height(cell: u16) -> u16 {
+    (cell / 2).max(3)
 }
 
 /// Twice the middle of an area. A cell is about twice as tall as it is wide,
@@ -177,19 +239,22 @@ fn text_size(text: &str, width: u16) -> (u16, u16) {
     (count(widest), count(lines.len()))
 }
 
-fn size(component: &Component, width: u16, cell: u16) -> (u16, u16) {
+fn size(component: &Component, width: u16, cell: u16, graphics: bool) -> (u16, u16) {
     match component {
         Component::Heading { text } | Component::Text { text, .. } => text_size(text, width),
         Component::Button { label, .. } => (count(label.width() + 4), 1),
         Component::Bar { .. } => (width, 1),
+        Component::Picture { .. } if graphics => (width.min(PICTURE_SIZE.0), PICTURE_SIZE.1),
         Component::Picture { image, alt } => text_size(&picture_text(image, alt), width),
         Component::List { entries } => (width, count(entries.len())),
-        Component::Board { columns, rows, .. } => (
-            columns * board_cell(*columns, width, cell),
-            rows * CELL_HEIGHT,
-        ),
+        Component::Board { columns, rows, .. } => {
+            let cell = board_cell(*columns, width, cell);
+            (columns * cell, rows * cell_height(cell))
+        }
         Component::Column { children } => {
-            let sizes = children.iter().map(|child| size(child, width, cell));
+            let sizes = children
+                .iter()
+                .map(|child| size(child, width, cell, graphics));
             let (widest, tallest) = sizes.fold((0, 0u16), |(widest, sum), (width, height)| {
                 (widest.max(width), sum.saturating_add(height))
             });
@@ -199,9 +264,11 @@ fn size(component: &Component, width: u16, cell: u16) -> (u16, u16) {
                 .sum();
             (widest, tallest.saturating_add(gaps))
         }
-        Component::Row { children } => match side_by_side(children, width) {
+        Component::Row { children } => match side_by_side(children, width, cell, graphics) {
             Some(cell) => {
-                let sizes = children.iter().map(|child| size(child, width, cell));
+                let sizes = children
+                    .iter()
+                    .map(|child| size(child, width, cell, graphics));
                 let (sum, tallest) = sizes.fold((0, 0), |(sum, tallest), (width, height)| {
                     (sum + width + GAP, height.max(tallest))
                 });
@@ -209,7 +276,7 @@ fn size(component: &Component, width: u16, cell: u16) -> (u16, u16) {
             }
             None => children
                 .iter()
-                .map(|child| size(child, width, cell))
+                .map(|child| size(child, width, cell, graphics))
                 .fold((0, 0), |(widest, sum), (width, height)| {
                     (widest.max(width), sum + height + 1)
                 }),
@@ -219,11 +286,11 @@ fn size(component: &Component, width: u16, cell: u16) -> (u16, u16) {
 
 /// The widest board cell that lets the children share one row, or `None` when
 /// they have to stack.
-fn side_by_side(children: &[Component], width: u16) -> Option<u16> {
-    CELL_WIDTHS.rev().find(|cell| {
+fn side_by_side(children: &[Component], width: u16, widest: u16, graphics: bool) -> Option<u16> {
+    (NARROWEST_CELL..=widest).rev().find(|cell| {
         let needed: u32 = children
             .iter()
-            .map(|child| u32::from(size(child, width, *cell).0 + GAP))
+            .map(|child| u32::from(size(child, width, *cell, graphics).0 + GAP))
             .sum();
         needed <= u32::from(width + GAP)
     })
@@ -254,6 +321,8 @@ struct Canvas<'a> {
     theme: &'a Theme,
     focus: Option<String>,
     targets: Vec<(String, Rect)>,
+    pictures: Vec<(String, Rect)>,
+    graphics: bool,
 }
 
 impl Canvas<'_> {
@@ -264,6 +333,7 @@ impl Canvas<'_> {
             Component::Text { text, dim: true } => self.text(text, area, self.theme.hint),
             Component::Picture { image, alt } => {
                 self.text(&picture_text(image, alt), area, self.theme.hint);
+                self.picture(image, area);
             }
             Component::Button { label, action } => {
                 let width = count(label.width() + 4).min(area.width);
@@ -302,17 +372,17 @@ impl Canvas<'_> {
                     if index > 0 {
                         y += gap(&children[index - 1], child);
                     }
-                    let (_, height) = size(child, area.width, cell);
+                    let (_, height) = size(child, area.width, cell, self.graphics);
                     self.draw(child, Rect { y, height, ..area }, cell);
                     y += height;
                 }
             }
             Component::Row { children } => {
-                let shared = side_by_side(children, area.width);
+                let shared = side_by_side(children, area.width, cell, self.graphics);
                 let cell = shared.unwrap_or(cell);
                 let (mut x, mut y) = (area.x, area.y);
                 for child in children {
-                    let (width, height) = size(child, area.width, cell);
+                    let (width, height) = size(child, area.width, cell, self.graphics);
                     self.draw(
                         child,
                         Rect {
@@ -355,6 +425,12 @@ impl Canvas<'_> {
             .render(area.intersection(self.buffer.area), &mut self.buffer);
     }
 
+    fn picture(&mut self, image: &str, area: Rect) {
+        if self.graphics {
+            self.pictures.push((image.to_string(), area));
+        }
+    }
+
     fn bar(&mut self, label: &str, value: i32, max: i32, area: Rect) {
         const CELLS: i64 = 12;
         let full = if max > 0 {
@@ -381,9 +457,9 @@ impl Canvas<'_> {
     fn piece(&mut self, piece: &Piece, board: Rect, cell: u16) {
         let area = Rect {
             x: board.x + piece.x * cell,
-            y: board.y + piece.y * CELL_HEIGHT,
+            y: board.y + piece.y * cell_height(cell),
             width: piece.width * cell,
-            height: piece.height * CELL_HEIGHT,
+            height: piece.height * cell_height(cell),
         }
         .intersection(self.buffer.area);
         let (border, edge) = match (piece.selected, piece.dim) {
@@ -416,6 +492,9 @@ impl Canvas<'_> {
         ))
         .centered()
         .render(text, &mut self.buffer);
+        if let Some(image) = piece.image.as_ref().filter(|_| inner.height > 1) {
+            self.picture(image, inner);
+        }
     }
 }
 
@@ -431,7 +510,7 @@ mod tests {
     fn draw(view: &mut ExtensionView, width: u16, height: u16) -> String {
         let area = Rect::new(0, 0, width, height);
         let mut buffer = Buffer::empty(area);
-        view.draw(&mut buffer, area, &Theme::monochrome());
+        view.draw(&mut buffer, area, &Theme::monochrome(), false);
         (0..height)
             .map(|y| {
                 (0..width)
@@ -461,6 +540,29 @@ mod tests {
         view.move_focus(-1, 0);
         view.move_focus(-1, 0);
         assert_eq!(view.focus(), Some("a"));
+    }
+
+    #[test]
+    fn a_picture_draws_only_when_all_of_it_is_in_the_window() {
+        let piece = |y: u16, image: &str| serde_json::json!({ "x": 0, "y": y, "width": 2, "height": 2, "label": image, "image": image, "action": image });
+        let mut view = view(
+            serde_json::json!({ "type": "board", "columns": 2, "rows": 4, "pieces": [piece(0, "a.png"), piece(2, "b.png")] }),
+        );
+        let window = Rect::new(3, 1, 20, 9);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 30, 12));
+        view.draw(&mut buffer, window, &Theme::monochrome(), true);
+        assert_eq!(
+            view.pictures(),
+            [("a.png".to_string(), Rect::new(4, 2, 10, 4))]
+        );
+        view.move_focus(0, 1);
+        view.draw(&mut buffer, window, &Theme::monochrome(), true);
+        assert_eq!(
+            view.pictures(),
+            [("b.png".to_string(), Rect::new(4, 5, 10, 4))]
+        );
+        view.draw(&mut buffer, window, &Theme::monochrome(), false);
+        assert!(view.pictures().is_empty(), "text mode keeps the names");
     }
 
     #[test]

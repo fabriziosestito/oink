@@ -82,6 +82,7 @@ runtime. Without it, a game that declares an extension fails to load with
 | `restore(&mut self, snapshot)` | `Result<Event, EngineError>` | Loads a save into this engine and returns the scene it left |
 | `extension_page(&self, page)` | `Result<Option<Component>, EngineError>` | Returns the page that an extension draws, or `None` when the player draws its own |
 | `extension_input(&mut self, page, action)` | `Result<(), EngineError>` | Sends one action of that page to the extension. Read the page again after it |
+| `play_extension(&mut self, action)` | `Result<Event, EngineError>` | Sends one action of an `Event::Extension` page. After an error the extension waits where it was |
 | `last_event(&self)` | `Option<&Event>` | Returns the last event the story produced |
 
 Drop the `character()` and `map_marks()` borrows before you advance or mutate
@@ -100,7 +101,8 @@ state, the last `Event`, the fight state, the map marks, and a checksum of that
 payload.
 A save without map marks has no `map_marks` field, so a save written before
 the marks existed still loads with its checksum. The same holds for the
-`extensions` field, which holds the state of each script. The fight state
+`extensions` field, which holds the state of each script, and for the fields of
+a running extension. The fight state
 covers the running `combat`, the `last_fight` with its outcome, the
 `fight_over` flag, and the triggers waiting for the next fight. A save made
 mid-fight restores the same round. A save made between a trigger
@@ -158,6 +160,8 @@ pub enum Event {
         round: Vec<String>,
         actions: Vec<CombatAction>,
     },
+    /// An extension is running. `text` carries the paused scene.
+    Extension { text: Vec<String>, page: Component },
 }
 
 pub enum EngineError {

@@ -48,6 +48,8 @@ pub struct Page {
     pub items: Vec<Item>,
     /// The inventory page, when an extension draws it.
     pub inventory: Option<Component>,
+    /// The page of the extension that the story opened.
+    pub extension: Option<Component>,
     pub log: Vec<String>,
 }
 
@@ -244,6 +246,12 @@ impl Story {
             .map_err(refused)
     }
 
+    pub fn play_extension(&mut self, action: &str) -> Result<(), String> {
+        let event = self.engine.play_extension(action).map_err(refused)?;
+        self.read(&event);
+        Ok(())
+    }
+
     pub fn save(&self) -> Result<Save, String> {
         let engine = self
             .engine
@@ -341,6 +349,7 @@ impl Story {
         Page {
             warning,
             inventory,
+            extension: self.scene.extension.clone(),
             title: self.title.clone(),
             speaker: self.speaker(),
             style: self.style(),

@@ -269,6 +269,34 @@ pub fn run(
                 };
                 event = next;
             }
+            Event::Extension { ref text, ref page } => {
+                print_scene(
+                    out,
+                    text,
+                    &checks,
+                    &changes,
+                    &details.rulebook,
+                    details.debug,
+                    details.width,
+                )?;
+                for line in page.lines() {
+                    for wrapped in crate::wrap::wrap_plain(&line, details.width) {
+                        writeln!(out, "{wrapped}")?;
+                    }
+                }
+                writeln!(out)?;
+                let lines: Vec<String> = page
+                    .choices()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (label, _))| format!("{}. {label}", index + 1))
+                    .collect();
+                print_numbered(out, &lines, details.width)?;
+                let Some(pick) = input.pick(lines.len(), out)? else {
+                    return Ok(());
+                };
+                event = engine.choose(pick)?;
+            }
         }
     }
 }

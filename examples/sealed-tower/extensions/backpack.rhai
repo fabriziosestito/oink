@@ -10,11 +10,11 @@ fn bag() { #{ columns: 8, rows: 5 } }
 
 fn slots() {
     [
-        #{ id: "head", name: "Head", x: 2, y: 0, width: 2, height: 2 },
-        #{ id: "body", name: "Body", x: 2, y: 2, width: 2, height: 3 },
-        #{ id: "hand", name: "Hand", x: 0, y: 1, width: 2, height: 3 },
-        #{ id: "off_hand", name: "Off hand", x: 4, y: 1, width: 2, height: 3 },
-        #{ id: "finger", name: "Ring", x: 4, y: 0, width: 1, height: 1 },
+        #{ id: "head", name: "Head", x: 2, y: 0, width: 2, height: 2, image: "art/slot-head.png" },
+        #{ id: "body", name: "Body", x: 2, y: 2, width: 2, height: 3, image: "art/slot-body.png" },
+        #{ id: "hand", name: "Hand", x: 0, y: 1, width: 2, height: 3, image: "art/slot-hand.png" },
+        #{ id: "off_hand", name: "Off hand", x: 4, y: 1, width: 2, height: 3, image: "art/slot-off-hand.png" },
+        #{ id: "finger", name: "Ring", x: 4, y: 0, width: 1, height: 1, image: "art/slot-finger.png" },
     ]
 }
 
@@ -102,15 +102,13 @@ fn input(state, hero, action) {
     state
 }
 
-// Gear without a slot, such as the rope, always counts.
 fn item_active(state, hero, id) {
-    let item = find(hero, id);
-    !("slot" in item.data) || is_worn(state, id)
+    is_worn(state, id)
 }
 
 fn check_modifiers(state, hero, check) {
-    if check.ability == "guard" && is_worn(state, "helmet") && is_worn(state, "mail") {
-        [#{ source: "full armour", value: 1 }]
+    if check.ability == "ward" && is_worn(state, "hood") && is_worn(state, "robe") {
+        [#{ source: "hood and robe", value: 1 }]
     } else {
         []
     }
@@ -124,6 +122,7 @@ fn worn(state, hero, held) {
         if item == () {
             let empty = piece(slot.x, slot.y, slot.width, slot.height, slot.name);
             empty.dim = !fits;
+            empty.image = slot.image;
             if fits { empty.action = "wear:" + slot.id; }
             pieces.push(empty);
         } else {
@@ -177,7 +176,7 @@ fn details(state, item) {
     if item.damage > 0 { parts.push(text("Damage " + item.damage)); }
     if is_worn(state, item.id) {
         parts.push(button("Put it in the backpack", "pack:"));
-    } else if "slot" in item.data {
+    } else {
         parts.push(button("Wear it", "wear:" + item.data.slot));
     }
     parts

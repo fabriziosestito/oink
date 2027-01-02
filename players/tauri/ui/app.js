@@ -225,6 +225,8 @@ function storyBody() {
         choice('Return to the shelf', closeGame),
       ]),
     );
+  } else if (page.extension) {
+    body.push(extensionPage(page.extension, { pictures: state.pictures, send: (action) => sendAction('play_extension', action) }));
   } else {
     body.push(state.pickingChoiceIndex === null ? storyChoices() : pickChoices());
   }
@@ -312,7 +314,7 @@ function panel(name) {
     map: mapBody,
     inventory: () =>
       page.inventory
-        ? [extensionPage(page.inventory, { pictures: state.pictures, send: sendAction })]
+        ? [extensionPage(page.inventory, { pictures: state.pictures, send: (action) => sendAction('extension_input', action) })]
         : page.items.length
         ? page.items.map((item) =>
             el(
@@ -449,26 +451,33 @@ const RELOADS_THE_GAME = ['open_game', 'restart'];
 function step(command, args) {
   return alone(async () => {
     const page = await ask(command, args);
-    if (page === FAILED) return;
-    if (page.warning) toast(page.warning);
-    const release = RELOADS_THE_GAME.includes(command) ? forgetGame() : () => {};
-    const pictures = await loadPictures(page);
-    for (const roll of page.rolls) await showRoll(roll);
-    await move(true, () => {
-      state.page = page;
-      state.pictures = pictures;
-      state.pickingChoiceIndex = null;
-      state.at = { left: 0, right: 0 };
-      if (command === 'open_game' || !state.spread || page.picture) state.chosenPanel = null;
-    });
-    release();
+    if (page !== FAILED) await show(page, command);
   });
 }
 
-function sendAction(action) {
+async function show(page, command) {
+  if (page.warning) toast(page.warning);
+  const release = RELOADS_THE_GAME.includes(command) ? forgetGame() : () => {};
+  const pictures = await loadPictures(page);
+  for (const roll of page.rolls) await showRoll(roll);
+  await move(true, () => {
+    state.page = page;
+    state.pictures = pictures;
+    state.pickingChoiceIndex = null;
+    state.at = { left: 0, right: 0 };
+    if (command === 'open_game' || !state.spread || page.picture) state.chosenPanel = null;
+  });
+  release();
+}
+
+function sendAction(command, action) {
   return alone(async () => {
-    const page = await ask('extension_input', { action });
+    const page = await ask(command, { action });
     if (page === FAILED) return;
+    if (command === 'play_extension' && !page.extension) {
+      await show(page, command);
+      return;
+    }
     if (page.warning) toast(page.warning);
     // The story did not move, so its dice do not roll again.
     state.pictures = await loadPictures(page);
@@ -480,7 +489,7 @@ function sendAction(action) {
 }
 
 async function loadPictures(page) {
-  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image), ...(page.inventory ? picturesOf(page.inventory) : [])].filter(Boolean);
+  const names = [page.picture?.name, page.map?.image, ...page.items.map((item) => item.image), ...[page.inventory, page.extension].filter(Boolean).flatMap(picturesOf)].filter(Boolean);
   const pictures = {};
   for (const name of new Set(names)) pictures[name] = await gamePicture(name, pictureStyle()).catch(() => null);
   return pictures;

@@ -138,11 +138,13 @@ fn play(
         // broken file warns in the status bar.
         let portraits_loaded = portraits.poll();
         let scenes_loaded = scenes.poll();
-        dirty |= portraits_loaded.changed || scenes_loaded.changed;
+        let pages_loaded = composed.pages.poll();
+        dirty |= portraits_loaded.changed || scenes_loaded.changed || pages_loaded.changed;
         for warning in portraits_loaded
             .warnings
             .into_iter()
             .chain(scenes_loaded.warnings)
+            .chain(pages_loaded.warnings)
         {
             app.notice = Some(warning);
         }
@@ -180,7 +182,7 @@ fn play(
         // decoding so it shows as soon as it can. Everything that queued up
         // meanwhile is handled before the next frame, so a burst of mouse
         // motion costs one draw, not one per move.
-        let timeout = if portraits.pending() || scenes.pending() {
+        let timeout = if portraits.pending() || scenes.pending() || composed.pages.pending() {
             LOAD_POLL
         } else {
             IDLE_POLL
@@ -242,8 +244,7 @@ fn highlight(
         app.item_selection,
         app.pick_selection,
         app.hovered,
-        app.extension
-            .as_ref()
+        app.shown_extension()
             .and_then(|view| view.focus().map(str::to_string)),
     )
 }
@@ -288,13 +289,19 @@ impl Loader {
     /// Start decoding `key` unless the player already asked for it or draws
     /// no pictures at all.
     fn want(&mut self, key: &str) {
+        self.want_copy(key, key);
+    }
+
+    /// Like `want`, for a picture that is on the page in more than one size.
+    /// A terminal keeps one size for each picture, so each size has a key.
+    fn want_copy(&mut self, key: &str, path: &str) {
         if !self.painter.graphics() || self.entries.contains_key(key) {
             return;
         }
         self.entries.insert(key.to_string(), Entry::Loading);
         let sender = self.sender.clone();
         let painter = self.painter.clone();
-        let path = self.dir.join(key);
+        let path = self.dir.join(path);
         let key = key.to_string();
         std::thread::spawn(move || {
             let message = match image::open(&path) {
@@ -314,6 +321,11 @@ impl Loader {
             };
             let _ = sender.send(message);
         });
+    }
+
+    /// Whether a picture of a few cells is clear. Half blocks are too coarse.
+    fn draws_small(&self) -> bool {
+        self.painter.graphics() && !self.painter.half_blocks()
     }
 
     /// What the view draws for `key`.

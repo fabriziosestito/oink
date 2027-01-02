@@ -113,6 +113,17 @@ async fn extension_input(
 }
 
 #[tauri::command]
+async fn play_extension(
+    library_thread: State<'_, LibraryThread>,
+    action: String,
+) -> Result<Page, String> {
+    library_thread.ask(move |library| {
+        library.play_and_autosave(|story| story.play_extension(&action))?;
+        library.page()
+    })
+}
+
+#[tauri::command]
 async fn slots(library_thread: State<'_, LibraryThread>) -> Result<Vec<Option<String>>, String> {
     library_thread.ask(|library| library.slots())
 }
@@ -324,6 +335,7 @@ pub fn run() {
             use_item,
             cast_spell,
             extension_input,
+            play_extension,
             slots,
             save,
             load,

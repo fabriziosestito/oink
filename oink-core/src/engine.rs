@@ -2,7 +2,7 @@
 
 use crate::combat::{self, CombatAction, CombatTrigger, Combatant, Fight};
 use crate::data::GameData;
-use crate::extension::{Component, ExtensionPage, Extensions, SavedStates};
+use crate::extension::{Component, ExtensionPage, Extensions, Running, SavedStates};
 use crate::external::bind_external_functions;
 use crate::tags::{
     alt_from_tags, at_from_tags, dice_from_tags, image_from_tags, map_from_tags, mode_from_tags,
@@ -95,6 +95,11 @@ pub enum Event {
         /// The action menu, in order. An index picks one action.
         actions: Vec<CombatAction>,
     },
+    /// An extension is running. The story is paused inside the knot that
+    /// called `start_extension`. An action of `page` goes to
+    /// [`Engine::play_extension`], and `text` is the scene read before the
+    /// pause.
+    Extension { text: Vec<String>, page: Component },
 }
 
 /// Errors from compiling the ink source or running the story.
@@ -328,6 +333,10 @@ pub(crate) struct RuleState {
     pub(crate) pending_triggers: Vec<CombatTrigger>,
     pub(crate) map_marks: MapMarks,
     pub(crate) extensions: Extensions,
+    /// The extension that the story opened and waits for.
+    pub(crate) running: Option<Running>,
+    /// How the last one ended, for `extension_outcome`.
+    pub(crate) extension_outcome: String,
 }
 
 pub(crate) type Shared = Rc<RefCell<RuleState>>;
@@ -371,6 +380,10 @@ struct SavePayload {
     map_marks: MapMarks,
     #[serde(default, skip_serializing_if = "SavedStates::is_empty")]
     extensions: SavedStates,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    running: Option<Running>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    extension_outcome: String,
 }
 
 /// A 64-bit FNV-1a hash of the save payload.
@@ -426,6 +439,8 @@ impl Engine {
             pending_triggers: Vec::new(),
             map_marks: MapMarks::default(),
             extensions,
+            running: None,
+            extension_outcome: String::new(),
         }));
         bind_external_functions(&mut story, &state)?;
         let story_variable_names = collect_story_variable_names(story_json)?;
@@ -581,6 +596,8 @@ impl Engine {
             pending_triggers: state.pending_triggers.clone(),
             map_marks: state.map_marks.clone(),
             extensions: state.extensions.save(),
+            running: state.running.clone(),
+            extension_outcome: state.extension_outcome.clone(),
         };
         let checksum = save_checksum(&payload)?;
         let file = SaveFile {
@@ -625,6 +642,8 @@ impl Engine {
             pending_triggers,
             map_marks,
             extensions,
+            running,
+            extension_outcome,
         } = payload;
         self.state
             .borrow()
@@ -643,6 +662,8 @@ impl Engine {
             state.fight_over = fight_over;
             state.pending_triggers = pending_triggers;
             state.map_marks = map_marks;
+            state.running = running;
+            state.extension_outcome = extension_outcome;
             state.dice = match dice {
                 Some(seed) => Box::new(SeededDice::new(seed)),
                 None => Box::new(SystemDice::new()),
@@ -661,8 +682,7 @@ impl Engine {
     /// knot. A fight that just ended shows its last round once more.
     pub fn start(&mut self) -> Result<Event, EngineError> {
         let event = self.start_story()?;
-        self.update_extensions()?;
-        Ok(event)
+        self.settle(event)
     }
 
     fn start_story(&mut self) -> Result<Event, EngineError> {
@@ -672,6 +692,9 @@ impl Engine {
         if self.state.borrow().fight_over {
             return self.combat_event_over();
         }
+        if self.state.borrow().running.is_some() {
+            return self.extension_event();
+        }
         self.resume()
     }
 
@@ -680,7 +703,66 @@ impl Engine {
     /// a finished fight, any pick hands the story back.
     pub fn choose(&mut self, index: usize) -> Result<Event, EngineError> {
         let event = self.take_choice(index)?;
+        self.settle(event)
+    }
+
+    /// Send one action of an [`Event::Extension`] page to its script. The
+    /// story goes on when the script sets an outcome. After an error the
+    /// extension waits where it was.
+    pub fn play_extension(&mut self, action: &str) -> Result<Event, EngineError> {
+        let event = self.send_to_extension(action)?;
+        self.settle(event)
+    }
+
+    fn send_to_extension(&mut self, action: &str) -> Result<Event, EngineError> {
+        let outcome = {
+            let mut guard = self.state.borrow_mut();
+            let state = &mut *guard;
+            let running = state
+                .running
+                .as_ref()
+                .ok_or_else(|| EngineError::Story("no extension is running".to_string()))?;
+            let outcome =
+                state
+                    .extensions
+                    .play(&running.id, &state.character, action, &mut state.dice)?;
+            if let Some(outcome) = &outcome {
+                state.extension_outcome.clone_from(outcome);
+                state.running = None;
+            }
+            outcome
+        };
+        match outcome {
+            Some(_) => self.take_placeholder_and_resume(),
+            None => self.extension_event(),
+        }
+    }
+
+    /// The page of the running extension. The event joins `last_event`, so a
+    /// save made now restores it.
+    fn extension_event(&mut self) -> Result<Event, EngineError> {
+        let event = {
+            let state = self.state.borrow();
+            let running = state
+                .running
+                .as_ref()
+                .ok_or_else(|| EngineError::Story("no extension is running".to_string()))?;
+            Event::Extension {
+                text: running.text.clone(),
+                page: state.extensions.playing(&running.id, &state.character)?,
+            }
+        };
+        self.last_event = Some(event.clone());
+        Ok(event)
+    }
+
+    /// Let the extensions follow the step, and draw a running one again,
+    /// because its script may have changed its state.
+    fn settle(&mut self, event: Event) -> Result<Event, EngineError> {
         self.update_extensions()?;
+        if self.state.borrow().running.is_some() {
+            return self.extension_event();
+        }
         Ok(event)
     }
 
@@ -691,6 +773,16 @@ impl Engine {
         if self.state.borrow().fight_over {
             self.state.borrow_mut().fight_over = false;
             return self.take_placeholder_and_resume();
+        }
+        if self.state.borrow().running.is_some() {
+            let Event::Extension { page, .. } = self.extension_event()? else {
+                unreachable!("a running extension has a page")
+            };
+            let choices = page.choices();
+            let (_, action) = choices.get(index).ok_or_else(|| {
+                EngineError::Story(format!("extension action {index} is out of range"))
+            })?;
+            return self.send_to_extension(action);
         }
         self.story.choose_choice_index(index)?;
         self.resume()
@@ -723,8 +815,11 @@ impl Engine {
         page: ExtensionPage,
         action: &str,
     ) -> Result<(), EngineError> {
-        let state = self.state.borrow();
-        state.extensions.input(page, &state.character, action)
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
+        state
+            .extensions
+            .input(page, &state.character, action, &mut state.dice)
     }
 
     /// Cast one spell as the combat action. The call pays the cost,
@@ -810,12 +905,12 @@ impl Engine {
         self.take_placeholder_and_resume()
     }
 
-    /// Take the placeholder choice the fight knot ends with, so the story
+    /// Take the placeholder choice the paused knot ends with, so the story
     /// resumes with the outcome at hand.
     fn take_placeholder_and_resume(&mut self) -> Result<Event, EngineError> {
         self.story.choose_choice_index(0).map_err(|error| {
             EngineError::Story(format!(
-                "the fight knot needs a choice after start_combat: {error}"
+                "the paused knot needs a choice after start_combat or start_extension: {error}"
             ))
         })?;
         self.resume()
@@ -1005,6 +1100,19 @@ impl Engine {
             // save made here restores it.
             return self.combat_event();
         }
+        if self.state.borrow().running.is_some() {
+            if self.story.get_current_choices().is_empty() {
+                return Err(EngineError::Story(
+                    "the knot must end with a choice after start_extension, \
+                     so the engine can hand the story back"
+                        .to_string(),
+                ));
+            }
+            if let Some(running) = self.state.borrow_mut().running.as_mut() {
+                running.text = text;
+            }
+            return self.extension_event();
+        }
         let choices: Vec<Choice> = self
             .story
             .get_current_choices()
@@ -1138,7 +1246,9 @@ mod tests {
             loop {
                 match event {
                     Event::TheEnd { .. } => break,
-                    Event::Combat { .. } => panic!("the fixture story never fights"),
+                    Event::Combat { .. } | Event::Extension { .. } => {
+                        panic!("the fixture story never pauses")
+                    }
                     Event::Scene { choices, .. } => {
                         steps += 1;
                         assert!(steps < 20, "trial did not end");
@@ -1448,7 +1558,9 @@ First.
                 let end = loop {
                     match event {
                         Event::TheEnd { text, .. } => break text.join(" "),
-                        Event::Combat { .. } => panic!("the fixture story never fights"),
+                        Event::Combat { .. } | Event::Extension { .. } => {
+                            panic!("the fixture story never pauses")
+                        }
                         Event::Scene { text, choices, .. } => {
                             transcript.push_str(&text.join(" "));
                             transcript.push(' ');
@@ -3604,6 +3716,8 @@ Outcome {combat_outcome()}, hp {enemy_hp()}, trigger "{combat_trigger()}".
             pending_triggers: Vec::new(),
             map_marks: MapMarks::default(),
             extensions: Extensions::load(&data, &Character::from_starting(&rulebook)).unwrap(),
+            running: None,
+            extension_outcome: String::new(),
         };
         let error = combat::register_trigger(&mut state, "gate", "rounds", 1, false).unwrap_err();
         assert!(error.to_string().contains("start_combat"), "{error}");

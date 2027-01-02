@@ -1,0 +1,180 @@
+//! The Sealed Tower example: its extensions, its archive, and its rules together.
+
+use std::path::PathBuf;
+
+use oink_bundle::Archive;
+use oink_core::{Component, Engine, Event, ExtensionPage};
+
+fn packed() -> Archive {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/sealed-tower");
+    let text = Archive::pack(&dir).unwrap().encode().unwrap();
+    Archive::decode(&text).unwrap()
+}
+
+fn page(engine: &Engine) -> Component {
+    engine
+        .extension_page(ExtensionPage::Inventory)
+        .unwrap()
+        .expect("the extension draws the inventory")
+}
+
+fn send(engine: &mut Engine, action: &str) {
+    engine
+        .extension_input(ExtensionPage::Inventory, action)
+        .unwrap();
+}
+
+/// The sums of the three abilities, as the story reads them.
+fn chances(engine: &mut Engine) -> String {
+    let Event::Scene { choices, .. } = engine.last_event().unwrap().clone() else {
+        panic!("expected the hall")
+    };
+    let weigh = choices
+        .iter()
+        .position(|choice| choice.text == "Weigh your chances")
+        .unwrap();
+    match engine.choose(weigh).unwrap() {
+        Event::Scene { text, .. } => text.join("\n"),
+        other => panic!("expected the hall, got {other:?}"),
+    }
+}
+
+#[test]
+fn only_worn_gear_counts_and_a_full_set_adds_a_bonus() {
+    let mut engine = packed().load(Some(1)).unwrap();
+    engine.start().unwrap();
+    engine.choose(0).unwrap();
+
+    let before = chances(&mut engine);
+    assert!(
+        before.contains("Sorcery: sorcery ability +1 = +1."),
+        "{before}"
+    );
+    assert!(!before.contains("item"), "packed gear counts: {before}");
+
+    for (id, slot) in [("rod", "hand"), ("hood", "head"), ("robe", "body")] {
+        send(&mut engine, &format!("take:{id}"));
+        send(&mut engine, &format!("wear:{slot}"));
+    }
+    let after = chances(&mut engine);
+    assert!(after.contains("item rod (sorcery) +2 = +3."), "{after}");
+    assert!(after.contains("hood and robe +1 = +5."), "{after}");
+}
+
+#[test]
+fn an_item_moves_only_to_a_place_where_it_fits() {
+    let mut engine = packed().load(Some(1)).unwrap();
+    engine.start().unwrap();
+    send(&mut engine, "take:rod");
+
+    let free = page(&engine);
+    assert!(free.actions().contains(&"put:4:2"), "{:?}", free.actions());
+    assert!(!free.actions().contains(&"put:2:0"), "the bow lies there");
+    assert!(!free.actions().contains(&"put:7:3"), "the edge is too near");
+
+    assert!(
+        !free.actions().contains(&"put:0:0"),
+        "the rod covers this cell"
+    );
+
+    send(&mut engine, "put:4:2");
+    send(&mut engine, "take:bow");
+    assert!(!page(&engine).actions().contains(&"put:3:2"));
+}
+
+#[test]
+fn a_worn_weapon_does_more_damage() {
+    let fight = |wear: bool| {
+        let mut engine = packed().load(Some(4)).unwrap();
+        engine.start().unwrap();
+        engine.choose(1).unwrap();
+        if wear {
+            send(&mut engine, "take:rod");
+            send(&mut engine, "wear:hand");
+        }
+        let mut event = engine.choose(2).unwrap();
+        for _ in 0..30 {
+            let Event::Combat { round, .. } = &event else {
+                break;
+            };
+            if let Some(hit) = round.iter().find(|line| line.starts_with("You hit")) {
+                return hit.clone();
+            }
+            event = engine.choose(0).unwrap();
+        }
+        panic!("no round hit the armour")
+    };
+    assert_eq!(fight(true), "You hit the Empty Armour for 3.");
+    assert_eq!(fight(false), "You hit the Empty Armour for no damage.");
+}
+
+#[test]
+fn the_documented_minigame_runs() {
+    let page = include_str!("../../docs/reference/extensions.md");
+    let script = page
+        .split("```js\n")
+        .find(|block| block.starts_with("fn start"))
+        .and_then(|block| block.split("```").next())
+        .unwrap();
+    let knot = page
+        .split("```text\n")
+        .nth(1)
+        .and_then(|block| block.split("```").next())
+        .unwrap();
+    let story = format!("-> side_door\n{knot}\n=== hall ===\nHall.\n-> END\n");
+    let config = "title: T\nextensions: [{ id: lockpick, script: game.rhai }]";
+    let data = oink_core::data::GameData::from_yaml(config, "{}")
+        .unwrap()
+        .with_scripts([("game.rhai".to_string(), script.to_string())].into());
+    let mut engine = Engine::new(&story, data).unwrap();
+    let mut event = engine.start().unwrap();
+    for number in 1..=5 {
+        if matches!(event, Event::Extension { .. }) {
+            event = engine.play_extension(&format!("guess:{number}")).unwrap();
+        }
+    }
+    let Event::TheEnd { text, .. } = event else {
+        panic!("expected the ending, got {event:?}")
+    };
+    assert!(text[0].starts_with("The door"), "{text:?}");
+}
+
+/// Play the lock with every guess that still fits the earlier answers.
+#[test]
+fn the_lock_can_be_solved_from_its_answers() {
+    for seed in 1..=5 {
+        let mut engine = packed().load(Some(seed)).unwrap();
+        engine.start().unwrap();
+        engine.choose(1).unwrap();
+        let mut event = engine.choose(3).unwrap();
+        let mut heights = [1; 4];
+        let mut guesses: Vec<[i32; 4]> = (0..81)
+            .map(|n| [n / 27 % 3 + 1, n / 9 % 3 + 1, n / 3 % 3 + 1, n % 3 + 1])
+            .collect();
+        while matches!(event, Event::Extension { .. }) {
+            let guess = guesses[guesses.len() / 2];
+            for pin in 0..4 {
+                while heights[pin] != guess[pin] {
+                    engine.play_extension(&format!("push:{pin}")).unwrap();
+                    heights[pin] = heights[pin] % 3 + 1;
+                }
+            }
+            event = engine.play_extension("try").unwrap();
+            if let Event::Extension { page, .. } = &event {
+                let told = page.lines().last().unwrap().clone();
+                let right: usize = told
+                    .strip_suffix(" right")
+                    .and_then(|line| line.rsplit(' ').next())
+                    .and_then(|count| count.parse().ok())
+                    .unwrap_or_else(|| panic!("{told}"));
+                guesses.retain(|other| {
+                    (0..4).filter(|pin| other[*pin] == guess[*pin]).count() == right
+                });
+            }
+        }
+        assert!(
+            engine.character().has_item("spellbook"),
+            "seed {seed} stayed locked"
+        );
+    }
+}

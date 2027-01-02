@@ -174,3 +174,163 @@ fn a_game_without_its_script_does_not_load() {
     let error = Engine::new(STORY, data).err().unwrap();
     assert!(error.to_string().contains("gear.rhai"), "{error}");
 }
+
+const GAME_STORY: &str = r#"
+EXTERNAL start_extension(id, argument)
+EXTERNAL extension_outcome()
+-> table
+=== table ===
+A table. Before: "{extension_outcome()}".
+~ start_extension("cards", "3")
++ [Play]
+    It ends: {extension_outcome()}.
+    + + [Again]
+        -> table
+"#;
+
+const GAME: &str = r#"
+fn start(state, hero, argument) { #{ left: parse_int(argument), rolls: [] } }
+fn view(state, hero) {
+    column([
+        text("Left " + state.left),
+        text("Rolls " + state.rolls),
+        board(9, 3, [piece(0, 0, 2, 3, "Ace")]),
+        button("Roll", "roll"),
+        button("Stop", "stop"),
+    ])
+}
+fn input(state, hero, action) {
+    if action == "stop" {
+        state.outcome = "stopped";
+    } else {
+        state.rolls.push(roll(1000));
+        state.left -= 1;
+        if state.left == 0 { state.outcome = "played"; }
+    }
+    state
+}
+"#;
+
+fn game(script: &str) -> Engine {
+    game_from(GAME_STORY, script, "")
+}
+
+fn game_from(story: &str, script: &str, options: &str) -> Engine {
+    let config = format!("title: T\nextensions: [{{ id: cards, script: cards.rhai, {options} }}]");
+    let data = GameData::from_yaml(&config, RULEBOOK)
+        .unwrap()
+        .with_scripts(BTreeMap::from([("cards.rhai".into(), script.into())]));
+    let mut engine = Engine::new(story, data).unwrap();
+    engine.set_seed(5);
+    engine
+}
+
+fn page_lines(event: &oink_core::Event) -> Vec<String> {
+    match event {
+        oink_core::Event::Extension { page, .. } => page.lines(),
+        other => panic!("expected the extension, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_story_waits_for_the_extension_and_reads_its_outcome() {
+    let mut engine = game(GAME);
+    let opened = engine.start().unwrap();
+    let oink_core::Event::Extension { text: prose, page } = &opened else {
+        panic!("expected the extension")
+    };
+    assert_eq!(prose, &["A table. Before: \"\"."]);
+    assert_eq!(page.lines(), ["Left 3", "Rolls []", "Ace"]);
+    assert_eq!(page.actions(), ["roll", "stop"]);
+
+    engine.play_extension("roll").unwrap();
+    // A player without a page picks the same action by its number.
+    let second = engine.choose(0).unwrap();
+    assert_eq!(page_lines(&second)[0], "Left 1");
+    assert_eq!(
+        text(engine.play_extension("roll").unwrap()),
+        "It ends: played."
+    );
+
+    // The next round starts clean.
+    let again = engine.choose(0).unwrap();
+    assert_eq!(page_lines(&again)[0], "Left 3");
+    assert_eq!(
+        text(engine.play_extension("stop").unwrap()),
+        "It ends: stopped."
+    );
+    assert!(engine.play_extension("stop").is_err(), "nothing is running");
+}
+
+#[test]
+fn a_save_inside_an_extension_continues_the_same_dice() {
+    let mut played = game(GAME);
+    played.start().unwrap();
+    played.play_extension("roll").unwrap();
+    let save = played.snapshot().unwrap();
+
+    let mut loaded = game(GAME);
+    loaded.set_seed(99);
+    let restored = loaded.restore(&save).unwrap();
+    assert_eq!(page_lines(&restored)[0], "Left 2");
+    let (here, there) = (
+        played.play_extension("roll").unwrap(),
+        loaded.play_extension("roll").unwrap(),
+    );
+    assert_eq!(page_lines(&here), page_lines(&there));
+    assert_ne!(page_lines(&here)[1], page_lines(&restored)[1]);
+}
+
+#[test]
+fn a_failed_action_leaves_the_extension_where_it_was() {
+    let broken = GAME.replace(
+        "state.left -= 1;",
+        "state.left -= 1; if state.left == 1 { state.left = (); }",
+    );
+    let broken = broken.replace("+ state.left)", "+ (state.left + 0))");
+    let mut engine = game(&broken);
+    engine.start().unwrap();
+    engine.play_extension("roll").unwrap();
+    assert!(engine.play_extension("roll").is_err());
+    let event = engine.start().unwrap();
+    assert_eq!(page_lines(&event)[0], "Left 2");
+    engine.play_extension("stop").unwrap();
+}
+
+#[test]
+fn a_wrong_story_extension_reports_its_problem() {
+    for (script, options, problem) in [
+        (
+            GAME.replace("    column(", "    roll(6); column("),
+            "",
+            "only in start() and input()",
+        ),
+        (GAME.replace("fn start", "fn begin"), "", "needs start()"),
+        (GAME.to_string(), "replaces: inventory", "replaces a page"),
+        (
+            GAME.replace("rolls: []", "rolls: [], outcome: \"won\""),
+            "",
+            "before the reader could play",
+        ),
+        (
+            "fn start(s, h, a) { #{} } fn view(s, h) { text(\"\") } fn input(s, h, a) { s }".into(),
+            "",
+            "offers no action",
+        ),
+        (
+            GAME.replace("rolls: [] }", "rolls: [roll(0)] }"),
+            "",
+            "number of sides",
+        ),
+    ] {
+        let error = game_from(GAME_STORY, &script, options)
+            .start()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(problem), "{problem}: {error}");
+    }
+
+    let story = GAME_STORY.replace("\"cards\"", "\"dominoes\"");
+    let error = game_from(&story, GAME, "").start().unwrap_err().to_string();
+    assert!(error.contains("unknown extension `dominoes`"), "{error}");
+}

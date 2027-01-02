@@ -1,6 +1,7 @@
 //! External functions bound into every story.
 
 use crate::engine::{CheckRecord, EngineError, Shared};
+use crate::extension::Running;
 use bladeink::story::external_functions::{ExternalFunctionError, ExternalFunctionResult};
 use bladeink::story::Story;
 use bladeink::value_type::ValueType;
@@ -748,6 +749,9 @@ pub(crate) fn bind_external_functions(
             if state.combat.is_some() {
                 return Err(external_error("a combat is already running"));
             }
+            if state.running.is_some() {
+                return Err(external_error("an extension is already running"));
+            }
             let mut fight =
                 crate::combat::Fight::new(&state.rulebook, &id).map_err(external_error)?;
             // The fight takes the triggers registered since the last one,
@@ -769,6 +773,38 @@ pub(crate) fn bind_external_functions(
             }
             state.combat = Some(fight);
             void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "start_extension", false, move |_name, args| {
+            let id = arg_string(args, 0);
+            let argument = arg_string(args, 1);
+            let mut guard = state.borrow_mut();
+            let state = &mut *guard;
+            if state.combat.is_some() || state.running.is_some() {
+                return Err(external_error(
+                    "a combat or an extension is already running",
+                ));
+            }
+            state
+                .extensions
+                .start(&id, &argument, &state.character, &mut state.dice)
+                .map_err(external_error)?;
+            state.extension_outcome.clear();
+            state.running = Some(Running {
+                id,
+                text: Vec::new(),
+            });
+            void_result()
+        })?;
+    }
+
+    {
+        let state = Rc::clone(state);
+        bind(story, "extension_outcome", true, move |_name, _args| {
+            string_result(&state.borrow().extension_outcome)
         })?;
     }
 
@@ -848,14 +884,14 @@ where
                     "passive_check" => "sisi",
                     "passive_value" | "check_breakdown" => "ssi",
                     "spend_resource" | "restore_resource" => "si",
-                    "spend_point" => "ss",
+                    "spend_point" | "start_extension" => "ss",
                     "set_characteristic" | "set_ability" => "si",
                     "add_combat_trigger" => "ssii",
                     "check_die" | "add_xp" => "i",
                     "end_scene" | "check_roll" | "check_score" | "check_target"
                     | "check_margin" | "check_degrees" | "reset_character" | "xp" | "level"
                     | "level_up_ready" | "level_up" | "combat_outcome" | "combat_trigger"
-                    | "enemy_hp" => "",
+                    | "enemy_hp" | "extension_outcome" => "",
                     _ => "s",
                 };
                 if args.len() != signature.len() {

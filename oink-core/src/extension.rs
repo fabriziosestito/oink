@@ -9,7 +9,7 @@ mod script;
 #[cfg(not(feature = "extensions"))]
 use crate::{data::GameData, engine::EngineError};
 #[cfg(not(feature = "extensions"))]
-use oink_rulebook::{Character, CheckHooks};
+use oink_rulebook::{Character, CheckHooks, Dice};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -114,6 +114,16 @@ pub struct Piece {
     pub dim: bool,
 }
 
+impl Entry {
+    fn line(&self) -> String {
+        if self.detail.is_empty() {
+            self.label.clone()
+        } else {
+            format!("{}, {}", self.label, self.detail)
+        }
+    }
+}
+
 #[cfg(feature = "extensions")]
 impl Piece {
     fn covers(&self, other: &Self) -> bool {
@@ -149,18 +159,65 @@ impl Component {
 
     /// Every action that the page offers, in drawing order.
     pub fn actions(&self) -> Vec<&str> {
-        let mut actions = Vec::new();
+        self.choices()
+            .into_iter()
+            .map(|(_, action)| action)
+            .collect()
+    }
+
+    /// Every action with its label, for a player that shows a plain list.
+    pub fn choices(&self) -> Vec<(String, &str)> {
+        let mut choices = Vec::new();
         self.visit(&mut |component| match component {
-            Self::Button { action, .. } => actions.push(action.as_str()),
-            Self::List { entries } => {
-                actions.extend(entries.iter().filter_map(|entry| entry.action.as_deref()));
-            }
+            Self::Button { label, action } => choices.push((label.clone(), action.as_str())),
+            Self::List { entries } => choices.extend(
+                entries
+                    .iter()
+                    .filter_map(|entry| Some((entry.line(), entry.action.as_deref()?))),
+            ),
             Self::Board { pieces, .. } => {
-                actions.extend(pieces.iter().filter_map(|piece| piece.action.as_deref()));
+                choices.extend(pieces.iter().filter_map(|piece| {
+                    let action = piece.action.as_deref()?;
+                    let label = if piece.label.is_empty() {
+                        action
+                    } else {
+                        &piece.label
+                    };
+                    Some((label.to_string(), action))
+                }));
             }
             _ => {}
         });
-        actions
+        choices
+    }
+
+    /// The parts without an action as lines of text, for a player that shows
+    /// no layout.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        self.visit(&mut |component| match component {
+            Self::Heading { text } | Self::Text { text, .. } => lines.push(text.clone()),
+            Self::Bar { label, value, max } => lines.push(format!("{label} {value}/{max}")),
+            Self::Picture { alt, .. } if !alt.is_empty() => lines.push(format!("[ {alt} ]")),
+            Self::List { entries } => lines.extend(
+                entries
+                    .iter()
+                    .filter(|entry| entry.action.is_none())
+                    .map(Entry::line),
+            ),
+            Self::Board { pieces, .. } => {
+                let labels: Vec<&str> = pieces
+                    .iter()
+                    .filter(|piece| piece.action.is_none() && !piece.label.is_empty())
+                    .map(|piece| piece.label.as_str())
+                    .collect();
+                if !labels.is_empty() {
+                    lines.push(labels.join(", "));
+                }
+            }
+            _ => {}
+        });
+        lines
     }
 
     fn visit<'a>(&'a self, see: &mut impl FnMut(&'a Self)) {
@@ -235,6 +292,14 @@ fn board_problem(columns: u16, rows: u16, pieces: &[Piece]) -> Option<String> {
         })
 }
 
+/// The extension that the story opened, while the story waits for it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Running {
+    pub(crate) id: String,
+    /// The scene text read before the story paused.
+    pub(crate) text: Vec<String>,
+}
+
 pub(crate) type SavedStates = BTreeMap<String, serde_json::Value>;
 
 /// The running extensions of one engine.
@@ -278,8 +343,37 @@ impl Extensions {
         _page: ExtensionPage,
         _character: &Character,
         _action: &str,
+        _dice: &mut Box<dyn Dice>,
     ) -> Result<(), EngineError> {
         Err(EngineError::Story("no extension draws this page".into()))
+    }
+
+    pub(crate) fn start(
+        &self,
+        id: &str,
+        _argument: &str,
+        _character: &Character,
+        _dice: &mut Box<dyn Dice>,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::Story(format!("unknown extension `{id}`")))
+    }
+
+    pub(crate) fn playing(
+        &self,
+        id: &str,
+        _character: &Character,
+    ) -> Result<Component, EngineError> {
+        Err(EngineError::Story(format!("unknown extension `{id}`")))
+    }
+
+    pub(crate) fn play(
+        &self,
+        id: &str,
+        _character: &Character,
+        _action: &str,
+        _dice: &mut Box<dyn Dice>,
+    ) -> Result<Option<String>, EngineError> {
+        Err(EngineError::Story(format!("unknown extension `{id}`")))
     }
 
     pub(crate) fn save(&self) -> SavedStates {

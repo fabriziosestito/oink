@@ -6,7 +6,8 @@
 use oink_core::markup::{self, Run};
 use oink_core::oink_rulebook::{Character, Item, Rulebook};
 use oink_core::{
-    CheckRecord, CombatAction, Combatant, Engine, EngineError, Event, ExtensionPage, DEFAULT_MODE,
+    CheckRecord, CombatAction, Combatant, Component, Engine, EngineError, Event, ExtensionPage,
+    DEFAULT_MODE,
 };
 use oink_ui::{
     reader::{self, ReaderNotice},
@@ -56,6 +57,8 @@ impl Default for Presentation {
 /// Which screen is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    /// An extension that the story opened.
+    Extension,
     /// The cover picture and the title, before the first scene.
     Cover,
     /// A scene with choices.
@@ -279,6 +282,8 @@ pub struct App {
     pub panel_pager: Pager,
     /// The inventory page, when an extension draws it.
     pub extension: Option<ExtensionView>,
+    /// The page of the extension that the story opened.
+    pub story_extension: Option<ExtensionView>,
     /// The session log behind the log panel.
     pub log: Log,
     pub quit: bool,
@@ -382,6 +387,7 @@ impl App {
             button_areas: Vec::new(),
             panel_pager: Pager::new(Vec::new(), 0),
             extension: None,
+            story_extension: None,
             log: Log::new(LOG_ENTRIES),
             quit: false,
             menu_selection: 0,
@@ -511,6 +517,7 @@ impl App {
                 }
                 _ => {}
             },
+            Screen::Extension => self.update_extension(action),
             Screen::Panel(View::Inventory) if self.extension.is_some() => {
                 self.update_extension(action);
             }
@@ -729,51 +736,76 @@ impl App {
         }
     }
 
-    fn update_extension(&mut self, action: Action) {
-        let Some(view) = &mut self.extension else {
-            return;
-        };
-        match action {
-            Action::Close => self.screen = self.panel_return,
-            Action::Open(view) => self.open_panel(view),
-            Action::Up => view.move_focus(0, -1),
-            Action::Down => view.move_focus(0, 1),
-            Action::Left => view.move_focus(-1, 0),
-            Action::Right => view.move_focus(1, 0),
-            Action::ScrollUp(rows) => view.scroll_by(-i32::from(rows)),
-            Action::ScrollDown(rows) => view.scroll_by(i32::from(rows)),
-            Action::PageUp => view.scroll_by(-10),
-            Action::PageDown => view.scroll_by(10),
-            Action::Hover(position) => {
-                view.focus_at(position);
-            }
-            Action::Click(position) => {
-                if view.focus_at(position) {
-                    self.send_focus();
-                } else if let Some(view) = self.button_at(position) {
-                    self.open_panel(view);
-                }
-            }
-            Action::Confirm => self.send_focus(),
-            _ => {}
+    pub fn shown_extension(&self) -> Option<&ExtensionView> {
+        match self.screen {
+            Screen::Extension => self.story_extension.as_ref(),
+            Screen::Panel(View::Inventory) => self.extension.as_ref(),
+            _ => None,
         }
     }
 
-    fn send_focus(&mut self) {
-        let Some(action) = self
-            .extension
-            .as_ref()
-            .and_then(|view| view.focus().map(str::to_string))
-        else {
-            return;
-        };
-        match self
-            .engine
-            .extension_input(ExtensionPage::Inventory, &action)
-        {
-            Ok(()) => self.read_extension(),
-            Err(error) => self.notice = Some(error.to_string()),
+    /// The extension page on the screen: the inventory, or the one that the
+    /// story opened.
+    fn open_extension(&mut self) -> Option<&mut ExtensionView> {
+        match self.screen {
+            Screen::Extension => self.story_extension.as_mut(),
+            _ => self.extension.as_mut(),
         }
+    }
+
+    fn update_extension(&mut self, action: Action) {
+        match action {
+            Action::Close if self.screen != Screen::Extension => self.screen = self.panel_return,
+            Action::Open(view) => self.open_panel(view),
+            Action::Click(position) if self.button_at(position).is_some() => {
+                if let Some(view) = self.button_at(position) {
+                    self.open_panel(view);
+                }
+            }
+            action => {
+                let selected = self.open_extension().and_then(|view| {
+                    let selected = view.update(&action);
+                    view.focus().filter(|_| selected).map(str::to_string)
+                });
+                if let Some(selected) = selected {
+                    self.send_to_extension(&selected);
+                }
+            }
+        }
+    }
+
+    fn send_to_extension(&mut self, action: &str) {
+        let sent = if self.screen == Screen::Extension {
+            self.engine
+                .play_extension(action)
+                .map(|event| self.show(event))
+        } else {
+            self.engine
+                .extension_input(ExtensionPage::Inventory, action)
+                .map(|()| self.read_extension())
+        };
+        if let Err(error) = sent {
+            self.notice = Some(error.to_string());
+        }
+    }
+
+    /// Show the page that the story opened, below the prose of its scene.
+    fn show_extension(&mut self, text: &[String], page: Component) {
+        let prose = text.iter().map(|paragraph| Component::Text {
+            text: markup::parse(paragraph)
+                .into_iter()
+                .map(|run| run.text)
+                .collect(),
+            dim: false,
+        });
+        let page = Component::Column {
+            children: prose.chain([page]).collect(),
+        };
+        match &mut self.story_extension {
+            Some(view) => view.replace_page(page),
+            None => self.story_extension = Some(ExtensionView::new(page)),
+        }
+        self.open_scene(Screen::Extension);
     }
 
     /// Show the dice overlay when checks are waiting. The cover keeps its
@@ -1370,11 +1402,48 @@ impl App {
         mood.style.unwrap_or_default()
     }
 
+    /// Open a screen that the story pauses for, with nothing left from the
+    /// screen before it.
+    fn open_scene(&mut self, screen: Screen) {
+        self.top_status = status(&self.engine, &self.top_bar.stats);
+        self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
+        self.dice_return = screen;
+        self.screen = screen;
+        self.open_dice();
+        self.selected = 0;
+        self.scroll = 0;
+        self.combat_areas.clear();
+        self.pick_areas.clear();
+        self.choice_areas.clear();
+        self.button_areas.clear();
+        self.hovered = None;
+        self.record_areas.clear();
+        self.menu_message = None;
+        self.menu_areas.clear();
+        self.item_detail = None;
+        self.item_selection = 0;
+        self.panel_items.clear();
+        self.item_areas.clear();
+    }
+
     fn show(&mut self, event: Event) {
         let checks = self.engine.take_checks();
         let changes = self.engine.take_changes();
         let rulebook = &self.engine.data.rulebook;
         self.panel_stale = true;
+        let event = match event {
+            Event::Extension { text, page } => {
+                for change in &changes {
+                    if let Some(notice) = reader::notice(change, rulebook) {
+                        self.log.push(notice.text.clone());
+                    }
+                }
+                self.show_extension(&text, page);
+                return;
+            }
+            event => event,
+        };
+        self.story_extension = None;
         // A running fight draws its own screen: the paused scene, both
         // columns, the round log, and the action menu. Notices still reach
         // the log, and the dice of the round open the overlay when the
@@ -1408,25 +1477,7 @@ impl App {
             });
             self.combat_pick = None;
             self.pick_selection = 0;
-            self.top_status = status(&self.engine, &self.top_bar.stats);
-            self.bottom_status = status(&self.engine, &self.bottom_bar.stats);
-            self.dice_return = Screen::Combat;
-            self.screen = Screen::Combat;
-            self.open_dice();
-            self.selected = 0;
-            self.scroll = 0;
-            self.combat_areas.clear();
-            self.pick_areas.clear();
-            self.choice_areas.clear();
-            self.button_areas.clear();
-            self.hovered = None;
-            self.record_areas.clear();
-            self.menu_message = None;
-            self.menu_areas.clear();
-            self.item_detail = None;
-            self.item_selection = 0;
-            self.panel_items.clear();
-            self.item_areas.clear();
+            self.open_scene(Screen::Combat);
             return;
         }
         let (mode, speaker, mood, portrait_tag, side, map, image, alt, dice, text, choices, screen) =
@@ -1471,7 +1522,9 @@ impl App {
                     Vec::new(),
                     Screen::End,
                 ),
-                Event::Combat { .. } => unreachable!("the combat screen returned above"),
+                Event::Combat { .. } | Event::Extension { .. } => {
+                    unreachable!("the paused screens returned above")
+                }
             };
         // The `# dice: overlay` tag makes the overlay the only
         // presentation of the scene's active checks: the page draws no

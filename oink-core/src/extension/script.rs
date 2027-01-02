@@ -3,8 +3,8 @@
 use super::{Component, ExtensionConfig, ExtensionPage, SavedStates};
 use crate::data::GameData;
 use crate::engine::EngineError;
-use oink_rulebook::{BreakdownEntry, Character, CheckHooks, Rulebook};
-use rhai::{Array, CallFnOptions, Dynamic, FuncArgs, Map, Scope, AST};
+use oink_rulebook::{BreakdownEntry, Character, CheckHooks, Dice, Rulebook, SeededDice};
+use rhai::{Array, CallFnOptions, Dynamic, EvalAltResult, FuncArgs, Map, Scope, AST};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,10 +19,13 @@ const MAX_CALL_LEVELS: usize = 32;
 const MAX_EXPRESSION_DEPTH: usize = 64;
 const MAX_TEXT: usize = 16 * 1024;
 const MAX_ENTRIES: usize = 2048;
+/// The state field that ends an extension the story opened.
+const OUTCOME: &str = "outcome";
 
 /// The functions that the engine calls, with their argument counts.
-const FUNCTIONS: [(&str, usize); 6] = [
+const FUNCTIONS: [(&str, usize); 7] = [
     ("init", 1),
+    ("start", 3),
     ("update", 2),
     ("view", 2),
     ("input", 3),
@@ -30,8 +33,12 @@ const FUNCTIONS: [(&str, usize); 6] = [
     ("check_modifiers", 3),
 ];
 
+/// Holds the dice of the game while a function that may roll them runs.
+type DiceCup = Rc<RefCell<Option<Box<dyn Dice>>>>;
+
 pub(crate) struct Extensions {
     runtime: rhai::Engine,
+    cup: DiceCup,
     rulebook: Rc<Rulebook>,
     scripts: Vec<Script>,
 }
@@ -45,7 +52,8 @@ struct Script {
 
 impl Extensions {
     pub(crate) fn load(data: &GameData, character: &Character) -> Result<Self, EngineError> {
-        let runtime = runtime();
+        let cup = DiceCup::default();
+        let runtime = runtime(&cup);
         let mut scripts: Vec<Script> = Vec::new();
         for config in &data.config.extensions {
             let fail = |problem: String| failure(&config.id, problem);
@@ -79,6 +87,7 @@ impl Extensions {
         }
         let extensions = Self {
             runtime,
+            cup,
             rulebook: Rc::clone(&data.rulebook),
             scripts,
         };
@@ -127,21 +136,128 @@ impl Extensions {
         page: ExtensionPage,
         character: &Character,
         action: &str,
+        dice: &mut Box<dyn Dice>,
     ) -> Result<(), EngineError> {
         let script = self
             .replacing(page)
             .ok_or_else(|| EngineError::Story("no extension draws this page".into()))?;
-        let hero = self.hero(character);
+        let state = self.answer(script, self.hero(character), action, dice)?;
+        *script.state.borrow_mut() = state;
+        Ok(())
+    }
+
+    /// Open the extension that the story names.
+    pub(crate) fn start(
+        &self,
+        id: &str,
+        argument: &str,
+        character: &Character,
+        dice: &mut Box<dyn Dice>,
+    ) -> Result<(), EngineError> {
+        let script = self.playable(id)?;
+        let mut before = script.state();
+        if let Some(mut fields) = before.write_lock::<Map>() {
+            fields.remove(OUTCOME);
+        }
+        let arguments = (before, self.hero(character), argument.to_string());
+        let state = self.call_with_dice(script, "start", arguments, dice)?;
+        script.check_state(&state)?;
+        if script.outcome(&state)?.is_some() {
+            return Err(script.failure("start() set an outcome before the reader could play"));
+        }
+        *script.state.borrow_mut() = state;
+        Ok(())
+    }
+
+    /// The page of the extension that the story opened.
+    pub(crate) fn playing(
+        &self,
+        id: &str,
+        character: &Character,
+    ) -> Result<Component, EngineError> {
+        let script = self.playable(id)?;
+        let page = self.view(script, self.hero(character))?;
+        if page.actions().is_empty() {
+            return Err(script.failure("the page offers no action, so the reader is stuck"));
+        }
+        Ok(page)
+    }
+
+    /// Send one action to the extension that the story opened. Returns the
+    /// outcome when the action ends it. A failure leaves the state as it was.
+    pub(crate) fn play(
+        &self,
+        id: &str,
+        character: &Character,
+        action: &str,
+        dice: &mut Box<dyn Dice>,
+    ) -> Result<Option<String>, EngineError> {
+        let script = self.playable(id)?;
+        let state = self.answer(script, self.hero(character), action, dice)?;
+        let outcome = script.outcome(&state)?;
+        let before = script.state.replace(state);
+        if outcome.is_none() {
+            if let Err(error) = self.playing(id, character) {
+                *script.state.borrow_mut() = before;
+                return Err(error);
+            }
+        }
+        Ok(outcome)
+    }
+
+    fn playable(&self, id: &str) -> Result<&Script, EngineError> {
+        let script = self
+            .scripts
+            .iter()
+            .find(|script| script.config.id == id)
+            .ok_or_else(|| EngineError::Story(format!("unknown extension `{id}`")))?;
+        if script.config.replaces.is_some() {
+            return Err(script.failure("it replaces a page, so the story cannot open it"));
+        }
+        for function in ["start", "view", "input"] {
+            if !script.has(function) {
+                return Err(
+                    script.failure(format!("a script that the story opens needs {function}()"))
+                );
+            }
+        }
+        Ok(script)
+    }
+
+    /// The state after one action, which the page must offer.
+    fn answer(
+        &self,
+        script: &Script,
+        hero: Dynamic,
+        action: &str,
+        dice: &mut Box<dyn Dice>,
+    ) -> Result<Dynamic, EngineError> {
         if !self.view(script, hero.clone())?.actions().contains(&action) {
             return Err(script.failure(format!("the page does not offer the action `{action}`")));
         }
         if !script.has("input") {
             return Err(script.failure("the script has actions but no input()"));
         }
-        let state = self.call(script, "input", (script.state(), hero, action.to_string()))?;
+        let arguments = (script.state(), hero, action.to_string());
+        let state = self.call_with_dice(script, "input", arguments, dice)?;
         script.check_state(&state)?;
-        *script.state.borrow_mut() = state;
-        Ok(())
+        Ok(state)
+    }
+
+    fn call_with_dice(
+        &self,
+        script: &Script,
+        function: &str,
+        arguments: impl FuncArgs,
+        dice: &mut Box<dyn Dice>,
+    ) -> Result<Dynamic, EngineError> {
+        let lent = std::mem::replace(dice, Box::new(SeededDice::new(0)));
+        *self.cup.borrow_mut() = Some(lent);
+        let answer = self.call(script, function, arguments);
+        if let Some(returned) = self.cup.borrow_mut().take() {
+            *dice = returned;
+        }
+        answer
     }
 
     pub(crate) fn save(&self) -> SavedStates {
@@ -327,6 +443,23 @@ impl Script {
         self.state.borrow().clone()
     }
 
+    fn outcome(&self, state: &Dynamic) -> Result<Option<String>, EngineError> {
+        let Some(outcome) = state
+            .as_map_ref()
+            .ok()
+            .and_then(|fields| fields.get(OUTCOME).cloned())
+        else {
+            return Ok(None);
+        };
+        if outcome.is_unit() {
+            return Ok(None);
+        }
+        outcome
+            .into_string()
+            .map(|outcome| Some(outcome).filter(|outcome| !outcome.is_empty()))
+            .map_err(|kind| self.failure(format!("the outcome must be a text, not {kind}")))
+    }
+
     fn check_state(&self, state: &Dynamic) -> Result<(), EngineError> {
         if !state.is_map() {
             return Err(self.failure(format!(
@@ -348,8 +481,22 @@ fn failure(id: &str, problem: impl std::fmt::Display) -> EngineError {
     EngineError::Story(format!("extension `{id}`: {problem}"))
 }
 
-fn runtime() -> rhai::Engine {
+fn runtime(cup: &DiceCup) -> rhai::Engine {
     let mut runtime = rhai::Engine::new();
+    let cup = Rc::clone(cup);
+    runtime.register_fn(
+        "roll",
+        move |sides: i32| -> Result<i32, Box<EvalAltResult>> {
+            let sides = u16::try_from(sides)
+                .ok()
+                .filter(|sides| *sides > 0)
+                .ok_or("roll() needs a number of sides from 1 to 65535")?;
+            match cup.borrow_mut().as_mut() {
+                Some(dice) => Ok(dice.roll(sides).into()),
+                None => Err("roll() works only in start() and input()".into()),
+            }
+        },
+    );
     runtime.set_max_operations(MAX_OPERATIONS);
     runtime.set_max_call_levels(MAX_CALL_LEVELS);
     runtime.set_max_expr_depths(MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_DEPTH);

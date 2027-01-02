@@ -6,15 +6,16 @@ sidebar_position: 7
 # Extensions
 
 An extension is a script that travels inside the game. It can draw the
-inventory page, and it can change what counts in a check. Extensions are
-written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
+inventory page, change what counts in a check, and run a minigame that the story
+opens. Extensions are written in [Rhai](https://rhai.rs/book/), a small language that runs inside the
 player. A script cannot read files, use the network, or start programs.
 
 The terminal player and the desktop player run extensions. The Kobo player and
 the 3DS player refuse a game that has one, and say why.
 
-[`examples/backpack`](https://github.com/fabriziosestito/oink/tree/main/examples/backpack)
-is a complete example: a backpack with slots, where only worn gear counts.
+[`examples/sealed-tower`](https://github.com/fabriziosestito/oink/tree/main/examples/sealed-tower)
+is a complete example: a backpack with slots, where only worn gear counts, and a
+lock that the reader picks.
 
 ## Declaration
 
@@ -40,11 +41,13 @@ A picture that the rulebook or the story already uses does not go in
 ## Functions
 
 The engine calls these functions. Each one is optional, but a script with
-`replaces` needs `view`.
+`replaces` needs `view`, and a script that the story opens needs `start`, `view`,
+and `input`.
 
 | Function | Returns | When it runs |
 | --- | --- | --- |
 | `init(hero)` | The first state | A new game |
+| `start(state, hero, argument)` | The new state | When the story opens the extension |
 | `update(state, hero)` | The new state | After each step of the story and of a fight |
 | `view(state, hero)` | The page | When the player draws the page |
 | `input(state, hero, action)` | The new state | When the reader selects something on the page |
@@ -53,7 +56,7 @@ The engine calls these functions. Each one is optional, but a script with
 
 The state is an object map, such as `#{ worn: [] }`. It can hold text, integers,
 booleans, lists, and maps. The engine saves it with the game. Only `init`,
-`update`, and `input` can change it. Statements outside a function never run.
+`start`, `update`, and `input` can change it. Statements outside a function never run.
 
 An item that is not active adds no modifiers and no weapon damage. It stays in
 the inventory. Each entry of `check_modifiers` shows its `source` in the
@@ -70,6 +73,70 @@ of an enemy do not call the script.
 | `perks`, `conditions` | Lists of IDs |
 | `level` | The level |
 
+## Minigames
+
+The story opens an extension and waits until the script ends it. An extension
+with `replaces` cannot be opened this way.
+
+| Ink function | Return value | Behavior |
+| --- | --- | --- |
+| `start_extension(id, argument)` | void | Calls `start` with the text `argument`, and pauses the story |
+| `extension_outcome()` | string | How the last extension ended. Empty before the first one ends and while one runs |
+
+As in a [fight](ink-api.md#combat), the knot must end with one placeholder
+choice. The reader never sees it, and its body reads the outcome:
+
+```text
+EXTERNAL start_extension(id, argument)
+EXTERNAL extension_outcome()
+
+=== side_door ===
+The side door has an old lock.
+~ start_extension("lockpick", "5")
++ [Play]
+    { extension_outcome() == "open":
+        The door swings open.
+    - else:
+        The door stays shut.
+    }
+    -> hall
+```
+
+The script ends the game when `input` sets `state.outcome` to a text. The story
+goes on at once, so show a result in the story or behind a button. The engine
+removes the outcome before the next `start`. While the game runs, its page must
+offer at least one action.
+
+```js
+fn start(state, hero, argument) {
+    #{ secret: roll(6), tries: parse_int(argument) }
+}
+
+fn view(state, hero) {
+    let parts = [bar("Tries", state.tries, 3)];
+    for number in 1..7 {
+        parts.push(button("" + number, "guess:" + number));
+    }
+    column(parts)
+}
+
+fn input(state, hero, action) {
+    state.tries -= 1;
+    if action == "guess:" + state.secret {
+        state.outcome = "won";
+    } else if state.tries == 0 {
+        state.outcome = "lost";
+    }
+    state
+}
+```
+
+`roll(sides)` rolls one die of any size with the dice of the game, so a seed and
+a save repeat the same rolls. It works only in `start` and `input`.
+
+An extension cannot change the character. Let the story do it from the outcome,
+for example with `add_item` or `spend_resource`.
+
 ## Components
 
 `view` returns one component. The script says what is on the page, and each
@@ -80,7 +147,7 @@ player decides how it looks.
 | `heading(text)`, `text(text)` | Text. Set `dim` on a `text` to make it quiet |
 | `button(label, action)` | A button |
 | `bar(label, value, max)` | A bar |
-| `picture(image, alt)` | A picture. The terminal player shows the `alt` text |
+| `picture(image, alt)` | A picture, or the `alt` text when the player cannot draw it |
 | `list(entries)` | Lines made with `entry(label, action)`. Optional fields: `detail`, `selected` |
 | `row(children)`, `column(children)` | Components side by side, or one below the other. A row stacks when it is too narrow |
 | `board(columns, rows, pieces)` | Pieces at free places |
@@ -100,6 +167,10 @@ fn view(state, hero) {
 }
 ```
 
+A player that draws `image` leaves out the label. The terminal player draws pictures
+only in a terminal with a graphics protocol, and shows the label in any other one and on a very small piece, so
+give every piece a label.
+
 An action is a text that the script chooses. The engine passes it to `input`
 only when the current page offers it. Design for a tap and not for a drag,
 because a reader can use the arrow keys.
@@ -112,4 +183,5 @@ parts, in at most 8 levels. Numbers are 32-bit integers.
 
 An error names the extension and the problem. A script that does not load stops
 the game at the start. When `view` fails, the player shows the error and its
-normal inventory. When a check function fails, the check fails as a story error.
+normal inventory. When a check function fails, the check fails as a story error. When `input`
+fails in a minigame, the player shows the error and the game stays where it was.
